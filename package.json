@@ -5,7 +5,8 @@
   "main": "./out/main/index.js",
   "author": {
     "name": "Rajat Malik",
-    "url": "https://rajatmalik.dev/"
+    "url": "https://rajatmalik.dev/",
+    "email": "contact@rajatmalik.dev"
   },
   "homepage": "https://rajatmalik.dev/",
   "license": "MIT",

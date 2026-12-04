@@ -153,6 +153,36 @@ If FUSE is unavailable:
 
 You are building on `/mnt/d`. Copy the project to `~/projects/snapleaf` and build there.
 
+### `sh: 1: electron-vite: Permission denied`
+
+This usually means `node_modules` was copied from the Windows checkout, or it was installed
+with the Windows npm. Reinstall the dependencies from inside WSL:
+
+```bash
+pwd                     # should be ~/projects/snapleaf, not /mnt/d/...
+rm -rf node_modules
+npm ci
+```
+
+Then verify the Linux binary has execute permission:
+
+```bash
+ls -l node_modules/.bin/electron-vite
+node -v
+which npm
+```
+
+If `which npm` points to `/mnt/c/...`, fix the PATH first:
+
+```bash
+export PATH="/usr/bin:$PATH"
+hash -r
+which node
+which npm
+```
+
+Then remove `node_modules` and run `npm ci` again.
+
 ### `node` or `npm` points to `/mnt/c/...`
 
 The Windows Node is being used. Install Node inside WSL, then run:
