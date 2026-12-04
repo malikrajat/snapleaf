@@ -10,6 +10,7 @@
   "homepage": "https://rajatmalik.dev/",
   "license": "MIT",
   "private": true,
+  "desktopName": "snapleaf.desktop",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -19,8 +20,12 @@
     "read:exe:deep": "node scripts/read-exe.mjs --deep",
     "test": "vitest run",
     "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
-    "dist": "npm run build && electron-builder --win nsis",
+    "dist": "npm run dist:win",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never",
     "build:exe": "npm run build && electron-builder --win nsis --publish never",
+    "dist:mac": "npm run build && electron-builder --mac dmg --universal --publish never",
+    "dist:linux": "npm run build && electron-builder --linux AppImage --x64 --publish never",
+    "dist:linux:arm64": "npm run build && electron-builder --linux AppImage --arm64 --publish never",
     "test:e2e": "node scripts/e2e.mjs",
     "test:e2e:packaged": "node scripts/e2e-packaged.mjs"
   },
@@ -58,9 +63,23 @@
       "package.json"
     ],
     "asar": true,
+    "npmRebuild": false,
     "asarUnpack": [
       "node_modules/uiohook-napi/**"
     ],
+    "mac": {
+      "target": "dmg",
+      "icon": "resources/icon.png",
+      "category": "public.app-category.graphics-design",
+      "artifactName": "Snapleaf-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "icon": "resources/icon.png",
+      "category": "Graphics",
+      "syncDesktopName": true,
+      "artifactName": "Snapleaf-${version}-${arch}.${ext}"
+    },
     "win": {
       "target": [
         {

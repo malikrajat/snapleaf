@@ -87,14 +87,31 @@ npm run typecheck
 npm test
 ```
 
-Create a Windows installer:
+Build installers per platform:
 
-```powershell
-npm run dist
-```
+| Platform | Command | Output |
+| --- | --- | --- |
+| Windows | `npm run dist:win` | `dist/Snapleaf-<version>-Setup.exe` |
+| macOS (Intel + Apple Silicon) | `npm run dist:mac` | `dist/Snapleaf-<version>-universal.dmg` |
+| Linux x64 | `npm run dist:linux` | `dist/Snapleaf-<version>-x86_64.AppImage` |
+| Linux ARM64 | `npm run dist:linux:arm64` | `dist/Snapleaf-<version>-arm64.AppImage` |
 
-The NSIS installer is written to `dist/Snapleaf-<version>-Setup.exe`. An unpacked build is
-available at `dist/win-unpacked/Snapleaf.exe`.
+`npm run dist` remains an alias for the Windows build.
+
+The macOS DMG is a single **universal** build — the same file runs on Intel and Apple Silicon.
+The Linux AppImage is a single-file, distribution-agnostic build, but it is still
+architecture-specific: use the x64 command on Intel/AMD machines and the ARM64 command on ARM
+machines. A single executable cannot run across Windows, macOS, and Linux; each platform needs
+its own artifact above.
+
+Build on the matching operating system:
+
+- **macOS**: run `npm run dist:mac` on a Mac. Electron cannot create a DMG on Windows or Linux.
+  The build is unsigned by default, so macOS Gatekeeper will warn on first launch.
+- **Linux**: run `npm run dist:linux` on Linux, or in a Linux container/CI. AppImage symlinks
+  cannot be created reliably from a Windows host.
+- **Windows**: run `npm run dist:win` on Windows. An unpacked build is available at
+  `dist/win-unpacked/Snapleaf.exe`.
 
 If Start/search or taskbar pinning still shows **Electron** with the default icon, a stale
 Start-menu shortcut is claiming Snapleaf's AppUserModelID. Remove any old `Electron.lnk` or
