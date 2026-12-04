@@ -205,6 +205,10 @@ resources/       Original app icon
 
 See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the release history. The current version is `1.0.0`.
+
 ## License
 
 MIT for Snapleaf-authored code. Third-party packages retain their own licenses. Lightshot

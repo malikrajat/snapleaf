@@ -1,6 +1,6 @@
 # Roadmap
 
-These are the deliberate follow-ups after the verified v0.1 core.
+These are the deliberate follow-ups after the verified 1.0.0 core.
 
 ## Editor
 
