@@ -71,6 +71,8 @@
       "target": "dmg",
       "icon": "resources/icon.png",
       "category": "public.app-category.graphics-design",
+      "mergeASARs": true,
+      "x64ArchFiles": "**/uiohook-napi/prebuilds/**/*.node",
       "artifactName": "Snapleaf-${version}-${arch}.${ext}"
     },
     "linux": {

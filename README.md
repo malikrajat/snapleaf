@@ -107,7 +107,9 @@ its own artifact above.
 Build on the matching operating system:
 
 - **macOS**: run `npm run dist:mac` on a Mac. Electron cannot create a DMG on Windows or Linux.
-  The build is unsigned by default, so macOS Gatekeeper will warn on first launch.
+  The build is unsigned by default, so macOS Gatekeeper will warn on first launch. The
+  universal merge keeps `uiohook-napi`'s per-architecture prebuilds intact via
+  `mac.x64ArchFiles`; do not remove that setting.
 - **Linux**: run `npm run dist:linux` on Linux, or in a Linux container/CI. AppImage symlinks
   cannot be created reliably from a Windows host.
 - **Windows**: run `npm run dist:win` on Windows. An unpacked build is available at
