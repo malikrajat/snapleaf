@@ -93,16 +93,34 @@ Build installers per platform:
 | --- | --- | --- |
 | Windows | `npm run dist:win` | `dist/Snapleaf-<version>-Setup.exe` |
 | macOS (Intel + Apple Silicon) | `npm run dist:mac` | `dist/Snapleaf-<version>-universal.dmg` |
-| Linux x64 | `npm run dist:linux` | `dist/Snapleaf-<version>-x86_64.AppImage` |
-| Linux ARM64 | `npm run dist:linux:arm64` | `dist/Snapleaf-<version>-arm64.AppImage` |
+| Linux x64 (portable) | `npm run dist:linux` | `dist/Snapleaf-<version>-x86_64.AppImage` |
+| Linux x64 RPM | `npm run dist:linux:rpm` | `dist/Snapleaf-<version>-x86_64.rpm` |
+| Linux x64 DEB | `npm run dist:linux:deb` | `dist/Snapleaf-<version>-amd64.deb` |
+| Linux x64 (all formats) | `npm run dist:linux:all` | AppImage + RPM + DEB |
+| Linux ARM64 AppImage | `npm run dist:linux:arm64` | `dist/Snapleaf-<version>-arm64.AppImage` |
+
+`npm run dist:linux:all` builds AppImage, RPM, and DEB in one electron-builder run.
 
 `npm run dist` remains an alias for the Windows build.
 
 The macOS DMG is a single **universal** build — the same file runs on Intel and Apple Silicon.
-The Linux AppImage is a single-file, distribution-agnostic build, but it is still
-architecture-specific: use the x64 command on Intel/AMD machines and the ARM64 command on ARM
-machines. A single executable cannot run across Windows, macOS, and Linux; each platform needs
-its own artifact above.
+Linux does not have one universal package format:
+
+- **AppImage** is a single portable file that runs on most distributions without installing.
+- **RPM** is the native package for Fedora, RHEL, CentOS, Rocky Linux, AlmaLinux, and openSUSE.
+- **DEB** is the native package for Debian, Ubuntu, Linux Mint, and Pop!_OS.
+
+Install the native package with your distribution's package manager:
+
+```bash
+sudo dnf install ./dist/Snapleaf-1.0.0-x86_64.rpm      # Fedora / RHEL family
+sudo zypper install ./dist/Snapleaf-1.0.0-x86_64.rpm   # openSUSE
+sudo apt install ./dist/Snapleaf-1.0.0-amd64.deb       # Debian / Ubuntu family
+```
+
+All Linux packages are architecture-specific: use the x64 commands on Intel/AMD machines and
+the ARM64 command on ARM machines. A single executable cannot run across Windows, macOS, and
+Linux; each platform needs its own artifact above.
 
 Build on the matching operating system:
 
@@ -114,6 +132,9 @@ Build on the matching operating system:
   cannot be created reliably from a Windows host.
 - **Windows**: run `npm run dist:win` on Windows. An unpacked build is available at
   `dist/win-unpacked/Snapleaf.exe`.
+
+Building the Linux package from a Windows machine? Follow
+[docs/BUILD-LINUX-WSL.md](docs/BUILD-LINUX-WSL.md) for the WSL setup and commands.
 
 If Start/search or taskbar pinning still shows **Electron** with the default icon, a stale
 Start-menu shortcut is claiming Snapleaf's AppUserModelID. Remove any old `Electron.lnk` or
