@@ -1,6 +1,6 @@
 {
   "name": "snapleaf",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Fast, local-first screenshot capture, annotation, and sharing.",
   "main": "./out/main/index.js",
   "author": {
@@ -20,6 +20,7 @@
     "test": "vitest run",
     "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
     "dist": "npm run build && electron-builder --win nsis",
+    "build:exe": "npm run build && electron-builder --win nsis --publish never",
     "test:e2e": "node scripts/e2e.mjs",
     "test:e2e:packaged": "node scripts/e2e-packaged.mjs"
   },
@@ -27,7 +28,8 @@
     "lucide-react": "^1.78.0",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "uiohook-napi": "1.5.5"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",
@@ -56,6 +58,9 @@
       "package.json"
     ],
     "asar": true,
+    "asarUnpack": [
+      "node_modules/uiohook-napi/**"
+    ],
     "win": {
       "target": [
         {

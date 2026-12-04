@@ -20,17 +20,14 @@ import {
   type DisplayInfo,
   type OverlayConfirm,
   type OverlayInit,
-  type SelectionRect,
-  type ServerInfo,
-  type UploadRecord,
-  type UploadResult
+  type SelectionRect
 } from '../shared/types';
 import type { Settings } from '../shared/settings';
-import { extensionFor, formatFilename, parseDataUrl, sanitizeFilename } from '../shared/format';
+import { extensionFor, formatFilename, sanitizeFilename } from '../shared/format';
+import { parseDataUrl } from './data-url';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import type { Library } from './library';
-import type { UploadServer } from './upload-server';
 import { log } from './logger';
 import { printImage } from './print';
 
@@ -89,7 +86,6 @@ export class CaptureService {
     private readonly windows: WindowManager,
     private readonly settings: SettingsStore,
     private readonly library: Library,
-    private readonly uploadServer: UploadServer,
     private readonly iconPath: string
   ) {
     this.windows.setOverlayFailureHandler(() => this.cancelSession());
@@ -99,6 +95,11 @@ export class CaptureService {
    * Create or refresh the hidden overlay windows for the connected displays so
    * the next capture can show one immediately. Deferred while a capture runs.
    */
+  /** True while a region capture is open or being prepared. */
+  isCapturing(): boolean {
+    return this.session !== null || this.busy;
+  }
+
   prewarmOverlays(): void {
     if (this.session || this.busy) {
       this.prewarmPending = true;
@@ -412,11 +413,6 @@ export class CaptureService {
         }
         return;
       }
-      if (action === 'upload') {
-        const uploaded = await this.uploadDataUrl(dataUrl, undefined, undefined);
-        if (uploaded) this.windows.showUpload(uploaded.record.id);
-        return;
-      }
       if (action === 'print') {
         await printImage(dataUrl);
       }
@@ -482,53 +478,6 @@ export class CaptureService {
     writeFileSync(result.filePath, payload);
     log.info('Screenshot saved', { path: result.filePath, bytes: payload.byteLength });
     return { canceled: false, path: result.filePath };
-  }
-
-  async uploadDataUrl(
-    dataUrl: string,
-    originalName: string | undefined,
-    dimensions: { width: number; height: number } | undefined
-  ): Promise<UploadResult | null> {
-    const settings = this.settings.get();
-    if (!settings.upload.localServer) {
-      const answer = await dialog.showMessageBox({
-        type: 'info',
-        title: 'Local sharing is off',
-        message: 'Turn on the built-in sharing server to upload screenshots.',
-        detail: 'Snapleaf creates local links on your computer or network. No account or cloud service is required.',
-        buttons: ['Open sharing settings', 'Cancel'],
-        defaultId: 0,
-        cancelId: 1
-      });
-      if (answer.response === 0) this.windows.showSettings();
-      return null;
-    }
-    const info = this.uploadServer.getInfo();
-    if (!info.running) {
-      await this.showError('Sharing server is not running', info.error || 'Open Settings → Sharing and try a different port.');
-      return null;
-    }
-    const { buffer } = parseDataUrl(dataUrl);
-    const image = nativeImage.createFromBuffer(buffer);
-    if (image.isEmpty()) throw new Error('Image could not be decoded');
-    const size = dimensions ?? image.getSize();
-    const format = settings.upload.format;
-    const payload = format === 'jpeg' ? image.toJPEG(Math.round(settings.upload.jpegQuality)) : buffer;
-    const record = this.uploadServer.storeUpload(payload, {
-      format,
-      width: size.width,
-      height: size.height,
-      originalName: originalName || formatFilename(settings.save.filenamePattern)
-    });
-    if (settings.upload.autoCopyLink) {
-      await clipboard.writeText(record.pageUrl);
-    }
-    this.notify(
-      settings.upload.autoCopyLink ? 'Screenshot uploaded — link copied' : 'Screenshot uploaded',
-      record.pageUrl,
-      () => this.windows.showUpload(record.id)
-    );
-    return { record, server: this.uploadServer.getInfo() };
   }
 
   private notify(title: string, body: string, onClick?: () => void): void {

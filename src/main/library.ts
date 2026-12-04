@@ -11,15 +11,14 @@ import {
 } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import type { CaptureRecord, CaptureSource, GalleryData, UploadRecord } from '../shared/types';
-import { parseDataUrl } from '../shared/format';
+import type { CaptureRecord, CaptureSource, GalleryData } from '../shared/types';
+import { parseDataUrl } from './data-url';
 import { appPaths } from './paths';
 import { log } from './logger';
 
 interface LibraryFile {
   version: number;
   captures: CaptureRecord[];
-  uploads: UploadRecord[];
 }
 
 function randomId(prefix: string): string {
@@ -45,13 +44,12 @@ export class Library extends EventEmitter {
       const parsed = JSON.parse(readFileSync(appPaths().libraryFile, 'utf8')) as Partial<LibraryFile>;
       return {
         version: 1,
-        captures: Array.isArray(parsed.captures) ? parsed.captures : [],
-        uploads: Array.isArray(parsed.uploads) ? parsed.uploads : []
+        captures: Array.isArray(parsed.captures) ? parsed.captures : []
       };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') log.warn('Could not read library index', { error: String(error) });
-      return { version: 1, captures: [], uploads: [] };
+      return { version: 1, captures: [] };
     }
   }
 
@@ -67,17 +65,15 @@ export class Library extends EventEmitter {
   }
 
   private prune(): void {
-    const before = this.data.captures.length + this.data.uploads.length;
+    const before = this.data.captures.length;
     this.data.captures = this.data.captures.filter((record) => existsSync(record.path));
-    this.data.uploads = this.data.uploads.filter((record) => existsSync(record.path));
-    if (this.data.captures.length + this.data.uploads.length !== before) this.persist();
+    if (this.data.captures.length !== before) this.persist();
   }
 
   list(): GalleryData {
     this.prune();
     return {
-      captures: [...this.data.captures].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-      uploads: [...this.data.uploads].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      captures: [...this.data.captures].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     };
   }
 
@@ -143,61 +139,11 @@ export class Library extends EventEmitter {
     return this.data.captures.find((record) => record.id === id) ?? null;
   }
 
-  getUpload(id: string): UploadRecord | null {
-    return this.data.uploads.find((record) => record.id === id) ?? null;
-  }
-
-  addUpload(
-    buffer: Buffer,
-    meta: {
-      format: 'png' | 'jpeg';
-      width: number;
-      height: number;
-      originalName?: string;
-      baseUrl: string;
-    }
-  ): UploadRecord {
-    const id = randomBytes(5).toString('base64url').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || randomId('up');
-    const extension = meta.format === 'jpeg' ? 'jpg' : 'png';
-    const filename = `${id}.${extension}`;
-    const path = join(appPaths().uploads, filename);
-    writeFileSync(path, buffer);
-    const base = meta.baseUrl.replace(/\/+$/, '');
-    const record: UploadRecord = {
-      id,
-      filename,
-      path,
-      localUrl: `snapleaf://upload/${filename}`,
-      fileUrl: `${base}/i/${id}`,
-      pageUrl: `${base}/p/${id}`,
-      width: Math.max(1, Math.round(meta.width)),
-      height: Math.max(1, Math.round(meta.height)),
-      bytes: buffer.byteLength,
-      createdAt: new Date().toISOString(),
-      format: meta.format,
-      originalName: meta.originalName
-    };
-    this.data.uploads.unshift(record);
-    this.persist();
-    this.emit('changed');
-    return record;
-  }
-
   deleteCapture(id: string): boolean {
     const index = this.data.captures.findIndex((record) => record.id === id);
     if (index < 0) return false;
     const [record] = this.data.captures.splice(index, 1);
     this.removeFile(record.path, appPaths().captures);
-    this.persist();
-    this.emit('changed');
-    return true;
-  }
-
-  deleteUpload(id: string): boolean {
-    const index = this.data.uploads.findIndex((record) => record.id === id);
-    if (index < 0) return false;
-    const [record] = this.data.uploads.splice(index, 1);
-    this.removeFile(record.path, appPaths().uploads);
     this.persist();
     this.emit('changed');
     return true;

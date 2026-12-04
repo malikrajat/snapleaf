@@ -7,13 +7,11 @@ import {
   Download,
   ExternalLink,
   FileText,
-  FolderOpen,
   Globe2,
   Images,
   Info,
   Keyboard,
   Laptop,
-  Link2,
   Loader2,
   MapPin,
   Moon,
@@ -21,18 +19,19 @@ import {
   Quote,
   RefreshCw,
   Save,
-  Server,
   Settings2,
   Shield,
+  Sparkles,
   SlidersHorizontal,
   Sun,
   Trash2,
   User,
   Users
 } from 'lucide-react';
-import type { HotkeyStatus, ServerInfo, UpdateCheckResult } from '@shared/types';
+import type { HotkeyStatus, UpdateCheckResult } from '@shared/types';
 import type { Settings, ToolId } from '@shared/settings';
 import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
+import { laserKeyByCode } from '@shared/laser';
 import { formatFilename } from '@shared/format';
 import { api, errorMessage } from '../lib/api';
 import { useAppInfo, useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
@@ -47,8 +46,8 @@ type Section =
   | 'capture'
   | 'editor'
   | 'saving'
-  | 'sharing'
   | 'shortcuts'
+  | 'laser'
   | 'advanced'
   | 'developer'
   | 'about';
@@ -58,8 +57,8 @@ const SECTIONS: Array<{ id: Section; label: string; icon: typeof Settings2 }> = 
   { id: 'capture', label: 'Capture', icon: SlidersHorizontal },
   { id: 'editor', label: 'Editor', icon: Palette },
   { id: 'saving', label: 'Saving', icon: Save },
-  { id: 'sharing', label: 'Sharing', icon: Link2 },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
+  { id: 'laser', label: 'Laser', icon: Sparkles },
   { id: 'advanced', label: 'Advanced', icon: Shield },
   { id: 'developer', label: 'Developer', icon: User },
   { id: 'about', label: 'About', icon: Info }
@@ -136,7 +135,6 @@ const TOOL_LABELS: Record<ToolId, string> = {
 const HOTKEY_ROWS: Array<{ id: keyof Settings['hotkeys']; label: string; description: string }> = [
   { id: 'capture', label: 'Capture region', description: 'Open the region selector.' },
   { id: 'fullscreenSave', label: 'Save full screen', description: 'Grab the current display and open the save dialog.' },
-  { id: 'fullscreenUpload', label: 'Upload full screen', description: 'Grab the current display and share it immediately.' },
   { id: 'quickCopy', label: 'Copy full screen', description: 'Grab the current display and copy it to the clipboard.' }
 ];
 
@@ -156,7 +154,6 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
-  const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
 
   useEffect(() => {
     if (settings && !dirty) setDraft(settings);
@@ -173,7 +170,6 @@ export function SettingsPage() {
         setDirty(false);
         setSaveError(null);
         setSavedAt(Date.now());
-        setServerInfo(await api.upload.serverInfo());
       } catch (reason) {
         setSaveError(errorMessage(reason));
       } finally {
@@ -183,15 +179,8 @@ export function SettingsPage() {
     return () => window.clearTimeout(timer);
   }, [draft, dirty, setSettings]);
 
-  useEffect(() => {
-    api.upload
-      .serverInfo()
-      .then(setServerInfo)
-      .catch(() => undefined);
-  }, []);
-
   const patch = <
-    K extends 'general' | 'capture' | 'editor' | 'save' | 'upload' | 'hotkeys' | 'proxy' | 'updates'
+    K extends 'general' | 'capture' | 'editor' | 'save' | 'hotkeys' | 'proxy' | 'laser' | 'updates'
   >(
     key: K,
     value: Partial<Settings[K]>
@@ -350,18 +339,26 @@ export function SettingsPage() {
 
               <div className="settings-card">
                 <h3>Startup & tray</h3>
-                <Switch
-                  checked={draft.general.launchAtLogin}
-                  onChange={(value) => patch('general', { launchAtLogin: value })}
-                  label="Launch Snapleaf with Windows"
-                  description="Starts in the tray so your capture shortcut is always ready."
-                />
-                <Switch
-                  checked={draft.general.startMinimized}
-                  onChange={(value) => patch('general', { startMinimized: value })}
-                  label="Start minimized"
-                  description="Open only the tray icon when Snapleaf launches."
-                />
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Start with Windows</span>
+                    <span className="field-help">
+                      Snapleaf starts when you sign in. Tray keeps the capture shortcuts ready without a window.
+                      Applies in the installed app.
+                    </span>
+                  </div>
+                  <div className="segmented">
+                    <button type="button" className={draft.general.startup === 'off' ? 'active' : ''} onClick={() => patch('general', { startup: 'off' })}>
+                      Off
+                    </button>
+                    <button type="button" className={draft.general.startup === 'tray' ? 'active' : ''} onClick={() => patch('general', { startup: 'tray' })}>
+                      Tray
+                    </button>
+                    <button type="button" className={draft.general.startup === 'window' ? 'active' : ''} onClick={() => patch('general', { startup: 'window' })}>
+                      Open window
+                    </button>
+                  </div>
+                </div>
                 <Switch
                   checked={draft.general.singleClickTray}
                   onChange={(value) => patch('general', { singleClickTray: value })}
@@ -372,7 +369,7 @@ export function SettingsPage() {
                   checked={draft.general.notifications}
                   onChange={(value) => patch('general', { notifications: value })}
                   label="Show native notifications"
-                  description="Copy, save, and upload confirmations."
+                  description="Copy and save confirmations."
                 />
               </div>
             </>
@@ -553,115 +550,6 @@ export function SettingsPage() {
             </>
           ) : null}
 
-          {section === 'sharing' ? (
-            <>
-              <div className="settings-card">
-                <h3>Built-in sharing</h3>
-                <Switch
-                  checked={draft.upload.localServer}
-                  onChange={(value) => patch('upload', { localServer: value })}
-                  label="Run a local image server"
-                  description="Creates short links on this computer or your local network. No account, no cloud."
-                />
-                <div className="field-row">
-                  <div>
-                    <span className="field-label">Server port</span>
-                    <span className="field-help">Snapleaf falls back to a free port if this one is busy.</span>
-                  </div>
-                  <input
-                    className="text-input short"
-                    type="number"
-                    min={1024}
-                    max={65535}
-                    value={draft.upload.port}
-                    onChange={(event) => patch('upload', { port: Number(event.target.value) || 38473 })}
-                  />
-                </div>
-                <div className={`server-status ${serverInfo?.running ? 'is-up' : 'is-off'}`}>
-                  <Server size={16} />
-                  {serverInfo?.running ? (
-                    <span>Running at <code>{serverInfo.localUrl}</code></span>
-                  ) : (
-                    <span>{serverInfo?.error || 'Server is off'}</span>
-                  )}
-                  {serverInfo?.running ? (
-                    <button type="button" className="mini-button" onClick={() => void api.app.openExternal(serverInfo.localUrl)}>
-                      <ExternalLink size={13} /> Open
-                    </button>
-                  ) : null}
-                </div>
-                {serverInfo?.running ? (
-                  <div className="inline-actions">
-                    <button type="button" className="mini-button" onClick={() => { void api.upload.copyText(serverInfo.lanUrl); toast('LAN gallery link copied', 'success'); }}>
-                      <Copy size={13} /> Copy LAN link
-                    </button>
-                    <button type="button" className="mini-button" onClick={() => void api.app.openExternal(serverInfo.effectiveBaseUrl)}>
-                      <Images size={13} /> Open gallery
-                    </button>
-                    <button type="button" className="mini-button" onClick={() => void api.library.openUploadsFolder()}>
-                      <FolderOpen size={13} /> Uploads folder
-                    </button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="settings-card">
-                <h3>Links & format</h3>
-                <div className="field-row">
-                  <div>
-                    <span className="field-label">Public base URL</span>
-                    <span className="field-help">Optional. Put a reverse proxy in front of the local server to share outside your network.</span>
-                  </div>
-                  <input
-                    className="text-input"
-                    placeholder="https://shots.example.com"
-                    value={draft.upload.publicBaseUrl}
-                    onChange={(event) => patch('upload', { publicBaseUrl: event.target.value })}
-                    spellCheck={false}
-                  />
-                </div>
-                <div className="field-row">
-                  <div>
-                    <span className="field-label">Upload format</span>
-                    <span className="field-help">Links are generated after the image is stored.</span>
-                  </div>
-                  <select value={draft.upload.format} onChange={(event) => patch('upload', { format: event.target.value as 'png' | 'jpeg' })}>
-                    <option value="png">PNG</option>
-                    <option value="jpeg">JPEG</option>
-                  </select>
-                </div>
-                {draft.upload.format === 'jpeg' ? (
-                  <div className="field-row">
-                    <div>
-                      <span className="field-label">JPEG quality</span>
-                      <span className="field-help">For shared links only.</span>
-                    </div>
-                    <label className="range-control wide">
-                      <input type="range" min={30} max={100} value={draft.upload.jpegQuality} onChange={(event) => patch('upload', { jpegQuality: Number(event.target.value) })} />
-                      <b>{draft.upload.jpegQuality}</b>
-                    </label>
-                  </div>
-                ) : null}
-                <Switch
-                  checked={draft.upload.autoCopyLink}
-                  onChange={(value) => patch('upload', { autoCopyLink: value })}
-                  label="Copy the link after uploading"
-                  description="The page URL is copied to your clipboard."
-                />
-                <Switch
-                  checked={draft.upload.autoCloseWindow}
-                  onChange={(value) => patch('upload', { autoCloseWindow: value })}
-                  label="Close the upload window automatically"
-                  description="Closes the share window a moment after the link is ready."
-                />
-                <p className="settings-note">
-                  <Info size={14} />
-                  Links use your computer's LAN address by default. For internet sharing, point a domain or tunnel at the port above and fill in the public base URL.
-                </p>
-              </div>
-            </>
-          ) : null}
-
           {section === 'shortcuts' ? (
             <div className="settings-card">
               <h3>Global shortcuts</h3>
@@ -719,6 +607,81 @@ export function SettingsPage() {
             </div>
           ) : null}
 
+          {section === 'laser' ? (
+            <div className="settings-card">
+              <h3>Laser pointer</h3>
+              <p className="settings-note">
+                <Info size={14} />
+                Hold the key below and drag with the left mouse button to draw a temporary line over any app. Nothing
+                is dimmed, and clicks still reach the app underneath.
+              </p>
+              <Switch
+                checked={draft.laser.enabled}
+                onChange={(value) => patch('laser', { enabled: value })}
+                label="Enable the laser pointer"
+                description="Snapleaf watches only the hold key below. It does not record other keystrokes."
+              />
+              <div className="field-row">
+                <div>
+                  <span className="field-label">Hold to draw</span>
+                  <span className="field-help">Click the key, then press the one you want. Ctrl, Shift, Alt, F1–F12, and Insert work.</span>
+                </div>
+                <LaserKeyPicker
+                  value={draft.laser.holdKey}
+                  onChange={(holdKey) => patch('laser', { holdKey })}
+                  disabled={!draft.laser.enabled}
+                />
+              </div>
+              <div className="field-row">
+                <div>
+                  <span className="field-label">Color</span>
+                  <span className="field-help">Stroke color of the laser line.</span>
+                </div>
+                <input
+                  type="color"
+                  value={draft.laser.color}
+                  onChange={(event) => patch('laser', { color: event.target.value })}
+                  aria-label="Laser color"
+                />
+              </div>
+              <div className="field-row">
+                <div>
+                  <span className="field-label">Thickness</span>
+                  <span className="field-help">Width of the line in pixels.</span>
+                </div>
+                <label className="range-control wide">
+                  <input
+                    type="range"
+                    min={1}
+                    max={30}
+                    value={draft.laser.width}
+                    onChange={(event) => patch('laser', { width: Number(event.target.value) })}
+                    aria-label="Laser thickness"
+                  />
+                  <b>{draft.laser.width}px</b>
+                </label>
+              </div>
+              <div className="field-row">
+                <div>
+                  <span className="field-label">Fade after</span>
+                  <span className="field-help">How long a drawn line stays on screen before it disappears.</span>
+                </div>
+                <label className="range-control wide">
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={10}
+                    step={0.1}
+                    value={draft.laser.fadeSeconds}
+                    onChange={(event) => patch('laser', { fadeSeconds: Number(event.target.value) })}
+                    aria-label="Fade time in seconds"
+                  />
+                  <b>{draft.laser.fadeSeconds.toFixed(1)} s</b>
+                </label>
+              </div>
+            </div>
+          ) : null}
+
           {section === 'advanced' ? (
             <>
               <div className="settings-card">
@@ -726,7 +689,7 @@ export function SettingsPage() {
                 <div className="field-row">
                   <div>
                     <span className="field-label">Connection mode</span>
-                    <span className="field-help">Applies to external web requests, not the local sharing server.</span>
+                    <span className="field-help">Applies to external web requests.</span>
                   </div>
                   <select value={draft.proxy.mode} onChange={(event) => patch('proxy', { mode: event.target.value as Settings['proxy']['mode'] })}>
                     <option value="system">Use system proxy</option>
@@ -795,7 +758,6 @@ export function SettingsPage() {
                 <div className="path-list">
                   <div><span>Data folder</span><code>{info?.userData}</code><button type="button" className="mini-button" onClick={() => void api.app.openPath(info?.userData ?? '')}>Open</button></div>
                   <div><span>Captures</span><code>{info?.capturesDir}</code><button type="button" className="mini-button" onClick={() => void api.library.openCapturesFolder()}>Open</button></div>
-                  <div><span>Uploads</span><code>{info?.uploadsDir}</code><button type="button" className="mini-button" onClick={() => void api.library.openUploadsFolder()}>Open</button></div>
                   <div><span>Logs</span><code>{info?.logsDir}</code><button type="button" className="mini-button" onClick={() => void api.app.openPath(info?.logsDir ?? '')}>Open</button></div>
                 </div>
                 <div className="inline-actions">
@@ -923,14 +885,13 @@ export function SettingsPage() {
                 <Logo size={54} />
                 <div>
                   <h2>Snapleaf</h2>
-                  <p>Capture. Mark up. Share. A local-first screenshot studio.</p>
+                  <p>Capture. Mark up. Keep. A local-first screenshot studio.</p>
                 </div>
               </div>
               <dl className="about-grid">
                 <div><dt>Version</dt><dd>{info?.version ?? '0.2.0'}</dd></div>
                 <div><dt>Electron</dt><dd>{info?.electron ?? '—'}</dd></div>
                 <div><dt>Platform</dt><dd>{info?.platform ?? '—'}</dd></div>
-                <div><dt>Sharing</dt><dd>{serverInfo?.running ? `Port ${serverInfo.port}` : 'Off'}</dd></div>
               </dl>
               <p className="about-copy">
                 Snapleaf is an original, clean-room implementation inspired by the workflow of classic
@@ -938,7 +899,7 @@ export function SettingsPage() {
                 performed on a locally installed copy using REA with Ghidra.
               </p>
               <p className="about-copy">
-                Your screenshots and edits stay on this computer unless you explicitly share a link.
+                Your screenshots and edits stay on this computer. Nothing is uploaded.
               </p>
               <div className="about-badges">
                 <span><Shield size={14} /> Local-first</span>
@@ -962,14 +923,72 @@ export function SettingsPage() {
   );
 }
 
+/** Records the next supported key press as the laser hold key. Escape cancels. */
+function LaserKeyPicker({
+  value,
+  onChange,
+  disabled
+}: {
+  value: string;
+  onChange: (code: string) => void;
+  disabled: boolean;
+}) {
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!listening) return;
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === 'Escape') {
+        setListening(false);
+        setError(null);
+        return;
+      }
+      const option = laserKeyByCode(event.code);
+      if (!option) {
+        setError('That key cannot be used. Try Ctrl, Shift, Alt, F1–F12, or Insert.');
+        return;
+      }
+      setError(null);
+      setListening(false);
+      onChange(option.code);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [listening, onChange]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+      <button
+        type="button"
+        className={`button ${listening ? 'primary' : ''}`}
+        disabled={disabled}
+        onClick={() => {
+          setError(null);
+          setListening((current) => !current);
+        }}
+      >
+        {listening ? 'Press a key…' : laserKeyByCode(value)?.label ?? value}
+      </button>
+      {error ? (
+        <span className="hotkey-error">
+          <AlertCircle size={13} /> {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function sectionDescription(section: Section): string {
   switch (section) {
     case 'general': return 'Startup, appearance, and day-to-day behavior.';
     case 'capture': return 'How the screen is captured and remembered.';
     case 'editor': return 'Defaults for new annotations.';
     case 'saving': return 'Where and how screenshots are written to disk.';
-    case 'sharing': return 'The built-in local image server and share links.';
     case 'shortcuts': return 'System-wide capture shortcuts.';
+    case 'laser': return 'Draw temporary lines on screen while holding a key.';
     case 'advanced': return 'Proxy, updates, storage, and diagnostics.';
     case 'developer': return 'About the developer, services, and client references.';
     case 'about': return 'Version and project details.';

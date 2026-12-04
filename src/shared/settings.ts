@@ -1,6 +1,10 @@
 import { DEFAULT_UPDATE_FEED } from './update';
+import { DEFAULT_LASER_KEY, laserKeyByCode } from './laser';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
+/** off: not started with Windows; tray: started hidden in the notification area; window: started with the home window open. */
+export type StartupMode = 'off' | 'tray' | 'window';
+export const STARTUP_MODES: readonly StartupMode[] = ['off', 'tray', 'window'];
 export type ImageFormat = 'png' | 'jpeg';
 export type ToolId =
   | 'pen'
@@ -33,8 +37,8 @@ export interface Settings {
   general: {
     theme: ThemeMode;
     language: string;
-    launchAtLogin: boolean;
-    startMinimized: boolean;
+    /** How Snapleaf starts with Windows. */
+    startup: StartupMode;
     notifications: boolean;
     singleClickTray: boolean;
   };
@@ -62,24 +66,23 @@ export interface Settings {
     optimizePng: boolean;
     openFolderAfterSave: boolean;
   };
-  upload: {
-    localServer: boolean;
-    port: number;
-    publicBaseUrl: string;
-    format: ImageFormat;
-    jpegQuality: number;
-    autoCopyLink: boolean;
-    autoCloseWindow: boolean;
-  };
   hotkeys: {
     capture: HotkeyBinding;
     fullscreenSave: HotkeyBinding;
-    fullscreenUpload: HotkeyBinding;
     quickCopy: HotkeyBinding;
   };
   proxy: {
     mode: 'system' | 'none' | 'manual';
     server: string;
+  };
+  laser: {
+    enabled: boolean;
+    /** DOM KeyboardEvent.code of the key that must be held to draw. */
+    holdKey: string;
+    color: string;
+    width: number;
+    /** Seconds before each stroke has fully faded out. */
+    fadeSeconds: number;
   };
   updates: {
     checkOnLaunch: boolean;
@@ -132,8 +135,7 @@ export function createDefaultSettings(): Settings {
     general: {
       theme: 'system',
       language: 'en',
-      launchAtLogin: false,
-      startMinimized: false,
+      startup: 'tray',
       notifications: true,
       singleClickTray: true
     },
@@ -161,24 +163,21 @@ export function createDefaultSettings(): Settings {
       optimizePng: true,
       openFolderAfterSave: false
     },
-    upload: {
-      localServer: true,
-      port: 38473,
-      publicBaseUrl: '',
-      format: 'png',
-      jpegQuality: 90,
-      autoCopyLink: true,
-      autoCloseWindow: false
-    },
     hotkeys: {
       capture: { enabled: true, accelerator: 'PrintScreen' },
       fullscreenSave: { enabled: false, accelerator: 'Alt+Shift+PrintScreen' },
-      fullscreenUpload: { enabled: false, accelerator: 'Control+Alt+PrintScreen' },
       quickCopy: { enabled: false, accelerator: 'Alt+Shift+C' }
     },
     proxy: {
       mode: 'system',
       server: ''
+    },
+    laser: {
+      enabled: true,
+      holdKey: DEFAULT_LASER_KEY,
+      color: '#ff3b30',
+      width: 4,
+      fadeSeconds: 1.5
     },
     updates: {
       checkOnLaunch: true,
@@ -216,6 +215,10 @@ function asEnum<T extends string>(value: unknown, allowed: readonly T[], fallbac
   return typeof value === 'string' && (allowed as readonly string[]).includes(value)
     ? (value as T)
     : fallback;
+}
+
+function asHexColor(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
 }
 
 function asNullableVersion(value: unknown): string | null {
@@ -266,9 +269,9 @@ export function normalizeSettings(input: unknown): Settings {
   const capture = asRecord(raw.capture);
   const editor = asRecord(raw.editor);
   const save = asRecord(raw.save);
-  const upload = asRecord(raw.upload);
   const hotkeys = asRecord(raw.hotkeys);
   const proxy = asRecord(raw.proxy);
+  const laser = asRecord(raw.laser);
   const updates = asRecord(raw.updates);
 
   return {
@@ -276,8 +279,7 @@ export function normalizeSettings(input: unknown): Settings {
     general: {
       theme: asEnum(general.theme, ['system', 'light', 'dark'] as const, defaults.general.theme),
       language: asString(general.language, defaults.general.language, 16),
-      launchAtLogin: asBoolean(general.launchAtLogin, defaults.general.launchAtLogin),
-      startMinimized: asBoolean(general.startMinimized, defaults.general.startMinimized),
+      startup: asEnum(general.startup, STARTUP_MODES, defaults.general.startup),
       notifications: asBoolean(general.notifications, defaults.general.notifications),
       singleClickTray: asBoolean(general.singleClickTray, defaults.general.singleClickTray)
     },
@@ -305,24 +307,22 @@ export function normalizeSettings(input: unknown): Settings {
       optimizePng: asBoolean(save.optimizePng, defaults.save.optimizePng),
       openFolderAfterSave: asBoolean(save.openFolderAfterSave, defaults.save.openFolderAfterSave)
     },
-    upload: {
-      localServer: asBoolean(upload.localServer, defaults.upload.localServer),
-      port: Math.round(asNumber(upload.port, defaults.upload.port, 1024, 65535)),
-      publicBaseUrl: asString(upload.publicBaseUrl, defaults.upload.publicBaseUrl, 512),
-      format: asEnum(upload.format, ['png', 'jpeg'] as const, defaults.upload.format),
-      jpegQuality: asNumber(upload.jpegQuality, defaults.upload.jpegQuality, 30, 100),
-      autoCopyLink: asBoolean(upload.autoCopyLink, defaults.upload.autoCopyLink),
-      autoCloseWindow: asBoolean(upload.autoCloseWindow, defaults.upload.autoCloseWindow)
-    },
     hotkeys: {
       capture: asHotkey(hotkeys.capture, defaults.hotkeys.capture),
       fullscreenSave: asHotkey(hotkeys.fullscreenSave, defaults.hotkeys.fullscreenSave),
-      fullscreenUpload: asHotkey(hotkeys.fullscreenUpload, defaults.hotkeys.fullscreenUpload),
       quickCopy: asHotkey(hotkeys.quickCopy, defaults.hotkeys.quickCopy)
     },
     proxy: {
       mode: asEnum(proxy.mode, ['system', 'none', 'manual'] as const, defaults.proxy.mode),
       server: asString(proxy.server, defaults.proxy.server, 512)
+    },
+    laser: {
+      enabled: asBoolean(laser.enabled, defaults.laser.enabled),
+      holdKey:
+        typeof laser.holdKey === 'string' && laserKeyByCode(laser.holdKey) ? laser.holdKey : defaults.laser.holdKey,
+      color: asHexColor(laser.color, defaults.laser.color),
+      width: asNumber(laser.width, defaults.laser.width, 1, 30),
+      fadeSeconds: asNumber(laser.fadeSeconds, defaults.laser.fadeSeconds, 0.2, 10)
     },
     updates: {
       checkOnLaunch: asBoolean(updates.checkOnLaunch, defaults.updates.checkOnLaunch),

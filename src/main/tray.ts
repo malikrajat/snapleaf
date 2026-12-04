@@ -64,10 +64,6 @@ export class TrayManager {
         label: 'Save full screen now',
         click: () => this.actions.startFullscreen('save')
       },
-      {
-        label: 'Upload full screen now',
-        click: () => this.actions.startFullscreen('upload')
-      },
       { type: 'separator' },
       {
         label: 'Gallery',

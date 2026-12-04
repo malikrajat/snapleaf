@@ -23,7 +23,7 @@ export function registerSnapleafProtocol(): void {
   protocol.handle('snapleaf', async (request) => {
     try {
       const url = new URL(request.url);
-      const folder = url.hostname === 'upload' ? appPaths().uploads : url.hostname === 'capture' ? appPaths().captures : null;
+      const folder = url.hostname === 'capture' ? appPaths().captures : null;
       if (!folder) return new Response('Not found', { status: 404 });
       const name = basename(decodeURIComponent(url.pathname));
       const file = join(folder, name);

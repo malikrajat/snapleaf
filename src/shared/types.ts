@@ -16,7 +16,7 @@ export interface SelectionRect {
   height: number;
 }
 
-export type CaptureAction = 'edit' | 'copy' | 'save' | 'upload' | 'print';
+export type CaptureAction = 'edit' | 'copy' | 'save' | 'print';
 export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard';
 
 export interface OverlayInit {
@@ -51,24 +51,8 @@ export interface CaptureRecord {
   displayLabel?: string;
 }
 
-export interface UploadRecord {
-  id: string;
-  filename: string;
-  path: string;
-  localUrl: string;
-  fileUrl: string;
-  pageUrl: string;
-  width: number;
-  height: number;
-  bytes: number;
-  createdAt: string;
-  format: 'png' | 'jpeg';
-  originalName?: string;
-}
-
 export interface GalleryData {
   captures: CaptureRecord[];
-  uploads: UploadRecord[];
 }
 
 export interface AppInfo {
@@ -78,19 +62,7 @@ export interface AppInfo {
   platform: string;
   userData: string;
   capturesDir: string;
-  uploadsDir: string;
   logsDir: string;
-  upload: ServerInfo;
-}
-
-export interface ServerInfo {
-  running: boolean;
-  port: number;
-  localUrl: string;
-  lanUrl: string;
-  publicBaseUrl: string;
-  effectiveBaseUrl: string;
-  error?: string;
 }
 
 export interface SaveRequest {
@@ -103,20 +75,6 @@ export interface SaveRequest {
 export interface SaveResult {
   canceled: boolean;
   path?: string;
-}
-
-export interface UploadRequest {
-  dataUrl: string;
-  format: 'png' | 'jpeg';
-  quality: number;
-  originalName?: string;
-  width: number;
-  height: number;
-}
-
-export interface UploadResult {
-  record: UploadRecord;
-  server: ServerInfo;
 }
 
 export interface HotkeyStatus {
@@ -162,6 +120,17 @@ export interface WindowState {
   maximized: boolean;
 }
 
+/**
+ * Messages the main process sends to the laser overlay. Points are in the
+ * overlay window's own coordinates, in device-independent pixels.
+ */
+export type LaserEvent =
+  | { type: 'config'; color: string; width: number; fadeMs: number }
+  | { type: 'down'; x: number; y: number }
+  | { type: 'move'; x: number; y: number }
+  | { type: 'up' }
+  | { type: 'clear' };
+
 export interface SnapleafApi {
   app: {
     info(): Promise<AppInfo>;
@@ -201,23 +170,15 @@ export interface SnapleafApi {
     save(request: SaveRequest): Promise<SaveResult>;
     copy(dataUrl: string): Promise<void>;
     print(dataUrl: string): Promise<void>;
-    upload(request: UploadRequest): Promise<UploadResult>;
     close(): void;
   };
   library: {
     list(): Promise<GalleryData>;
     deleteCapture(id: string): Promise<void>;
-    deleteUpload(id: string): Promise<void>;
     openCapture(id: string): Promise<void>;
     importImage(): Promise<CaptureRecord | null>;
     openCapturesFolder(): Promise<void>;
-    openUploadsFolder(): Promise<void>;
     onChanged(callback: () => void): () => void;
-  };
-  upload: {
-    get(id: string): Promise<UploadRecord | null>;
-    serverInfo(): Promise<ServerInfo>;
-    copyText(text: string): Promise<void>;
   };
   notifications: {
     show(title: string, body: string): void;
@@ -232,6 +193,9 @@ export interface SnapleafApi {
     dismiss(kind: UpdateDismissKind): Promise<UpdateCheckResult>;
     open(): Promise<void>;
     onChanged(callback: (result: UpdateCheckResult) => void): () => void;
+  };
+  laser: {
+    onEvent(callback: (event: LaserEvent) => void): () => void;
   };
   debug?: {
     captureWindow(path: string): Promise<void>;
@@ -275,21 +239,14 @@ export const IPC = {
   editorSave: 'editor:save',
   editorCopy: 'editor:copy',
   editorPrint: 'editor:print',
-  editorUpload: 'editor:upload',
   editorClose: 'editor:close',
 
   libraryList: 'library:list',
   libraryDeleteCapture: 'library:delete-capture',
-  libraryDeleteUpload: 'library:delete-upload',
   libraryOpenCapture: 'library:open-capture',
   libraryImportImage: 'library:import-image',
   libraryOpenCaptures: 'library:open-captures',
-  libraryOpenUploads: 'library:open-uploads',
   libraryChanged: 'library:changed',
-
-  uploadGet: 'upload:get',
-  uploadServerInfo: 'upload:server-info',
-  uploadCopyText: 'upload:copy-text',
 
   notifyShow: 'notify:show',
 
@@ -298,6 +255,8 @@ export const IPC = {
   updateDismiss: 'updates:dismiss',
   updateOpen: 'updates:open',
   updateChanged: 'updates:changed',
+
+  laserEvent: 'laser:event',
 
   debugCaptureWindow: 'debug:capture-window',
   debugOpenFixtureEditor: 'debug:open-fixture-editor'

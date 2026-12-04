@@ -60,11 +60,11 @@ export class WindowManager {
   private home: BrowserWindow | null = null;
   private settings: BrowserWindow | null = null;
   private gallery: BrowserWindow | null = null;
-  private upload: BrowserWindow | null = null;
   private editors = new Map<number, BrowserWindow>();
   private overlays = new Map<number, BrowserWindow>();
   private overlayKeys = new Map<number, string>();
   private overlayFailure: (() => void) | null = null;
+  private laser: BrowserWindow | null = null;
 
   constructor(private readonly icon: string) {}
 
@@ -170,25 +170,6 @@ export class WindowManager {
     return win;
   }
 
-  showUpload(id: string): BrowserWindow {
-    if (this.upload && !this.upload.isDestroyed()) {
-      this.upload.show();
-      this.upload.focus();
-      return this.upload;
-    }
-    const win = this.create(`/upload?id=${encodeURIComponent(id)}`, {
-      width: 1160,
-      height: 780,
-      minWidth: 760,
-      minHeight: 560,
-      center: true
-    }, 'normal');
-    win.on('closed', () => {
-      this.upload = null;
-    });
-    this.upload = win;
-    return win;
-  }
 
   showEditor(captureId: string): BrowserWindow {
     const area = screen.getPrimaryDisplay().workAreaSize;
@@ -302,7 +283,7 @@ export class WindowManager {
 
   restoreAfterCapture(windows: BrowserWindow[]): void {
     for (const win of windows) {
-      if (!win.isDestroyed() && win !== this.upload) win.show();
+      if (!win.isDestroyed()) win.show();
     }
   }
 
@@ -311,16 +292,68 @@ export class WindowManager {
       this.home,
       this.settings,
       this.gallery,
-      this.upload,
       ...this.editors.values(),
       ...this.overlays.values()
     ].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()));
+  }
+
+  /**
+   * The laser window is a transparent, click-through layer over every display.
+   * It is deliberately not in allWindows(): capture hides and restores that list,
+   * and the laser must never be shown again by a capture restore.
+   */
+  ensureLaser(bounds: Electron.Rectangle): BrowserWindow {
+    const current = this.laser;
+    if (current && !current.isDestroyed()) {
+      const existing = current.getBounds();
+      if (
+        existing.x === bounds.x &&
+        existing.y === bounds.y &&
+        existing.width === bounds.width &&
+        existing.height === bounds.height
+      ) {
+        return current;
+      }
+      current.destroy();
+    }
+    const win = this.create('/laser', {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      thickFrame: false,
+      title: 'Snapleaf laser',
+      focusable: false
+    }, 'overlay', false);
+    win.setBounds(bounds);
+    win.setIgnoreMouseEvents(true);
+    this.laser = win;
+    win.on('closed', () => {
+      if (this.laser === win) this.laser = null;
+    });
+    return win;
+  }
+
+  getLaser(): BrowserWindow | null {
+    return this.laser && !this.laser.isDestroyed() ? this.laser : null;
   }
 
   closeAll(): void {
     for (const win of this.allWindows()) {
       if (!win.isDestroyed()) win.destroy();
     }
+    if (this.laser && !this.laser.isDestroyed()) this.laser.destroy();
+    this.laser = null;
     this.overlays.clear();
     this.editors.clear();
   }

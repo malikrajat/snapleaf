@@ -7,7 +7,7 @@ import {
   Images,
   ImagePlus,
   Keyboard,
-  Link2,
+  Save,
   Monitor,
   Settings,
   ShieldCheck,
@@ -82,10 +82,10 @@ export function HomePage() {
         <section className="hero">
           <div className="hero-copy">
             <div className="eyebrow"><Sparkles size={14} /> The screenshot tool that stays out of your way</div>
-            <h1>Capture it. Mark it. Share it.</h1>
+            <h1>Capture it. Mark it. Keep it.</h1>
             <p>
-              Select any part of your screen, add clear annotations in seconds, and copy, save,
-              or share a link. Local-first by default — no account, no upload required.
+              Select any part of your screen, add clear annotations in seconds, then copy or save it.
+              Everything stays on this computer — no account, no upload.
             </p>
             <div className="hero-actions">
               <button type="button" className="button primary large" onClick={() => void startRegion()} disabled={starting}>
@@ -154,7 +154,7 @@ export function HomePage() {
               <div className="mock-toolbar">
                 <span><Camera size={15} /></span>
                 <span className="active"><Sparkles size={14} /></span>
-                <span><Link2 size={14} /></span>
+                <span><Save size={14} /></span>
               </div>
             </div>
             <div className="hero-glow" />
@@ -181,7 +181,7 @@ export function HomePage() {
           <button type="button" className="quick-card" onClick={() => api.app.openGallery()}>
             <span className="quick-icon"><Images size={20} /></span>
             <strong>Gallery</strong>
-            <span>Recent captures and shared links</span>
+            <span>Recent captures</span>
           </button>
         </section>
 
@@ -236,7 +236,7 @@ export function HomePage() {
           <div className="how-grid">
             <div><span>1</span><strong>Capture</strong><p>Press {hotkey}, drag a box, and the overlay gets out of the way.</p></div>
             <div><span>2</span><strong>Mark up</strong><p>Pen, arrows, boxes, text, highlights, and pixelate — with undo and redo.</p></div>
-            <div><span>3</span><strong>Share</strong><p>Copy, save, print, or share a self-hosted link from the built-in gallery.</p></div>
+            <div><span>3</span><strong>Keep</strong><p>Copy, save, or print the result. Everything is kept in the local gallery.</p></div>
           </div>
         </section>
       </main>
@@ -252,7 +252,6 @@ export function HomePage() {
             Hire me
           </button>
         </span>
-        <span>{info?.upload.running ? `Sharing on port ${info.upload.port}` : 'Sharing server off'}</span>
       </footer>
 
       <UpdatePrompt result={updateResult} onDismiss={dismissUpdate} />

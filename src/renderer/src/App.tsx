@@ -5,7 +5,7 @@ import { OverlayPage } from './pages/Overlay';
 import { EditorPage } from './pages/Editor';
 import { SettingsPage } from './pages/Settings';
 import { GalleryPage } from './pages/Gallery';
-import { UploadPage } from './pages/Upload';
+import { LaserPage } from './pages/Laser';
 
 interface Route {
   path: string;
@@ -24,7 +24,7 @@ const titles: Record<string, string> = {
   '/editor': 'Edit screenshot — Snapleaf',
   '/settings': 'Settings — Snapleaf',
   '/gallery': 'Gallery — Snapleaf',
-  '/upload': 'Screenshot shared — Snapleaf'
+  '/laser': 'Laser — Snapleaf'
 };
 
 export default function App() {
@@ -55,8 +55,8 @@ export default function App() {
     case '/gallery':
       page = <GalleryPage />;
       break;
-    case '/upload':
-      page = <UploadPage id={route.params.get('id') ?? ''} />;
+    case '/laser':
+      page = <LaserPage />;
       break;
     case '/home':
     default:

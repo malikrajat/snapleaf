@@ -64,12 +64,6 @@ export function formatRelativeTime(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
-export function parseDataUrl(dataUrl: string): { mime: string; buffer: Buffer } {
-  const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
-  if (!match) throw new Error('Unsupported image payload');
-  return { mime: match[1], buffer: Buffer.from(match[2], 'base64') };
-}
-
 export function isLocalUrl(url: string): boolean {
   try {
     const parsed = new URL(url);

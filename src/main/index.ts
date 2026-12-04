@@ -6,10 +6,10 @@ import type { Settings as SettingsType } from '../shared/settings';
 import { IPC } from '../shared/types';
 import { SettingsStore } from './settings-store';
 import { Library } from './library';
-import { UploadServer } from './upload-server';
 import { WindowManager } from './windows';
 import { CaptureService } from './capture';
 import { HotkeyManager } from './hotkeys';
+import { LaserService } from './laser';
 import { SystemHotkeyManager } from './system-hotkeys';
 import { TrayManager } from './tray';
 import { UpdateService } from './updates';
@@ -31,9 +31,9 @@ if (!gotLock) {
   let windows: WindowManager | null = null;
   let settings: SettingsStore | null = null;
   let library: Library | null = null;
-  let uploadServer: UploadServer | null = null;
   let capture: CaptureService | null = null;
   let hotkeys: HotkeyManager | null = null;
+  let laser: LaserService | null = null;
   let systemHotkeys: SystemHotkeyManager | null = null;
   let tray: TrayManager | null = null;
   let quitting = false;
@@ -69,10 +69,11 @@ if (!gotLock) {
   function applyLoginItem(next: SettingsType): void {
     if (!app.isPackaged) return;
     try {
+      // "tray" starts hidden in the notification area; "window" opens the home window.
       app.setLoginItemSettings({
-        openAtLogin: next.general.launchAtLogin,
+        openAtLogin: next.general.startup !== 'off',
         path: process.execPath,
-        args: ['--hidden']
+        args: next.general.startup === 'tray' ? ['--hidden'] : []
       });
     } catch (error) {
       log.warn('Could not update launch-at-login', { error: String(error) });
@@ -82,11 +83,9 @@ if (!gotLock) {
   async function applySettings(next: SettingsType, previous: SettingsType): Promise<HotkeyStatus[]> {
     nativeTheme.themeSource = next.general.theme;
     applyLoginItem(next);
+    laser?.apply(next.laser);
     await applyProxy(next);
-    if (!uploadServer || !hotkeys) return [];
-    const restartServer =
-      previous.upload.localServer !== next.upload.localServer || previous.upload.port !== next.upload.port;
-    if (restartServer) await uploadServer.restart();
+    if (!hotkeys) return [];
     const systemState = systemHotkeys?.sync(next);
     const statuses = hotkeys.apply(
       systemState
@@ -111,14 +110,10 @@ if (!gotLock) {
     settings = settingsStore;
     const libraryStore = new Library();
     library = libraryStore;
-    const server = new UploadServer(settingsStore, libraryStore);
-    uploadServer = server;
-    await server.start();
-
     const windowManager = new WindowManager(windowIconPath);
     windows = windowManager;
     libraryStore.on('changed', () => broadcast(IPC.libraryChanged, {}));
-    const captureService = new CaptureService(windowManager, settingsStore, libraryStore, server, iconPath);
+    const captureService = new CaptureService(windowManager, settingsStore, libraryStore, iconPath);
     capture = captureService;
     const systemHotkeyManager = new SystemHotkeyManager();
     systemHotkeys = systemHotkeyManager;
@@ -134,7 +129,6 @@ if (!gotLock) {
       {
         capture: () => void captureService.startRegion(),
         fullscreenSave: () => void captureService.startFullscreen('save'),
-        fullscreenUpload: () => void captureService.startFullscreen('upload'),
         quickCopy: () => void captureService.startFullscreen('copy')
       },
       (statuses) => {
@@ -143,13 +137,14 @@ if (!gotLock) {
       }
     );
     hotkeys = hotkeyManager;
+    const laserService = new LaserService(windowManager, () => captureService.isCapturing());
+    laser = laserService;
 
     registerIpc({
       windows: windowManager,
       settings: settingsStore,
       capture: captureService,
       library: libraryStore,
-      uploadServer: server,
       updates: updateService,
       iconPath,
       applySettings,
@@ -187,6 +182,7 @@ if (!gotLock) {
       printScreenTakeover: systemState.takeover
     });
     trayManager.refresh(statuses);
+    laserService.apply(settingsStore.get().laser);
 
     if (
       systemState.changed &&
@@ -202,7 +198,7 @@ if (!gotLock) {
 
     const hiddenLaunch = process.argv.includes('--hidden');
     const capturePath = process.env.SNAPLEAF_CAPTURE_PATH;
-    const shouldStayHidden = (settingsStore.get().general.startMinimized || hiddenLaunch) && trayManager.isReady();
+    const shouldStayHidden = hiddenLaunch && trayManager.isReady();
     if (capturePath) {
       let target = windowManager.showHome();
       if (process.env.SNAPLEAF_OPEN_SETTINGS === '1') target = windowManager.showSettings();
@@ -234,7 +230,10 @@ if (!gotLock) {
     // Created after the visible windows so startup order is unchanged. Keeps one
     // hidden overlay per display ready so a capture shows instantly.
     captureService.prewarmOverlays();
-    const resyncOverlays = () => captureService.prewarmOverlays();
+    const resyncOverlays = () => {
+      captureService.prewarmOverlays();
+      laserService.refreshWindow();
+    };
     screen.on('display-added', resyncOverlays);
     screen.on('display-removed', resyncOverlays);
     screen.on('display-metrics-changed', resyncOverlays);
@@ -242,7 +241,6 @@ if (!gotLock) {
     log.info('Snapleaf started', {
       version: app.getVersion(),
       electron: process.versions.electron,
-      uploadServer: server.getInfo(),
       hotkeys: statuses
     });
 
@@ -271,8 +269,8 @@ if (!gotLock) {
     try {
       capture?.dispose();
       hotkeys?.dispose();
+      laser?.dispose();
       tray?.destroy();
-      void uploadServer?.stop();
       windows?.closeAll();
     } catch (error) {
       log.warn('Cleanup during quit failed', { error: String(error) });

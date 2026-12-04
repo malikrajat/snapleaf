@@ -19,7 +19,6 @@ import {
   Trash2,
   Type,
   Undo2,
-  Upload,
   X,
   ZoomIn,
   ZoomOut
@@ -526,7 +525,7 @@ export function EditorPage({ captureId }: { captureId: string }) {
     image.src = dataUrl;
   };
 
-  const runAction = async (action: 'copy' | 'save' | 'upload' | 'print') => {
+  const runAction = async (action: 'copy' | 'save' | 'print') => {
     if (!baseImage || busy) return;
     const extra = pendingText();
     if (extra) commitText();
@@ -547,18 +546,6 @@ export function EditorPage({ captureId }: { captureId: string }) {
         if (!result.canceled && result.path) {
           toast('Screenshot saved', 'success');
           if (settings?.save.openFolderAfterSave) await api.app.showItemInFolder(result.path);
-        }
-      } else if (action === 'upload') {
-        const result = await api.editor.upload({
-          dataUrl,
-          format: settings?.upload.format ?? 'png',
-          quality: settings?.upload.jpegQuality ?? 90,
-          originalName: record?.filename,
-          width: canvas.width,
-          height: canvas.height
-        });
-        if (result) {
-          toast(settings?.upload.autoCopyLink ? 'Uploaded — link copied' : 'Screenshot uploaded', 'success');
         }
       } else {
         await api.editor.print(dataUrl);
@@ -612,11 +599,6 @@ export function EditorPage({ captureId }: { captureId: string }) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
         void runAction('save');
-        return;
-      }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'u') {
-        event.preventDefault();
-        void runAction('upload');
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
@@ -687,13 +669,9 @@ export function EditorPage({ captureId }: { captureId: string }) {
             {busy === 'copy' ? <Spinner label="" /> : <Copy size={16} />}
             <span>Copy</span>
           </button>
-          <button type="button" className="button ghost" onClick={() => void runAction('save')} disabled={Boolean(busy)}>
+          <button type="button" className="button primary" onClick={() => void runAction('save')} disabled={Boolean(busy)}>
             {busy === 'save' ? <Spinner label="" /> : <Save size={16} />}
             <span>Save</span>
-          </button>
-          <button type="button" className="button primary" onClick={() => void runAction('upload')} disabled={Boolean(busy)}>
-            {busy === 'upload' ? <Spinner label="" /> : <Upload size={16} />}
-            <span>Share</span>
           </button>
           <button type="button" className="icon-button" title="Print" onClick={() => void runAction('print')} disabled={Boolean(busy)}>
             <Printer size={17} />

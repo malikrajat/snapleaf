@@ -2117,6 +2117,28 @@ input[type="color"] {
   height: 100vh;
   cursor: crosshair;
 }
+/* Laser strokes only. The window is transparent and never takes input. */
+.laser-canvas {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+body[data-route="laser"] #root {
+  background: transparent;
+}
+/* Sits above the capture canvas and never takes input, so the animated
+   selection border cannot interfere with dragging or handles. */
+.capture-march-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
 .capture-hint {
   position: fixed;
   top: 18px;

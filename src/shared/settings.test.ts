@@ -10,7 +10,7 @@ describe('normalizeSettings', () => {
   it('fills missing values from defaults', () => {
     const settings = normalizeSettings({});
     expect(settings.general.theme).toBe('system');
-    expect(settings.upload.port).toBe(38473);
+    expect(settings.general.startup).toBe('tray');
     expect(settings.hotkeys.capture.accelerator).toBe('PrintScreen');
     expect(settings.capture.takeOverPrintScreen).toBe(true);
   });
@@ -35,17 +35,35 @@ describe('normalizeSettings', () => {
     expect(usesBarePrintScreen(settings)).toBe(false);
   });
 
+  it('validates laser pointer settings', () => {
+    const defaults = normalizeSettings({});
+    expect(defaults.laser).toEqual({ enabled: true, holdKey: 'ControlLeft', color: '#ff3b30', width: 4, fadeSeconds: 1.5 });
+
+    const bad = normalizeSettings({ laser: { holdKey: 'KeyA', color: 'red', width: 500, fadeSeconds: 0 } });
+    expect(bad.laser.holdKey).toBe('ControlLeft');
+    expect(bad.laser.color).toBe('#ff3b30');
+    expect(bad.laser.width).toBe(30);
+    expect(bad.laser.fadeSeconds).toBe(0.2);
+
+    expect(normalizeSettings({ laser: { holdKey: 'F8', color: '#00FF00' } }).laser).toMatchObject({
+      holdKey: 'F8',
+      color: '#00ff00'
+    });
+  });
+
   it('clamps numeric fields and rejects bad enums', () => {
     const settings = normalizeSettings({
-      upload: { port: 999999, format: 'gif', jpegQuality: 200 },
       save: { jpegQuality: -10 },
-      general: { theme: 'neon' }
+      general: { theme: 'neon', startup: 'always' }
     });
-    expect(settings.upload.port).toBe(65535);
-    expect(settings.upload.format).toBe('png');
-    expect(settings.upload.jpegQuality).toBe(100);
     expect(settings.save.jpegQuality).toBe(30);
     expect(settings.general.theme).toBe('system');
+    expect(settings.general.startup).toBe('tray');
+  });
+
+  it('keeps the chosen Windows startup mode', () => {
+    expect(normalizeSettings({ general: { startup: 'off' } }).general.startup).toBe('off');
+    expect(normalizeSettings({ general: { startup: 'window' } }).general.startup).toBe('window');
   });
 
   it('validates the stored selection', () => {

@@ -24,7 +24,6 @@ import {
   Trash2,
   Type,
   Undo2,
-  Upload,
   X
 } from 'lucide-react';
 import type { CaptureAction, OverlayInit, SelectionRect } from '@shared/types';
@@ -101,6 +100,30 @@ function traceSelectionPath(
     }
     ctx.closePath();
   }
+}
+
+// Marching-ants border. The dash is 5px on and 4px off, so one cycle is 9px.
+// The phase advances MARCH_SPEED px per second, which keeps the motion steady
+// regardless of the display's refresh rate.
+const MARCH_DASH: [number, number] = [5, 4];
+const MARCH_PERIOD = MARCH_DASH[0] + MARCH_DASH[1];
+const MARCH_SPEED = 28;
+
+/** Positive when the polygon runs clockwise on screen (y grows downward). */
+function signedArea(points: Point[]): number {
+  let sum = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const current = points[index];
+    const next = points[(index + 1) % points.length];
+    sum += current.x * next.y - next.x * current.y;
+  }
+  return sum;
+}
+
+interface MarchInput {
+  selection: SelectionRect | null;
+  shape: SelectionShape;
+  lassoPoints: Point[];
 }
 
 interface ResizeState {
@@ -287,6 +310,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [submitting, setSubmitting] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const marchCanvasRef = useRef<HTMLCanvasElement>(null);
+  const marchInput = useRef<MarchInput>({ selection: null, shape: 'rect', lassoPoints: [] });
   const annotationStart = useRef<Point | null>(null);
   const erasing = useRef(false);
   const eraseSnapshot = useRef<Annotation[] | null>(null);
@@ -370,18 +395,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         for (const annotation of annotations) drawAnnotation(ctx, annotation);
         if (draft) drawAnnotation(ctx, draft);
         ctx.restore();
-
-        ctx.save();
-        ctx.setLineDash([5, 4]);
-        traceSelectionPath(ctx, shape, selection, lassoPoints);
-        ctx.strokeStyle = 'rgba(0,0,0,.72)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        traceSelectionPath(ctx, shape, selection, lassoPoints);
-        ctx.strokeStyle = 'rgba(255,255,255,.98)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
+        // The moving border is painted on marchCanvasRef every animation frame.
       }
       if (!lassoDrawing && selectionShape !== 'lasso') {
         // Four corner squares plus four edge-wall squares. The dark plate keeps
@@ -410,6 +424,62 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     void api.capture.overlayReady();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image, init, draw]);
+
+  useEffect(() => {
+    marchInput.current = {
+      selection,
+      shape: lassoDrawing ? 'lasso' : selectionShape,
+      lassoPoints
+    };
+  }, [selection, selectionShape, lassoDrawing, lassoPoints]);
+
+  // The border moves clockwise around whatever shape is on screen. Rectangles
+  // and ellipses are traced clockwise, so dashes advance along the path. A
+  // freehand lasso follows the order it was drawn, so its direction is flipped
+  // when it runs counterclockwise. The loop stops while the window is hidden.
+  useEffect(() => {
+    const canvas = marchCanvasRef.current;
+    if (!canvas || !init || !image) return;
+    let frame = 0;
+    let painted = false;
+    const origin = performance.now();
+    const paint = (now: number) => {
+      frame = window.requestAnimationFrame(paint);
+      const { selection: current, shape, lassoPoints: points } = marchInput.current;
+      const hasPath = Boolean(
+        current && current.width > 0 && current.height > 0 && (shape !== 'lasso' || points.length > 2)
+      );
+      if (!hasPath && !painted) return;
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      painted = hasPath;
+      if (!current || !hasPath) return;
+
+      const phase = (((now - origin) / 1000) * MARCH_SPEED) % MARCH_PERIOD;
+      const direction = shape === 'lasso' && signedArea(points) < 0 ? 1 : -1;
+      ctx.setLineDash(MARCH_DASH);
+      ctx.lineDashOffset = direction * phase;
+      traceSelectionPath(ctx, shape, current, points);
+      ctx.strokeStyle = 'rgba(0,0,0,.72)';
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      traceSelectionPath(ctx, shape, current, points);
+      ctx.strokeStyle = 'rgba(255,255,255,.98)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    };
+    frame = window.requestAnimationFrame(paint);
+    return () => window.cancelAnimationFrame(frame);
+  }, [image, init]);
 
   useEffect(() => {
     if (textEditor && !textFocused.current) {
@@ -1021,11 +1091,6 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         void confirmInline('save');
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'u') {
-        event.preventDefault();
-        void confirmInline('upload');
-        return;
-      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
         event.preventDefault();
         void confirmInline('print');
@@ -1172,6 +1237,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         }}
         onMouseLeave={() => setCursor({ x: -100, y: -100 })}
       />
+      <canvas ref={marchCanvasRef} className="capture-march-canvas" aria-hidden="true" />
 
       {!selectionDrag && !lassoDrawing ? (
         <div
@@ -1316,9 +1382,6 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
             </button>
             <button type="button" className="inline-action" onClick={() => void confirmInline('save')} disabled={submitting} title="Save annotated image" aria-label="Save">
               <Save size={16} />
-            </button>
-            <button type="button" className="inline-action primary" onClick={() => void confirmInline('upload')} disabled={submitting} title="Share annotated image" aria-label="Share">
-              <Upload size={16} />
             </button>
             <button type="button" className="inline-action" onClick={() => void confirmInline('print')} disabled={submitting} title="Print annotated image" aria-label="Print">
               <Printer size={16} />

@@ -9,10 +9,6 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
-export async function copyText(text: string): Promise<void> {
-  await api.upload.copyText(text);
-}
-
 export function openExternal(url: string): void {
   void api.app.openExternal(url);
 }

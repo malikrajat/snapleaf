@@ -17,15 +17,13 @@ import type {
   CaptureAction,
   HotkeyStatus,
   OverlayConfirm,
-  SaveRequest,
-  UploadRequest
+  SaveRequest
 } from '../shared/types';
 import { IPC } from '../shared/types';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import type { CaptureService } from './capture';
 import type { Library } from './library';
-import type { UploadServer } from './upload-server';
 import type { UpdateService } from './updates';
 import { appPaths } from './paths';
 import { log } from './logger';
@@ -35,7 +33,6 @@ interface IpcDependencies {
   settings: SettingsStore;
   capture: CaptureService;
   library: Library;
-  uploadServer: UploadServer;
   updates: UpdateService;
   iconPath: string;
   applySettings: (next: Settings, previous: Settings) => Promise<HotkeyStatus[]>;
@@ -83,7 +80,7 @@ function validateId(value: unknown): string {
 }
 
 export function registerIpc(deps: IpcDependencies): void {
-  const { windows, settings, capture, library, uploadServer, updates, iconPath } = deps;
+  const { windows, settings, capture, library, updates, iconPath } = deps;
 
   handle(IPC.appInfo, (): AppInfo => ({
     name: 'Snapleaf',
@@ -92,9 +89,7 @@ export function registerIpc(deps: IpcDependencies): void {
     platform: process.platform,
     userData: appPaths().userData,
     capturesDir: appPaths().captures,
-    uploadsDir: appPaths().uploads,
-    logsDir: appPaths().logs,
-    upload: uploadServer.getInfo()
+    logsDir: appPaths().logs
   }));
   handle(IPC.appQuit, () => app.quit());
   handle(IPC.appMinimize, (event) => BrowserWindow.fromWebContents(event.sender)?.minimize());
@@ -153,7 +148,7 @@ export function registerIpc(deps: IpcDependencies): void {
 
   handle(IPC.captureStartRegion, () => capture.startRegion());
   handle(IPC.captureStartFullscreen, (_event, action: unknown) => {
-    if (!['edit', 'copy', 'save', 'upload', 'print'].includes(String(action))) throw new Error('Invalid capture action');
+    if (!['edit', 'copy', 'save', 'print'].includes(String(action))) throw new Error('Invalid capture action');
     return capture.startFullscreen(action as CaptureAction);
   });
   handle(IPC.captureOverlayInit, (event) => capture.getOverlayInit(event.sender.id));
@@ -197,21 +192,10 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC.editorPrint, async (_event, dataUrl: unknown) => {
     await printImage(validateDataUrl(dataUrl));
   });
-  handle(IPC.editorUpload, async (_event, request: UploadRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid upload request');
-    const dataUrl = validateDataUrl(request.dataUrl);
-    const result = await capture.uploadDataUrl(dataUrl, request.originalName, {
-      width: Math.max(1, Number(request.width) || 1),
-      height: Math.max(1, Number(request.height) || 1)
-    });
-    if (result) windows.showUpload(result.record.id);
-    return result;
-  });
   handle(IPC.editorClose, (event) => BrowserWindow.fromWebContents(event.sender)?.close());
 
   handle(IPC.libraryList, () => library.list());
   handle(IPC.libraryDeleteCapture, (_event, id: unknown) => library.deleteCapture(validateId(id)));
-  handle(IPC.libraryDeleteUpload, (_event, id: unknown) => library.deleteUpload(validateId(id)));
   handle(IPC.libraryOpenCapture, (_event, id: unknown) => {
     const record = library.getCapture(validateId(id));
     if (!record) throw new Error('Screenshot not found');
@@ -232,14 +216,6 @@ export function registerIpc(deps: IpcDependencies): void {
     return record;
   });
   handle(IPC.libraryOpenCaptures, () => shell.openPath(appPaths().captures));
-  handle(IPC.libraryOpenUploads, () => shell.openPath(appPaths().uploads));
-
-  handle(IPC.uploadGet, (_event, id: unknown) => library.getUpload(validateId(id)));
-  handle(IPC.uploadServerInfo, () => uploadServer.getInfo());
-  handle(IPC.uploadCopyText, async (_event, text: unknown) => {
-    if (typeof text !== 'string' || text.length > 4096) throw new Error('Invalid text');
-    await clipboard.writeText(text);
-  });
 
   handle(IPC.updateCheck, (_event, manual: unknown) => updates.check(Boolean(manual)));
   handle(IPC.updateStatus, () => updates.status());
