@@ -120,12 +120,12 @@ command runs the production build and then packages the app in that format.
 ls -lh dist/Snapleaf-*-x86_64.AppImage dist/Snapleaf-*-x86_64.rpm dist/Snapleaf-*-amd64.deb
 ```
 
-Expected:
+Expected (`<version>` is the value from `package.json`):
 
 ```text
-dist/Snapleaf-1.0.0-x86_64.AppImage
-dist/Snapleaf-1.0.0-x86_64.rpm
-dist/Snapleaf-1.0.0-amd64.deb
+dist/Snapleaf-<version>-x86_64.AppImage
+dist/Snapleaf-<version>-x86_64.rpm
+dist/Snapleaf-<version>-amd64.deb
 ```
 
 Copy them back to the Windows checkout if you want them next to the Windows installer:

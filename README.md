@@ -113,9 +113,10 @@ Linux does not have one universal package format:
 Install the native package with your distribution's package manager:
 
 ```bash
-sudo dnf install ./dist/Snapleaf-1.0.0-x86_64.rpm      # Fedora / RHEL family
-sudo zypper install ./dist/Snapleaf-1.0.0-x86_64.rpm   # openSUSE
-sudo apt install ./dist/Snapleaf-1.0.0-amd64.deb       # Debian / Ubuntu family
+VERSION=$(node -p "require('./package.json').version")
+sudo dnf install "./dist/Snapleaf-${VERSION}-x86_64.rpm"      # Fedora / RHEL family
+sudo zypper install "./dist/Snapleaf-${VERSION}-x86_64.rpm"   # openSUSE
+sudo apt install "./dist/Snapleaf-${VERSION}-amd64.deb"       # Debian / Ubuntu family
 ```
 
 All Linux packages are architecture-specific: use the x64 commands on Intel/AMD machines and
@@ -257,7 +258,8 @@ See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for the release history. The current version is `1.0.0`.
+See [CHANGELOG.md](CHANGELOG.md) for the release history. The current version is defined
+in [`package.json`](package.json).
 
 ## License
 

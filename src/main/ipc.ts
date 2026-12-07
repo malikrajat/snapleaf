@@ -20,6 +20,7 @@ import type {
   SaveRequest
 } from '../shared/types';
 import { IPC } from '../shared/types';
+import { APP_VERSION } from '../shared/version';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import type { CaptureService } from './capture';
@@ -84,7 +85,7 @@ export function registerIpc(deps: IpcDependencies): void {
 
   handle(IPC.appInfo, (): AppInfo => ({
     name: 'Snapleaf',
-    version: app.getVersion(),
+    version: APP_VERSION,
     electron: process.versions.electron,
     platform: process.platform,
     userData: appPaths().userData,
@@ -165,6 +166,10 @@ export function registerIpc(deps: IpcDependencies): void {
   });
   handle(IPC.captureCancel, (event) => capture.cancel(event.sender.id));
   handle(IPC.captureFocus, (event) => capture.focusOverlay(event.sender.id));
+  handle(IPC.captureSelectDisplay, (event, displayId: unknown, fullscreen: unknown) => {
+    if (!Number.isFinite(displayId)) throw new Error('Invalid display');
+    return capture.selectDisplay(event.sender.id, Number(displayId), fullscreen !== false);
+  });
 
   handle(IPC.editorGetCapture, (_event, id: unknown) => library.getCapture(validateId(id)));
   handle(IPC.editorGetImage, (_event, id: unknown) => {

@@ -5,6 +5,26 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - 2026-12-07
+
+### Changed
+
+- Bumped the application version to `2.0.0`. The value still comes from
+  `package.json` and propagates to the UI, update checks, and packaged artifacts.
+
+## [1.0.1] - 2026-12-07
+
+### Changed
+
+- The application version now comes from `package.json` at build time and is injected
+  into every process. The home screen, Settings, About, tray dialog, update checks, and
+  packaged artifacts all report the same value, with no hardcoded fallback version.
+- Region capture now reads the desktop through the native screen-capture binding on
+  Windows instead of Electron's thumbnail pipeline, and shows the display under the
+  cursor without waiting for every other monitor. Overlay windows stay warm longer and
+  keep full renderer speed while hidden, so the selector appears in a fraction of a
+  second instead of after a noticeable delay.
+
 ## [1.0.0] - 2026-12-04
 
 The first stable release. This entry consolidates the complete development history
@@ -87,4 +107,6 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[2.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.0.0
+[1.0.1]: https://github.com/malikrajat/snapleaf/releases/tag/v1.0.1
 [1.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v1.0.0

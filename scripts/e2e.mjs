@@ -101,7 +101,7 @@ try {
   const home = await app.firstWindow();
   watch(home, 'home');
   await home.waitForLoadState('domcontentloaded');
-  await home.waitForSelector('text=Capture it. Mark it. Share it.', { timeout: 15000 });
+  await home.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 15000 });
   await delay(500);
   await home.evaluate(async () => {
     const settings = await window.snapleaf.settings.get();
@@ -845,7 +845,7 @@ try {
     });
   }, { feedUrl: updateFeedUrl });
   await homeAgain.reload({ waitUntil: 'domcontentloaded' });
-  await homeAgain.waitForSelector('text=Capture it. Mark it. Share it.', { timeout: 15000 });
+  await homeAgain.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 15000 });
   await homeAgain.waitForSelector('.update-dialog', { timeout: 15000 });
   await delay(350);
   console.log('UPDATE_DIALOG', JSON.stringify(await homeAgain.locator('#update-title').textContent()));

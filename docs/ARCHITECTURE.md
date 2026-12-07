@@ -17,8 +17,13 @@ print / save / clipboard
 ## Capture flow
 
 1. The tray, hotkey, or Home triggers `capture.startRegion`.
-2. Main hides its visible windows, asks `desktopCapturer` for one thumbnail per display
-   at that display's physical size, and creates one always-on-top overlay per display.
+2. Main hides its visible windows and captures each display at its physical size. On
+   Windows the `node-screenshots`/xcap binding reads the desktop natively in roughly a
+   tenth of a second; if it is unavailable or the display list cannot be matched safely,
+   the service falls back to one `desktopCapturer` request for every screen. It then
+   reuses or creates one always-on-top overlay per display, shows the display under the
+   cursor as soon as its image is decoded, and lets the other displays join as they finish
+   instead of waiting for the slowest monitor.
 3. Each overlay fetches its screenshot through IPC, draws the frozen desktop, dims outside
    the selection, and provides a magnifier with sampled color and physical dimensions.
    A labeled **Select** bar switches the selection between rectangle, ellipse, and freehand
@@ -68,8 +73,9 @@ Composite/export always renders at native image resolution; zoom is presentation
 
 `UpdateService` runs in the main process so it can use `net.fetch` through the configured
 proxy, survive window closes, and post a native notification. It fetches the JSON manifest
-on launch (and on manual request), compares the advertised version with `app.getVersion()`,
-and keeps the last result in memory for 30 minutes. The renderer subscribes to
+on launch (and on manual request), compares the advertised version with `APP_VERSION`
+(injected from `package.json` at build time), and keeps the last result in memory for
+30 minutes. The renderer subscribes to
 `updates:changed` and shows the in-app prompt; the main process shows the Windows
 notification on automatic checks. **Remind me later** stores a 24-hour reminder and
 **Skip this version** stores the version in settings. Download opens the release page;
