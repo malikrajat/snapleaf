@@ -23,6 +23,7 @@ export interface OverlayInit {
   sessionId: string;
   display: DisplayInfo;
   displays: DisplayInfo[];
+  fullscreenTargetId: number | null;
   imageDataUrl: string;
   settings: Settings;
   lastRegion: SelectionRect | null;
@@ -126,10 +127,8 @@ export interface WindowState {
   maximized: boolean;
 }
 
-/**
- * Messages the main process sends to the laser overlay. Points are in the
- * overlay window's own coordinates, in device-independent pixels.
- */
+/** Messages the main process sends to the laser overlay. Points are in the
+ * overlay window's own coordinates, in device-independent pixels. */
 export type LaserEvent =
   | { type: 'config'; color: string; width: number; fadeMs: number }
   | { type: 'down'; x: number; y: number }

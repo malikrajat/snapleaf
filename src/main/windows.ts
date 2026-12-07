@@ -275,6 +275,14 @@ export class WindowManager {
 
   hideForCapture(): BrowserWindow[] {
     const visible: BrowserWindow[] = [];
+    // The laser layer is not part of allWindows(): it must not be restored after
+    // a capture. But if it is armed it sits above everything and claims input,
+    // so hide it explicitly before any capture overlay is shown.
+    if (this.laser && !this.laser.isDestroyed()) {
+      this.laser.webContents.send(IPC.laserEvent, { type: 'clear' });
+      this.laser.setIgnoreMouseEvents(true);
+      this.laser.hide();
+    }
     const overlayIds = new Set([...this.overlays.values()].map((win) => win.id));
     for (const win of this.allWindows()) {
       if (!win.isDestroyed() && win.isVisible() && !overlayIds.has(win.id)) {
@@ -302,9 +310,11 @@ export class WindowManager {
   }
 
   /**
-   * The laser window is a transparent, click-through layer over every display.
-   * It is deliberately not in allWindows(): capture hides and restores that list,
-   * and the laser must never be shown again by a capture restore.
+   * The laser window is a transparent layer over every display. It starts
+   * click-through; the laser service turns pass-through off while its chord is
+   * held so the layer claims mouse input instead of the app underneath. It is
+   * deliberately not in allWindows(): capture hides and restores that list, and
+   * the laser must never be shown again by a capture restore.
    */
   ensureLaser(bounds: Electron.Rectangle): BrowserWindow {
     const current = this.laser;
@@ -350,6 +360,12 @@ export class WindowManager {
 
   getLaser(): BrowserWindow | null {
     return this.laser && !this.laser.isDestroyed() ? this.laser : null;
+  }
+
+  /** Toggle whether the laser layer receives mouse input or passes it through. */
+  setLaserInputCaptured(captured: boolean): void {
+    const win = this.getLaser();
+    if (win) win.setIgnoreMouseEvents(!captured);
   }
 
   closeAll(): void {

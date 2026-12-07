@@ -10,9 +10,9 @@ intentionally replaced; **Todo** = not implemented.
 | --- | --- | --- | --- |
 | Region selection | Done | **Better** | Rectangle, ellipse, or freehand lasso; a square icon-only shape strip above the selection, built from the same 20px parts as the tool rail and action bar, keeps the shape changeable after drawing; transparent pixels outside non-rectangular shapes; drag, size readout in the hint bar, eight square resize handles (four corners + four edges), drag-to-move hand tool, magnifier + pixel color, remembered region |
 | Inline markup on selection | Done | **Better** | 20px icon-only square rail/action bar beside the selection, `#1E90FF` active states and branding, solid single-color annotations with no second outline, numbered steps, per-object eraser, color/size panels, undo/redo, smart edge flipping; markup tools are opt-in so the default drag moves the selection |
-| Full-screen capture | Done | **Done** | Cursor display or primary/current display |
+| Full-screen capture | Done | **Better** | The overlay's Screens menu lists every connected display and preselects the chosen monitor's full screen. The target gets a blue frame and Selected badge; other displays show Not selected with Use this display. Cursor display remains the default |
 | Global PrintScreen | Done | **Better** | Takes the bare PrtSc key from Windows Snipping Tool through the per-user setting, restores it when disabled, and warns when Windows still owns it; Win-key shell shortcuts remain reserved |
-| Multi-monitor | Done | **Partial** | Per-display overlays and DPI-aware crops; one display per selection |
+| Multi-monitor | Done | **Better** | Per-display overlays, DPI-aware crops, and a Screens menu for choosing any connected display's full screen; one display per selection |
 | Window-under-cursor detection | Basic | **Todo** | Region drag is explicit; no automatic window bounds yet |
 | Keep last selection | Done | **Done** | Stored per display |
 | Include cursor | Done | **Partial** | Region captures draw a pointer; full-screen quick actions may omit it |

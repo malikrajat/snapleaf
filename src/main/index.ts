@@ -150,8 +150,12 @@ if (!gotLock) {
       iconPath,
       applySettings,
       getHotkeyStatuses: () => hotkeyManager.getStatuses(),
-      suspendHotkeys: () => hotkeyManager.suspend(),
+      suspendHotkeys: () => {
+        laserService.suspend();
+        hotkeyManager.suspend();
+      },
       resumeHotkeys: () => {
+        laserService.resume();
         const state = systemHotkeyManager.sync(settingsStore.get());
         const nextStatuses = hotkeyManager.resume({
           systemOwnsPrintScreen: state.systemOwnsPrintScreen,

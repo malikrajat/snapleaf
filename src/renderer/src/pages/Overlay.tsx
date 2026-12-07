@@ -28,7 +28,7 @@ import {
   Undo2,
   X
 } from 'lucide-react';
-import type { CaptureAction, OverlayInit, SelectionRect } from '@shared/types';
+import type { CaptureAction, DisplayInfo, OverlayInit, SelectionRect } from '@shared/types';
 import { COLOR_SWATCHES } from '@shared/settings';
 import { clamp } from '@shared/geometry';
 import {
@@ -61,6 +61,17 @@ const SELECTION_MODES: Array<{ id: SelectionShape; label: string; icon: typeof S
   { id: 'ellipse', label: 'Ellipse selection', icon: Circle },
   { id: 'lasso', label: 'Freehand lasso selection', icon: Lasso }
 ];
+
+/**
+ * Keep display choices readable even when the OS reports the same generic
+ * label, or a raw \\.\DISPLAYn name, for every monitor.
+ */
+function displayName(display: DisplayInfo, index: number): string {
+  const fallback = `Display ${index + 1}`;
+  const label = display.label?.trim();
+  if (!label || label === fallback || /^\\\\\.\\DISPLAY\d+$/i.test(label)) return fallback;
+  return `${fallback} - ${label}`;
+}
 
 function pointsBBox(points: Point[]): SelectionRect {
   if (!points.length) return { x: 0, y: 0, width: 0, height: 0 };
@@ -311,6 +322,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [textEditor, setTextEditor] = useState<{ x: number; y: number; value: string } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [screensOpen, setScreensOpen] = useState(false);
+  const [fullscreenTargetId, setFullscreenTargetId] = useState<number | null>(
+    initial.fullscreenTargetId
+  );
   const [submitting, setSubmitting] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marchCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -991,7 +1005,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     annotationStart.current = null;
   };
 
-  const selectFull = useCallback(() => {
+  const applyFullSelection = useCallback(() => {
     setSelection({ x: 0, y: 0, width: viewport.width, height: viewport.height });
     setSelectionShape('rect');
     setTool('move');
@@ -1003,12 +1017,22 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setTextEditor(null);
   }, [viewport.height, viewport.width]);
 
+  const selectFull = useCallback(() => {
+    applyFullSelection();
+    if (init) {
+      void api.capture.selectDisplay(init.display.id, true).catch(() => undefined);
+    }
+  }, [applyFullSelection, init]);
+
   useEffect(() => {
     const off = api.capture.onSelectDisplay((target) => {
-      if (target.fullscreen && target.displayId === init?.display.id) {
-        selectFull();
+      setFullscreenTargetId(target.fullscreen ? target.displayId : null);
+      if (target.displayId === init?.display.id) {
+        if (target.fullscreen) applyFullSelection();
+        else setScreensOpen(false);
         return;
       }
+      if (!target.fullscreen) return;
       // Another display is the full-screen target now, so this overlay must
       // not keep a second active selection or hidden markup around.
       setSelection(null);
@@ -1030,7 +1054,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       eraseSnapshot.current = null;
     });
     return off;
-  }, [init?.display.id, selectFull]);
+  }, [applyFullSelection, init?.display.id]);
 
   const chooseSelectionShape = (shape: SelectionShape) => {
     setPanel(null);
@@ -1237,6 +1261,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     Math.max(0, viewport.width - 206)
   );
   const panelTop = clamp(railTop + 14, 0, Math.max(0, viewport.height - 190));
+  const currentDisplayIndex = Math.max(
+    0,
+    init.displays.findIndex((display) => display.id === init.display.id)
+  );
+  const currentDisplayName = displayName(init.display, currentDisplayIndex);
+  const hasFullscreenTarget = fullscreenTargetId !== null;
+  const isFullscreenTarget = fullscreenTargetId === init.display.id;
 
   return (
     <div className="capture-overlay" onMouseEnter={() => api.capture.focus()} onContextMenu={(event) => event.preventDefault()}>
@@ -1276,10 +1307,19 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       />
       <canvas ref={marchCanvasRef} className="capture-march-canvas" aria-hidden="true" />
 
+      {hasFullscreenTarget ? (
+        <div
+          className={`capture-target-frame ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
+          aria-hidden="true"
+        />
+      ) : null}
+
       <div className="display-picker">
         <button
           type="button"
-          className={`display-picker-trigger ${screensOpen ? 'is-open' : ''}`}
+          className={`display-picker-trigger ${screensOpen ? 'is-open' : ''} ${
+            isFullscreenTarget ? 'is-target' : hasFullscreenTarget ? 'is-muted' : ''
+          }`}
           onClick={() => setScreensOpen((value) => !value)}
           aria-haspopup="menu"
           aria-expanded={screensOpen}
@@ -1287,15 +1327,16 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           title="Choose a display for full-screen capture"
         >
           <Monitor size={14} />
-          <span className="display-picker-name">{init.display.label}</span>
+          <span className="display-picker-name">{currentDisplayName}</span>
           {init.display.primary ? <span className="display-primary">Primary</span> : null}
           <ChevronDown size={13} />
         </button>
         {screensOpen ? (
           <div className="display-menu" role="menu" aria-label="Capture full screen from display">
             <div className="display-menu-head">Full screen from</div>
-            {init.displays.map((display) => {
-              const current = display.id === init.display.id;
+            {init.displays.map((display, index) => {
+              const current = display.id === fullscreenTargetId;
+              const name = displayName(display, index);
               return (
                 <button
                   key={display.id}
@@ -1304,12 +1345,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
                   className={`display-menu-item ${current ? 'is-current' : ''}`}
                   onClick={() => {
                     setScreensOpen(false);
-                    void api.capture.selectDisplay(display.id, true);
+                    void api.capture.selectDisplay(display.id, true).catch(() => undefined);
                   }}
-                  aria-label={`Capture ${display.label} full screen${display.primary ? ' (primary)' : ''}`}
+                  aria-label={`Capture ${name} full screen${display.primary ? ' (primary)' : ''}`}
                 >
                   <Monitor size={14} />
-                  <span className="display-menu-name">{display.label}</span>
+                  <span className="display-menu-name">{name}</span>
                   {display.primary ? <span className="display-primary">Primary</span> : null}
                   <span className="display-menu-size">
                     {display.bounds.width} × {display.bounds.height}
@@ -1321,6 +1362,21 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           </div>
         ) : null}
       </div>
+
+      {hasFullscreenTarget && !screensOpen ? (
+        <div
+          className={`capture-target-status ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
+          role="status"
+        >
+          {isFullscreenTarget ? <Check size={14} /> : <Circle size={14} />}
+          <span>{isFullscreenTarget ? 'Selected for full screen' : 'Not selected'}</span>
+          {!isFullscreenTarget ? (
+            <button type="button" className="capture-target-use" onClick={selectFull}>
+              Use this display
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {!selectionDrag && !lassoDrawing ? (
         <div

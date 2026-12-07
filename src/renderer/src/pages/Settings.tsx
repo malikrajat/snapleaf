@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Briefcase,
@@ -31,7 +31,13 @@ import {
 import type { HotkeyStatus, UpdateCheckResult } from '@shared/types';
 import type { Settings, ToolId } from '@shared/settings';
 import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
-import { laserKeyByCode } from '@shared/laser';
+import {
+  formatLaserHotkey,
+  isValidLaserHotkey,
+  laserKeyByCode,
+  MAX_LASER_HOTKEY_KEYS,
+  sortLaserHotkey
+} from '@shared/laser';
 import { formatFilename } from '@shared/format';
 import { APP_VERSION } from '@shared/version';
 import { api, errorMessage } from '../lib/api';
@@ -613,23 +619,27 @@ export function SettingsPage() {
               <h3>Laser pointer</h3>
               <p className="settings-note">
                 <Info size={14} />
-                Hold the key below and drag with the left mouse button to draw a temporary line over any app. Nothing
-                is dimmed, and clicks still reach the app underneath.
+                Hold the shortcut below and move the mouse to draw a temporary line over any app. While the shortcut
+                is held, the overlay claims mouse input so clicks cannot select text or activate anything underneath.
+                Release the shortcut to hand control back.
               </p>
               <Switch
                 checked={draft.laser.enabled}
                 onChange={(value) => patch('laser', { enabled: value })}
                 label="Enable the laser pointer"
-                description="Snapleaf watches only the hold key below. It does not record other keystrokes."
+                description="Snapleaf watches only the activation shortcut below. It does not record other keystrokes."
               />
               <div className="field-row">
                 <div>
                   <span className="field-label">Hold to draw</span>
-                  <span className="field-help">Click the key, then press the one you want. Ctrl, Shift, Alt, F1–F12, and Insert work.</span>
+                  <span className="field-help">
+                    Hold the combination and move the mouse to draw; dragging also works. Release the whole combination
+                    to stop.
+                  </span>
                 </div>
-                <LaserKeyPicker
-                  value={draft.laser.holdKey}
-                  onChange={(holdKey) => patch('laser', { holdKey })}
+                <LaserHotkeyPicker
+                  value={draft.laser.hotkey}
+                  onChange={(hotkey) => patch('laser', { hotkey })}
                   disabled={!draft.laser.enabled}
                 />
               </div>
@@ -924,41 +934,148 @@ export function SettingsPage() {
   );
 }
 
-/** Records the next supported key press as the laser hold key. Escape cancels. */
-function LaserKeyPicker({
+/**
+ * Records the chord that arms the laser. The whole combination must be held at
+ * once; releasing every key saves it. Escape cancels. While listening, global
+ * capture shortcuts and the laser itself are suspended so the keys can be read.
+ */
+function LaserHotkeyPicker({
   value,
   onChange,
   disabled
 }: {
-  value: string;
-  onChange: (code: string) => void;
+  value: string[];
+  onChange: (hotkey: string[]) => void;
   disabled: boolean;
 }) {
   const [listening, setListening] = useState(false);
+  const [candidate, setCandidate] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const pressed = useRef<string[]>([]);
+  const candidateRef = useRef<string[]>([]);
+  const onChangeRef = useRef(onChange);
+  const suspended = useRef(false);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (suspended.current) {
+        suspended.current = false;
+        void api.hotkeys.resume().catch(() => undefined);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!listening) return;
-    const onKey = (event: KeyboardEvent) => {
+    return () => {
+      if (suspended.current) {
+        suspended.current = false;
+        void api.hotkeys.resume().catch(() => undefined);
+      }
+    };
+  }, [listening]);
+
+  useEffect(() => {
+    if (!listening) return;
+
+    pressed.current = [];
+    candidateRef.current = [];
+    setCandidate([]);
+    setError(null);
+
+    const cancel = () => {
+      setListening(false);
+      setError(null);
+    };
+
+    const finish = () => {
+      const chord = candidateRef.current;
+      if (chord.length === 0) return;
+      if (!isValidLaserHotkey(chord)) {
+        setError('Add Ctrl, Shift, Alt, Win, or a function key to the combination.');
+        candidateRef.current = [];
+        setCandidate([]);
+        return;
+      }
+      setListening(false);
+      setError(null);
+      onChangeRef.current(chord);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault();
       event.stopPropagation();
       if (event.code === 'Escape') {
-        setListening(false);
-        setError(null);
+        cancel();
         return;
       }
-      const option = laserKeyByCode(event.code);
-      if (!option) {
-        setError('That key cannot be used. Try Ctrl, Shift, Alt, F1–F12, or Insert.');
+      if (event.repeat) return;
+      if (!laserKeyByCode(event.code)) {
+        setError('That key cannot be used. Try Ctrl, Shift, Alt, Win, letters, numbers, or function keys.');
         return;
       }
+      if (!pressed.current.includes(event.code)) pressed.current.push(event.code);
+      if (pressed.current.length > MAX_LASER_HOTKEY_KEYS) {
+        setError(`Use at most ${MAX_LASER_HOTKEY_KEYS} keys.`);
+        return;
+      }
+      const next = sortLaserHotkey(pressed.current);
+      candidateRef.current = next;
+      setCandidate(next);
       setError(null);
-      setListening(false);
-      onChange(option.code);
     };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [listening, onChange]);
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (pressed.current.length === 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pressed.current = pressed.current.filter((code) => code !== event.code);
+      if (pressed.current.length === 0) finish();
+    };
+
+    // If the window loses focus no more key events can arrive; stop listening.
+    const onBlur = () => cancel();
+
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [listening]);
+
+  const toggleListening = async () => {
+    if (listening) {
+      setListening(false);
+      return;
+    }
+    setError(null);
+    setCandidate([]);
+    candidateRef.current = [];
+    pressed.current = [];
+    try {
+      // The laser and capture shortcuts are suspended while recording so the
+      // chord being entered cannot fire an action.
+      await api.hotkeys.suspend();
+      suspended.current = true;
+    } catch {
+      // Recording still works if the suspend channel is unavailable.
+    }
+    if (alive.current) setListening(true);
+    else if (suspended.current) {
+      suspended.current = false;
+      void api.hotkeys.resume().catch(() => undefined);
+    }
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
@@ -966,12 +1083,13 @@ function LaserKeyPicker({
         type="button"
         className={`button ${listening ? 'primary' : ''}`}
         disabled={disabled}
-        onClick={() => {
-          setError(null);
-          setListening((current) => !current);
-        }}
+        onClick={() => void toggleListening()}
       >
-        {listening ? 'Press a key…' : laserKeyByCode(value)?.label ?? value}
+        {listening
+          ? candidate.length > 0
+            ? `${formatLaserHotkey(candidate)} — release to save`
+            : 'Press a combination…'
+          : formatLaserHotkey(value)}
       </button>
       {error ? (
         <span className="hotkey-error">
@@ -989,7 +1107,7 @@ function sectionDescription(section: Section): string {
     case 'editor': return 'Defaults for new annotations.';
     case 'saving': return 'Where and how screenshots are written to disk.';
     case 'shortcuts': return 'System-wide capture shortcuts.';
-    case 'laser': return 'Draw temporary lines on screen while holding a key.';
+    case 'laser': return 'Draw temporary lines and claim the pointer with a held shortcut.';
     case 'advanced': return 'Proxy, updates, storage, and diagnostics.';
     case 'developer': return 'About the developer, services, and client references.';
     case 'about': return 'Version and project details.';

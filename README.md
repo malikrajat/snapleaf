@@ -31,7 +31,9 @@ save — with a clearer editor, a built-in gallery, and no account requirement.
    icon-only, square** tool rail attaches flush to the selection edge, with color/size
    panels, undo/redo, corner resize handles, and a compact action bar attached to the
    selection for Edit, Copy, Save, Print, Redraw, Full screen, and Close.
-   Both panes flip left/right/top when the selection approaches a screen edge.
+   A **Screens** menu in the top-right lists every connected monitor and preselects the
+   chosen display's full screen. Both panes flip left/right/top when the selection
+   approaches a screen edge.
    Active controls and the app mark use `#1E90FF`. Annotations are solid single-color
    strokes with no second outline or halo; the on-screen selection border remains dotted
    so it stays distinguishable from the captured content.
@@ -59,7 +61,10 @@ Neither workflow requires saving first. Both write the same final image.
 - **Gallery** for captures, with search, open, reveal, and delete.
 - **Global hotkeys** with a recorder and clear conflict diagnostics.
 - **Tray app** with quick capture actions and a Windows startup choice (off, tray, or open window).
-- **Multi-monitor** aware region capture, per-display DPI handling, last-region memory.
+- **Multi-monitor** aware region capture with a Screens menu that chooses any connected
+  display for full-screen capture. The chosen monitor gets a blue target frame and a
+  **Selected** badge; every other monitor shows **Not selected** with a **Use this display**
+  action. Includes per-display DPI handling and last-region memory.
 - **Themes** (system/light/dark), JPEG quality, filename patterns, custom save folder.
 - **Local-first**: no telemetry, no account, nothing is uploaded.
 
@@ -168,6 +173,7 @@ npm install --global rea-agents
 | Copy selection | `Ctrl+C` in the selector |
 | Save selection | `Ctrl+S` in the selector |
 | Full screen | `F` in the selector |
+| Choose a display for full screen | **Screens** menu in the selector |
 | Cancel | `Esc` |
 | Editor undo / redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Editor copy / save / print | `Ctrl+C` / `Ctrl+S` / `Ctrl+P` |

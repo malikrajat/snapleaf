@@ -5,12 +5,117 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - 2026-12-07
+## [2.1.0] - 2026-12-07
+
+### Added
+
+- The chosen display now gets a blue target frame and a **Selected for full screen**
+  badge. Every other display shows **Not selected** with a one-click **Use this display**
+  action, so the full-screen target is unambiguous across monitors.
+- The **Screens** menu marks the current full-screen target and mutes the remaining
+  displays, so the menu and the desktop always agree on which monitor will be captured.
+- A persistent status pill keeps the selected display visible while the Screens menu is
+  closed.
 
 ### Changed
 
+- The full-screen target is now owned by the capture session and broadcast to every
+  overlay, so changing displays updates all monitors in one step instead of only the
+  display that was clicked.
+- The laser overlay now uses a crosshair cursor and suppresses text selection, dragging,
+  context menus, and wheel scrolling while its shortcut is held, so it behaves like a
+  dedicated drawing surface.
+- Laser settings now explain that the overlay claims the pointer only while the shortcut
+  is held and hands control back on release.
+- The README, architecture notes, and feature-parity table now document the multi-display
+  target indicators.
+- Bumped the application version to `2.1.0`. The value still comes from
+  `package.json` and propagates to the UI, update checks, and packaged artifacts.
+
+### Performance
+
+- Laser rendering stops scheduling animation frames as soon as no visible line remains
+  and wakes only on the next stroke, keeping idle CPU flat between drawings.
+- The target frame, badges, and menu states are drawn with CSS only; switching the
+  full-screen target does not trigger another desktop capture, image resize, or encoder
+  pass.
+- Display changes reach every overlay through a single broadcast, avoiding repeated
+  window lookups and duplicate repaint work on multi-monitor systems.
+- The shortcut recorder suspends global input handling only while it is listening, so
+  normal Settings use keeps background hook work off.
+
+### Fixed
+
+- Full-screen selection is no longer ambiguous: monitors that are not the target clearly
+  show **Not selected** instead of looking active.
+- **Use this display** switches the captured monitor without reopening the Screens menu.
+- The status pill and display menu no longer overlap, and the picker no longer reports the
+  cursor display as the target when another monitor was chosen.
+- Drawing with the laser no longer selects text, starts drags, opens context menus, or
+  scrolls the app underneath.
+- Releasing the laser shortcut during a stroke ends the line cleanly and returns mouse
+  input immediately while the line fades out.
+
+## [2.0.0] - 2026-12-07
+
+### Added
+
+- **macOS and Linux releases**: universal macOS DMG, Linux AppImage for x64 and arm64,
+  RPM, and DEB packages, with the same capture, annotation, gallery, and laser features
+  as Windows.
+- A **Screens** menu in the capture overlay lists every connected display. Choosing one
+  focuses that monitor and preselects its full screen, while the other overlays clear
+  their selection, so full-screen capture works with any number of displays.
+- The laser pointer can now be armed with a keyboard shortcut of up to four keys instead
+  of a single hold key. Combinations are order-independent and support modifiers,
+  F1–F24, letters, digits, navigation keys, and punctuation.
+- The Settings shortcut recorder captures and validates whole combinations, shows the
+  chord while it is entered, and rejects unsafe single letters or digits.
+- Laser shortcuts can be changed without restarting Snapleaf, and existing single-key
+  settings migrate automatically.
+
+### Changed
+
+- While the laser shortcut is held, the transparent overlay claims the pointer across
+  every display so strokes work over any app. When the shortcut is released, the same
+  layer becomes click-through again and normal clicks resume.
+- Laser strokes are now driven by global mouse movement instead of requiring a drag, and
+  a short pause separates consecutive trails into distinct strokes.
+- The laser overlay is created at startup; arming it only toggles visibility and input
+  capture, which keeps the first stroke immediate.
+- Laser settings now describe the shortcut, the claimed-pointer behavior, and the safety
+  rule that a combination must include a modifier, function key, or Insert.
+- macOS builds keep the native input-hook prebuilds for both architectures, and Linux
+  builds register the desktop entry consistently.
 - Bumped the application version to `2.0.0`. The value still comes from
   `package.json` and propagates to the UI, update checks, and packaged artifacts.
+
+### Performance
+
+- Laser activation no longer rebuilds or reloads a window. The layer is created once and
+  reused, so arming and releasing the shortcut avoids renderer startup and layout work.
+- Global mouse-move handling exits immediately when the laser is not armed, and key
+  auto-repeat is ignored, so the input hook stays nearly idle during normal computer use.
+- Key lookup and chord validation use constant-time maps and a small fixed-size set,
+  keeping the larger shortcut catalog responsive in Settings and in the input hook.
+- The laser uses one overlay spanning all displays instead of one window per monitor,
+  so memory use and hit-testing stay flat as more screens are connected.
+
+### Fixed
+
+- WSL users no longer hit a permission error while installing dependencies or building
+  packages.
+- Universal macOS builds no longer omit the input-hook native binary for one architecture.
+- The laser layer is hidden before a capture, cannot block or reappear over the selector,
+  and stays hidden after a capture restore until its shortcut is held again.
+- Closing Settings while recording a shortcut no longer leaves global hotkeys or the
+  laser suspended.
+- Laser strokes are no longer lost when the focused app captures the mouse or Chromium
+  drops pointer events.
+- Full-screen display selection now clears the previous monitor's selection before
+  preselecting the new one.
+- Legacy single-key laser settings keep working after the upgrade to shortcut
+  combinations.
 
 ## [1.0.1] - 2026-12-07
 
@@ -107,6 +212,7 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[2.1.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.1.0
 [2.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.0.0
 [1.0.1]: https://github.com/malikrajat/snapleaf/releases/tag/v1.0.1
 [1.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v1.0.0
