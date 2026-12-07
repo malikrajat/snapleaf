@@ -322,7 +322,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [textEditor, setTextEditor] = useState<{ x: number; y: number; value: string } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
   const [screensOpen, setScreensOpen] = useState(false);
-  const [activeDisplayId, setActiveDisplayId] = useState(initial.display.id);
+  const [fullscreenTargetId, setFullscreenTargetId] = useState<number | null>(
+    initial.fullscreenTargetId
+  );
   const [submitting, setSubmitting] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marchCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -1003,7 +1005,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     annotationStart.current = null;
   };
 
-  const selectFull = useCallback(() => {
+  const applyFullSelection = useCallback(() => {
     setSelection({ x: 0, y: 0, width: viewport.width, height: viewport.height });
     setSelectionShape('rect');
     setTool('move');
@@ -1015,11 +1017,18 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setTextEditor(null);
   }, [viewport.height, viewport.width]);
 
+  const selectFull = useCallback(() => {
+    applyFullSelection();
+    if (init) {
+      void api.capture.selectDisplay(init.display.id, true).catch(() => undefined);
+    }
+  }, [applyFullSelection, init]);
+
   useEffect(() => {
     const off = api.capture.onSelectDisplay((target) => {
-      setActiveDisplayId(target.displayId);
+      setFullscreenTargetId(target.fullscreen ? target.displayId : null);
       if (target.displayId === init?.display.id) {
-        if (target.fullscreen) selectFull();
+        if (target.fullscreen) applyFullSelection();
         else setScreensOpen(false);
         return;
       }
@@ -1045,7 +1054,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       eraseSnapshot.current = null;
     });
     return off;
-  }, [init?.display.id, selectFull]);
+  }, [applyFullSelection, init?.display.id]);
 
   const chooseSelectionShape = (shape: SelectionShape) => {
     setPanel(null);
@@ -1257,6 +1266,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     init.displays.findIndex((display) => display.id === init.display.id)
   );
   const currentDisplayName = displayName(init.display, currentDisplayIndex);
+  const hasFullscreenTarget = fullscreenTargetId !== null;
+  const isFullscreenTarget = fullscreenTargetId === init.display.id;
 
   return (
     <div className="capture-overlay" onMouseEnter={() => api.capture.focus()} onContextMenu={(event) => event.preventDefault()}>
@@ -1296,10 +1307,19 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       />
       <canvas ref={marchCanvasRef} className="capture-march-canvas" aria-hidden="true" />
 
+      {hasFullscreenTarget ? (
+        <div
+          className={`capture-target-frame ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
+          aria-hidden="true"
+        />
+      ) : null}
+
       <div className="display-picker">
         <button
           type="button"
-          className={`display-picker-trigger ${screensOpen ? 'is-open' : ''}`}
+          className={`display-picker-trigger ${screensOpen ? 'is-open' : ''} ${
+            isFullscreenTarget ? 'is-target' : hasFullscreenTarget ? 'is-muted' : ''
+          }`}
           onClick={() => setScreensOpen((value) => !value)}
           aria-haspopup="menu"
           aria-expanded={screensOpen}
@@ -1315,7 +1335,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           <div className="display-menu" role="menu" aria-label="Capture full screen from display">
             <div className="display-menu-head">Full screen from</div>
             {init.displays.map((display, index) => {
-              const current = display.id === activeDisplayId;
+              const current = display.id === fullscreenTargetId;
               const name = displayName(display, index);
               return (
                 <button
@@ -1342,6 +1362,21 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           </div>
         ) : null}
       </div>
+
+      {hasFullscreenTarget && !screensOpen ? (
+        <div
+          className={`capture-target-status ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
+          role="status"
+        >
+          {isFullscreenTarget ? <Check size={14} /> : <Circle size={14} />}
+          <span>{isFullscreenTarget ? 'Selected for full screen' : 'Not selected'}</span>
+          {!isFullscreenTarget ? (
+            <button type="button" className="capture-target-use" onClick={selectFull}>
+              Use this display
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {!selectionDrag && !lassoDrawing ? (
         <div

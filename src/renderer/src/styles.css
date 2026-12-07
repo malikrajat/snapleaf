@@ -2117,14 +2117,23 @@ input[type="color"] {
   height: 100vh;
   cursor: crosshair;
 }
-/* Laser strokes only. The window is transparent and never takes input. */
+/* Laser strokes. While the activation chord is held the native window stops
+   being click-through, so this canvas claims the pointer and blocks selection. */
 .laser-canvas {
   position: fixed;
   inset: 0;
   display: block;
   width: 100vw;
   height: 100vh;
-  pointer-events: none;
+  cursor: crosshair;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+body[data-route="laser"] {
+  background: transparent;
+  cursor: crosshair;
+  user-select: none;
 }
 body[data-route="laser"] #root {
   background: transparent;
@@ -2291,6 +2300,81 @@ body[data-route="laser"] #root {
 .display-menu-item > svg:last-child {
   flex: 0 0 auto;
   color: #8fd0ff;
+}
+.display-picker-trigger.is-target {
+  border-color: rgba(30, 144, 255, 0.75);
+  box-shadow: 0 0 0 1px rgba(30, 144, 255, 0.25), 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.display-picker-trigger.is-muted {
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #c6d0da;
+}
+/* The chosen display gets a solid accent frame; other displays get a neutral
+   dashed frame and a persistent Not selected badge. */
+.capture-target-frame {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.capture-target-frame.is-selected {
+  border: 3px solid #1e90ff;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.35),
+    inset 0 0 48px rgba(30, 144, 255, 0.12);
+}
+.capture-target-frame.is-unselected {
+  border: 1px dashed rgba(255, 255, 255, 0.22);
+}
+.capture-target-status {
+  position: fixed;
+  top: 64px;
+  right: 18px;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(320px, calc(100vw - 36px));
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(9, 13, 18, 0.86);
+  color: #c6d0da;
+  font-size: 11px;
+  font-weight: 600;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(16px);
+}
+.capture-target-status.is-selected {
+  border-color: rgba(30, 144, 255, 0.65);
+  background: rgba(13, 33, 55, 0.94);
+  color: #d9ecff;
+}
+.capture-target-status.is-selected svg {
+  color: #8fd0ff;
+}
+.capture-target-status.is-unselected svg {
+  color: #7f8b98;
+}
+.capture-target-status span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.capture-target-use {
+  flex: 0 0 auto;
+  padding: 3px 8px;
+  border: 1px solid rgba(30, 144, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(30, 144, 255, 0.16);
+  color: #8fd0ff;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.capture-target-use:hover {
+  background: rgba(30, 144, 255, 0.28);
 }
 /* Square, icon-only strip, built from the same parts as .inline-rail and
    .inline-actionbar so all three read as one control set. */

@@ -28,6 +28,8 @@ print / save / clipboard
    the selection, and provides a magnifier with sampled color and physical dimensions.
    A **Screens** menu lists every connected display; choosing one focuses that display's
    overlay and preselects its full screen, while all other overlays clear their selection.
+   The target overlay gets a blue frame and **Selected for full screen** badge; the others
+   show **Not selected** with a **Use this display** action.
    A labeled **Select** bar switches the selection between rectangle, ellipse, and freehand
    lasso (`R`/`O`/`L`). It stays attached above the finished selection: rectangle and ellipse
    reshape the current box in place, while freehand starts a fresh lasso redraw.

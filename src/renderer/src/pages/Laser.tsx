@@ -10,7 +10,7 @@ interface Sample {
 
 interface Stroke {
   samples: Sample[];
-  /** True while the mouse button is still held for this stroke. */
+  /** True while this stroke is still being extended. */
   active: boolean;
 }
 
@@ -23,21 +23,35 @@ interface Config {
 const DEFAULT_CONFIG: Config = { color: '#ff3b30', width: 4, fadeMs: 1500 };
 
 /**
- * Transparent, click-through canvas that draws laser strokes. Each segment keeps
- * its own timestamp and fades to nothing over `fadeMs`. Nothing is painted
- * outside strokes, so the screen underneath looks unchanged.
+ * Transparent laser canvas. While the activation chord is held the native window
+ * is not click-through, so it claims every mouse event over the desktop. Stroke
+ * points come from the global input hook in the main process, which keeps drawing
+ * reliable even if the focused app captures the mouse or Chromium drops pointer
+ * events; this layer only owns the transparent rendering surface.
  */
 export function LaserPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const previousHtml = document.documentElement.style.background;
-    const previousBody = document.body.style.background;
-    document.documentElement.style.background = 'transparent';
-    document.body.style.background = 'transparent';
+    const html = document.documentElement;
+    const body = document.body;
+    const previous = {
+      html: html.style.background,
+      body: body.style.background,
+      select: body.style.userSelect,
+      cursor: body.style.cursor
+    };
+    html.style.background = 'transparent';
+    body.style.background = 'transparent';
+    // Even though the canvas has nothing selectable, suppress selection and
+    // dragging defaults so the overlay behaves like a pure drawing surface.
+    body.style.userSelect = 'none';
+    body.style.cursor = 'crosshair';
     return () => {
-      document.documentElement.style.background = previousHtml;
-      document.body.style.background = previousBody;
+      html.style.background = previous.html;
+      body.style.background = previous.body;
+      body.style.userSelect = previous.select;
+      body.style.cursor = previous.cursor;
     };
   }, []);
 
@@ -48,7 +62,13 @@ export function LaserPage() {
 
     let config: Config = DEFAULT_CONFIG;
     let strokes: Stroke[] = [];
+    let current: Stroke | null = null;
     let frame = 0;
+
+    const clearSurface = () => {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    };
 
     const paint = (now: number) => {
       frame = 0;
@@ -93,22 +113,43 @@ export function LaserPage() {
       }
       ctx.globalAlpha = 1;
 
-      if (strokes.length > 0) frame = window.requestAnimationFrame(paint);
+      // Keep repainting only while there is a visible line. A stroke with no
+      // samples paints nothing, so a stationary cursor does not keep the
+      // animation loop alive; the next stroke event wakes it again.
+      if (strokes.some((stroke) => stroke.samples.length > 1)) {
+        frame = window.requestAnimationFrame(paint);
+      }
     };
 
     const wake = () => {
       if (!frame) frame = window.requestAnimationFrame(paint);
     };
 
-    let current: Stroke | null = null;
+    const stopStroke = () => {
+      if (current) current.active = false;
+      current = null;
+      wake();
+    };
+
+    // Claim every default mouse behavior while the overlay owns the pointer.
+    // Stroke coordinates arrive from the global mouse hook in the main process,
+    // so drawing never depends on this window receiving pointer events.
+    const swallow = (event: Event) => event.preventDefault();
+    const onWheel = (event: WheelEvent) => event.preventDefault();
+    const onResize = () => wake();
 
     const handle = (event: LaserEvent) => {
       switch (event.type) {
         case 'config':
           config = { color: event.color, width: event.width, fadeMs: Math.max(100, event.fadeMs) };
+          wake();
           break;
         case 'down':
-          current = { samples: [{ x: event.x, y: event.y, t: performance.now() }], active: true };
+          if (current) current.active = false;
+          current = {
+            samples: [{ x: event.x, y: event.y, t: performance.now() }],
+            active: true
+          };
           strokes.push(current);
           wake();
           break;
@@ -122,23 +163,36 @@ export function LaserPage() {
           }
           break;
         case 'up':
-          if (current) current.active = false;
-          current = null;
+          stopStroke();
           break;
         case 'clear':
-          if (current) current.active = false;
-          current = null;
+          stopStroke();
           strokes = [];
           if (frame) window.cancelAnimationFrame(frame);
           frame = 0;
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          clearSurface();
           break;
       }
     };
 
+    window.addEventListener('mousedown', swallow, true);
+    window.addEventListener('contextmenu', swallow, true);
+    window.addEventListener('dragstart', swallow, true);
+    window.addEventListener('selectstart', swallow, true);
+    window.addEventListener('auxclick', swallow, true);
+    window.addEventListener('wheel', onWheel, { capture: true, passive: false });
+    window.addEventListener('resize', onResize);
     const off = api.laser.onEvent(handle);
+
     return () => {
       off();
+      window.removeEventListener('mousedown', swallow, true);
+      window.removeEventListener('contextmenu', swallow, true);
+      window.removeEventListener('dragstart', swallow, true);
+      window.removeEventListener('selectstart', swallow, true);
+      window.removeEventListener('auxclick', swallow, true);
+      window.removeEventListener('wheel', onWheel, true);
+      window.removeEventListener('resize', onResize);
       if (frame) window.cancelAnimationFrame(frame);
     };
   }, []);

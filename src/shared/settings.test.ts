@@ -37,18 +37,29 @@ describe('normalizeSettings', () => {
 
   it('validates laser pointer settings', () => {
     const defaults = normalizeSettings({});
-    expect(defaults.laser).toEqual({ enabled: true, holdKey: 'ControlLeft', color: '#ff3b30', width: 4, fadeSeconds: 1.5 });
+    expect(defaults.laser).toEqual({
+      enabled: true,
+      hotkey: ['ControlLeft'],
+      color: '#ff3b30',
+      width: 4,
+      fadeSeconds: 1.5
+    });
 
-    const bad = normalizeSettings({ laser: { holdKey: 'KeyA', color: 'red', width: 500, fadeSeconds: 0 } });
-    expect(bad.laser.holdKey).toBe('ControlLeft');
+    const bad = normalizeSettings({ laser: { hotkey: ['KeyA'], color: 'red', width: 500, fadeSeconds: 0 } });
+    expect(bad.laser.hotkey).toEqual(['ControlLeft']);
     expect(bad.laser.color).toBe('#ff3b30');
     expect(bad.laser.width).toBe(30);
     expect(bad.laser.fadeSeconds).toBe(0.2);
 
-    expect(normalizeSettings({ laser: { holdKey: 'F8', color: '#00FF00' } }).laser).toMatchObject({
-      holdKey: 'F8',
+    expect(normalizeSettings({ laser: { hotkey: ['KeyZ', 'MetaLeft', 'ControlLeft'], color: '#00FF00' } }).laser).toMatchObject({
+      hotkey: ['ControlLeft', 'MetaLeft', 'KeyZ'],
       color: '#00ff00'
     });
+  });
+
+  it('migrates the legacy single laser hold key', () => {
+    expect(normalizeSettings({ laser: { holdKey: 'F8' } }).laser.hotkey).toEqual(['F8']);
+    expect(normalizeSettings({ laser: { holdKey: 'KeyA' } }).laser.hotkey).toEqual(['ControlLeft']);
   });
 
   it('clamps numeric fields and rejects bad enums', () => {

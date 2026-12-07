@@ -1,5 +1,5 @@
 import { DEFAULT_UPDATE_FEED } from './update';
-import { DEFAULT_LASER_KEY, laserKeyByCode } from './laser';
+import { DEFAULT_LASER_HOTKEY, normalizeLaserHotkey } from './laser';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 /** off: not started with Windows; tray: started hidden in the notification area; window: started with the home window open. */
@@ -77,8 +77,8 @@ export interface Settings {
   };
   laser: {
     enabled: boolean;
-    /** DOM KeyboardEvent.code of the key that must be held to draw. */
-    holdKey: string;
+    /** DOM KeyboardEvent.code values that must all be held to arm the laser. */
+    hotkey: string[];
     color: string;
     width: number;
     /** Seconds before each stroke has fully faded out. */
@@ -174,7 +174,7 @@ export function createDefaultSettings(): Settings {
     },
     laser: {
       enabled: true,
-      holdKey: DEFAULT_LASER_KEY,
+      hotkey: [...DEFAULT_LASER_HOTKEY],
       color: '#ff3b30',
       width: 4,
       fadeSeconds: 1.5
@@ -273,6 +273,8 @@ export function normalizeSettings(input: unknown): Settings {
   const proxy = asRecord(raw.proxy);
   const laser = asRecord(raw.laser);
   const updates = asRecord(raw.updates);
+  // Older settings stored a single hold key; accept it so upgrades keep working.
+  const storedLaserHotkey = laser.hotkey !== undefined ? laser.hotkey : laser.holdKey;
 
   return {
     version: 1,
@@ -318,8 +320,7 @@ export function normalizeSettings(input: unknown): Settings {
     },
     laser: {
       enabled: asBoolean(laser.enabled, defaults.laser.enabled),
-      holdKey:
-        typeof laser.holdKey === 'string' && laserKeyByCode(laser.holdKey) ? laser.holdKey : defaults.laser.holdKey,
+      hotkey: normalizeLaserHotkey(storedLaserHotkey),
       color: asHexColor(laser.color, defaults.laser.color),
       width: asNumber(laser.width, defaults.laser.width, 1, 30),
       fadeSeconds: asNumber(laser.fadeSeconds, defaults.laser.fadeSeconds, 0.2, 10)

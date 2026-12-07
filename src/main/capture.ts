@@ -45,6 +45,7 @@ interface ActiveSession {
   overlays: Map<number, BrowserWindow>;
   ready: Map<number, Promise<void>>;
   activeDisplayId: number;
+  fullscreenTargetId: number | null;
   finishing: boolean;
 }
 
@@ -222,6 +223,7 @@ export class CaptureService {
     if (this.session?.id !== session.id) return;
 
     session.activeDisplayId = displayId;
+    session.fullscreenTargetId = fullscreen ? displayId : null;
     for (const win of session.overlays.values()) {
       if (win.isDestroyed()) continue;
       win.webContents.send(IPC.captureOverlaySelect, { displayId, fullscreen });
@@ -266,6 +268,7 @@ export class CaptureService {
       overlays: new Map(),
       ready: new Map(),
       activeDisplayId: cursorDisplay.id,
+      fullscreenTargetId: null,
       finishing: false
     };
     this.session = session;
@@ -286,6 +289,7 @@ export class CaptureService {
         sessionId,
         display: capture.display,
         displays,
+        fullscreenTargetId: session.fullscreenTargetId,
         imageDataUrl: capture.dataUrl,
         settings,
         lastRegion:

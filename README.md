@@ -62,7 +62,9 @@ Neither workflow requires saving first. Both write the same final image.
 - **Global hotkeys** with a recorder and clear conflict diagnostics.
 - **Tray app** with quick capture actions and a Windows startup choice (off, tray, or open window).
 - **Multi-monitor** aware region capture with a Screens menu that chooses any connected
-  display for full-screen capture, per-display DPI handling, and last-region memory.
+  display for full-screen capture. The chosen monitor gets a blue target frame and a
+  **Selected** badge; every other monitor shows **Not selected** with a **Use this display**
+  action. Includes per-display DPI handling and last-region memory.
 - **Themes** (system/light/dark), JPEG quality, filename patterns, custom save folder.
 - **Local-first**: no telemetry, no account, nothing is uploaded.
 
