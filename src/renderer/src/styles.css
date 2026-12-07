@@ -2172,6 +2172,126 @@ body[data-route="laser"] #root {
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.35);
 }
+/* Top-right display chooser. Every overlay gets the same list, so the user can
+   pick any monitor for a full-screen capture from wherever the pointer is. */
+.display-picker {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 16;
+}
+.display-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(280px, calc(100vw - 36px));
+  padding: 8px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(9, 13, 18, 0.82);
+  color: #e9eef5;
+  font-size: 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(16px);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+.display-picker-trigger:hover,
+.display-picker-trigger.is-open {
+  background: rgba(20, 28, 38, 0.94);
+  border-color: rgba(30, 144, 255, 0.6);
+}
+.display-picker-trigger > svg:last-child {
+  flex: 0 0 auto;
+  color: #9aa6b2;
+  transition: transform 140ms ease;
+}
+.display-picker-trigger.is-open > svg:last-child {
+  transform: rotate(180deg);
+}
+.display-picker-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.display-primary {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(30, 144, 255, 0.18);
+  color: #8fd0ff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.display-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(320px, calc(100vw - 36px));
+  max-height: min(360px, calc(100vh - 90px));
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 13px;
+  background: rgba(12, 17, 23, 0.97);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(20px);
+}
+.display-menu-head {
+  padding: 7px 9px 6px;
+  color: #7f8b98;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.display-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #e9eef5;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.display-menu-item:hover,
+.display-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+}
+.display-menu-item.is-current {
+  background: rgba(30, 144, 255, 0.13);
+}
+.display-menu-item > svg:first-child {
+  flex: 0 0 auto;
+  color: #8fd0ff;
+}
+.display-menu-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.display-menu-size {
+  flex: 0 0 auto;
+  color: #7f8b98;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.display-menu-item > svg:last-child {
+  flex: 0 0 auto;
+  color: #8fd0ff;
+}
 /* Square, icon-only strip, built from the same parts as .inline-rail and
    .inline-actionbar so all three read as one control set. */
 .selection-shapebar {

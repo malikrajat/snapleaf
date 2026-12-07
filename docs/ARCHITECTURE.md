@@ -26,6 +26,8 @@ print / save / clipboard
    instead of waiting for the slowest monitor.
 3. Each overlay fetches its screenshot through IPC, draws the frozen desktop, dims outside
    the selection, and provides a magnifier with sampled color and physical dimensions.
+   A **Screens** menu lists every connected display; choosing one focuses that display's
+   overlay and preselects its full screen, while all other overlays clear their selection.
    A labeled **Select** bar switches the selection between rectangle, ellipse, and freehand
    lasso (`R`/`O`/`L`). It stays attached above the finished selection: rectangle and ellipse
    reshape the current box in place, while freehand starts a fresh lasso redraw.

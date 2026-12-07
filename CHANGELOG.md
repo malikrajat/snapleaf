@@ -7,6 +7,12 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.0.0] - 2026-12-07
 
+### Added
+
+- A **Screens** menu in the capture overlay lists every connected display. Choosing one
+  focuses that monitor and preselects its full screen, while the other overlays clear
+  their selection, so full-screen capture works with any number of displays.
+
 ### Changed
 
 - Bumped the application version to `2.0.0`. The value still comes from

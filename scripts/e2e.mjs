@@ -98,7 +98,12 @@ app.process().stdout?.on('data', (data) => logs.push(`[main] ${data.toString().t
 app.process().stderr?.on('data', (data) => logs.push(`[main:err] ${data.toString().trim()}`));
 
 try {
-  const home = await app.firstWindow();
+  let home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
+  for (let index = 0; index < 120 && !home; index += 1) {
+    await delay(150);
+    home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
+  }
+  if (!home) throw new Error(`Home window did not open: ${app.windows().map((page) => page.url()).join(', ')}`);
   watch(home, 'home');
   await home.waitForLoadState('domcontentloaded');
   await home.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 15000 });
