@@ -80,7 +80,11 @@
       "category": "public.app-category.graphics-design",
       "mergeASARs": true,
       "x64ArchFiles": "**/uiohook-napi/prebuilds/**/*.node",
-      "artifactName": "Snapleaf-${version}-${arch}.${ext}"
+      "artifactName": "Snapleaf-${version}-${arch}.${ext}",
+      "files": [
+        "!**/node_modules/node-screenshots/**",
+        "!**/node_modules/node-screenshots-*/**"
+      ]
     },
     "linux": {
       "target": "AppImage",
