@@ -33,6 +33,7 @@ import type { Settings, ToolId } from '@shared/settings';
 import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
 import { laserKeyByCode } from '@shared/laser';
 import { formatFilename } from '@shared/format';
+import { APP_VERSION } from '@shared/version';
 import { api, errorMessage } from '../lib/api';
 import { useAppInfo, useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
 import { formatAccelerator } from '../lib/hotkey';
@@ -293,7 +294,7 @@ export function SettingsPage() {
               </button>
             );
           })}
-          <div className="settings-nav-footer">Snapleaf {info?.version ? `v${info.version}` : ''}</div>
+          <div className="settings-nav-footer">Snapleaf v{APP_VERSION}</div>
         </aside>
 
         <main className="settings-content">
@@ -889,7 +890,7 @@ export function SettingsPage() {
                 </div>
               </div>
               <dl className="about-grid">
-                <div><dt>Version</dt><dd>{info?.version ?? '1.0.0'}</dd></div>
+                <div><dt>Version</dt><dd>{APP_VERSION}</dd></div>
                 <div><dt>Electron</dt><dd>{info?.electron ?? '—'}</dd></div>
                 <div><dt>Platform</dt><dd>{info?.platform ?? '—'}</dd></div>
               </dl>

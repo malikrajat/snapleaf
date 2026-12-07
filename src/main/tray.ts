@@ -1,5 +1,6 @@
-import { app, dialog, Menu, Tray, nativeImage, shell } from 'electron';
+import { dialog, Menu, Tray, nativeImage, shell } from 'electron';
 import type { CaptureAction, HotkeyStatus } from '../shared/types';
+import { APP_VERSION } from '../shared/version';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import { appPaths } from './paths';
@@ -88,7 +89,7 @@ export class TrayManager {
           void dialog.showMessageBox({
             type: 'info',
             title: 'About Snapleaf',
-            message: `Snapleaf ${app.getVersion()}`,
+            message: `Snapleaf ${APP_VERSION}`,
             detail: 'An original, local-first screenshot studio. No account, no analytics. Lightshot is a trademark of its owner; Snapleaf is not affiliated with Skillbrains.',
             buttons: ['OK']
           });

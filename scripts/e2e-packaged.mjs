@@ -34,9 +34,14 @@ const watch = (page, label) => {
 };
 
 try {
-  const home = await app.firstWindow();
+  let home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
+  for (let index = 0; index < 120 && !home; index += 1) {
+    await delay(150);
+    home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
+  }
+  if (!home) throw new Error(`Packaged home window did not open: ${app.windows().map((page) => page.url()).join(', ')}`);
   watch(home, 'home');
-  await home.waitForSelector('text=Capture it. Mark it. Share it.', { timeout: 20000 });
+  await home.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 20000 });
   await delay(700);
   await home.evaluate(async () => {
     const settings = await window.snapleaf.settings.get();

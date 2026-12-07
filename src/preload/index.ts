@@ -5,6 +5,7 @@ import type {
   LaserEvent,
   NavigateMessage,
   OverlayConfirm,
+  OverlayDisplayTarget,
   OverlayInit,
   SaveRequest,
   SnapleafApi,
@@ -48,6 +49,10 @@ const api: SnapleafApi = {
     startFullscreen: (action: CaptureAction) => ipcRenderer.invoke(IPC.captureStartFullscreen, action),
     getOverlayInit: () => ipcRenderer.invoke(IPC.captureOverlayInit),
     onInit: (callback: (init: OverlayInit | null) => void) => on(IPC.captureOverlayPush, callback),
+    selectDisplay: (displayId: number, fullscreen = true) =>
+      ipcRenderer.invoke(IPC.captureSelectDisplay, displayId, fullscreen),
+    onSelectDisplay: (callback: (target: OverlayDisplayTarget) => void) =>
+      on(IPC.captureOverlaySelect, callback),
     overlayReady: () => ipcRenderer.invoke(IPC.captureOverlayReady),
     confirm: (payload: OverlayConfirm) => ipcRenderer.invoke(IPC.captureConfirm, payload),
     cancel: () => ipcRenderer.invoke(IPC.captureCancel),

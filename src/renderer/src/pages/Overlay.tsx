@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   Circle,
   Copy,
   Eraser,
@@ -13,6 +14,7 @@ import {
   ListOrdered,
   Maximize2,
   Minus,
+  Monitor,
   Palette,
   PenLine,
   Printer,
@@ -308,6 +310,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [draft, setDraft] = useState<Annotation | null>(null);
   const [textEditor, setTextEditor] = useState<{ x: number; y: number; value: string } | null>(null);
   const [panel, setPanel] = useState<Panel>(null);
+  const [screensOpen, setScreensOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marchCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -524,6 +527,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   const beginSelection = (p: Point, event: React.PointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId);
+    setScreensOpen(false);
     setTextEditor(null);
     setLassoPending(false);
     setAnnotations([]);
@@ -549,6 +553,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     const p = point(event);
     setCursor(p);
     setPanel(null);
+    setScreensOpen(false);
     if (lassoPending) {
       beginSelection(p, event);
       return;
@@ -986,7 +991,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     annotationStart.current = null;
   };
 
-  const selectFull = () => {
+  const selectFull = useCallback(() => {
     setSelection({ x: 0, y: 0, width: viewport.width, height: viewport.height });
     setSelectionShape('rect');
     setTool('move');
@@ -994,8 +999,38 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setLassoDrawing(false);
     setLassoPending(false);
     setPanel(null);
+    setScreensOpen(false);
     setTextEditor(null);
-  };
+  }, [viewport.height, viewport.width]);
+
+  useEffect(() => {
+    const off = api.capture.onSelectDisplay((target) => {
+      if (target.fullscreen && target.displayId === init?.display.id) {
+        selectFull();
+        return;
+      }
+      // Another display is the full-screen target now, so this overlay must
+      // not keep a second active selection or hidden markup around.
+      setSelection(null);
+      setSelectionDrag(null);
+      setResize(null);
+      setMoveDrag(null);
+      setLassoDrawing(false);
+      setLassoPending(false);
+      setLassoPoints([]);
+      setAnnotations([]);
+      setPast([]);
+      setFuture([]);
+      setDraft(null);
+      setTextEditor(null);
+      setPanel(null);
+      setScreensOpen(false);
+      annotationStart.current = null;
+      erasing.current = false;
+      eraseSnapshot.current = null;
+    });
+    return off;
+  }, [init?.display.id, selectFull]);
 
   const chooseSelectionShape = (shape: SelectionShape) => {
     setPanel(null);
@@ -1035,7 +1070,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       }
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (textEditor) {
+        if (screensOpen) {
+          setScreensOpen(false);
+        } else if (textEditor) {
           cancelTextRef.current = true;
           setTextEditor(null);
         } else if (lassoPending) {
@@ -1116,7 +1153,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotations, draft, lassoPending, moveDrag, panel, past, future, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
+  }, [annotations, draft, lassoPending, moveDrag, panel, past, future, screensOpen, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
 
   if (error && !init) {
     return (
@@ -1238,6 +1275,52 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         onMouseLeave={() => setCursor({ x: -100, y: -100 })}
       />
       <canvas ref={marchCanvasRef} className="capture-march-canvas" aria-hidden="true" />
+
+      <div className="display-picker">
+        <button
+          type="button"
+          className={`display-picker-trigger ${screensOpen ? 'is-open' : ''}`}
+          onClick={() => setScreensOpen((value) => !value)}
+          aria-haspopup="menu"
+          aria-expanded={screensOpen}
+          aria-label="Choose display for full-screen capture"
+          title="Choose a display for full-screen capture"
+        >
+          <Monitor size={14} />
+          <span className="display-picker-name">{init.display.label}</span>
+          {init.display.primary ? <span className="display-primary">Primary</span> : null}
+          <ChevronDown size={13} />
+        </button>
+        {screensOpen ? (
+          <div className="display-menu" role="menu" aria-label="Capture full screen from display">
+            <div className="display-menu-head">Full screen from</div>
+            {init.displays.map((display) => {
+              const current = display.id === init.display.id;
+              return (
+                <button
+                  key={display.id}
+                  type="button"
+                  role="menuitem"
+                  className={`display-menu-item ${current ? 'is-current' : ''}`}
+                  onClick={() => {
+                    setScreensOpen(false);
+                    void api.capture.selectDisplay(display.id, true);
+                  }}
+                  aria-label={`Capture ${display.label} full screen${display.primary ? ' (primary)' : ''}`}
+                >
+                  <Monitor size={14} />
+                  <span className="display-menu-name">{display.label}</span>
+                  {display.primary ? <span className="display-primary">Primary</span> : null}
+                  <span className="display-menu-size">
+                    {display.bounds.width} × {display.bounds.height}
+                  </span>
+                  {current ? <Check size={13} /> : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
 
       {!selectionDrag && !lassoDrawing ? (
         <div

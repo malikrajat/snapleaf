@@ -1,6 +1,7 @@
-import { app, net, Notification, shell } from 'electron';
+import { net, Notification, shell } from 'electron';
 import type { UpdateCheckResult, UpdateDismissKind, UpdateInfo } from '../shared/types';
 import { IPC } from '../shared/types';
+import { APP_VERSION } from '../shared/version';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import { log } from './logger';
@@ -29,7 +30,7 @@ export class UpdateService {
     if (this.lastResult) return this.lastResult;
     return {
       status: this.deps.settings.get().updates.checkOnLaunch ? 'current' : 'disabled',
-      currentVersion: app.getVersion(),
+      currentVersion: APP_VERSION,
       checkedAt: 0
     };
   }
@@ -64,7 +65,7 @@ export class UpdateService {
     this.deps.settings.update(next);
     const result: UpdateCheckResult = {
       status: kind === 'skip' ? 'skipped' : 'reminded',
-      currentVersion: app.getVersion(),
+      currentVersion: APP_VERSION,
       checkedAt: Date.now(),
       update
     };
@@ -74,7 +75,7 @@ export class UpdateService {
   }
 
   private async performCheck(manual: boolean): Promise<UpdateCheckResult> {
-    const currentVersion = app.getVersion();
+    const currentVersion = APP_VERSION;
     const preferences = this.deps.settings.get().updates;
     if (!manual && !preferences.checkOnLaunch) {
       return this.finish({

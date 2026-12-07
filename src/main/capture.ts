@@ -11,8 +11,9 @@ import {
   shell,
   webContents as electronWebContents
 } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Monitor as NativeMonitor } from 'node-screenshots';
 import {
   IPC,
   type CaptureAction,
@@ -42,6 +43,7 @@ interface ActiveSession {
   hidden: BrowserWindow[];
   displays: Map<number, DisplayInfo>;
   overlays: Map<number, BrowserWindow>;
+  ready: Map<number, Promise<void>>;
   activeDisplayId: number;
   finishing: boolean;
 }
@@ -51,10 +53,64 @@ const CAPTURE_SETTLE_MS = 80;
 /** Upper bound on waiting for an overlay to decode its image before showing anyway. */
 const OVERLAY_READY_TIMEOUT_MS = 2500;
 /** Overlay windows stay warm this long after the last capture, then free their memory. */
-const OVERLAY_IDLE_RELEASE_MS = 30_000;
+const OVERLAY_IDLE_RELEASE_MS = 2 * 60_000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type NativeScreenshots = typeof import('node-screenshots');
+let nativeScreenshots: NativeScreenshots | null | undefined;
+
+/**
+ * xcap reads the desktop through the native Windows capture path in a few
+ * milliseconds. Electron's desktopCapturer waits for a thumbnail refresh,
+ * which costs about a second before the selector can appear.
+ */
+function loadNativeScreenshots(): NativeScreenshots | null {
+  if (nativeScreenshots !== undefined) return nativeScreenshots;
+  try {
+    nativeScreenshots = require('node-screenshots') as NativeScreenshots;
+  } catch (error) {
+    nativeScreenshots = null;
+    log.warn('Native screen capture module could not load; using desktopCapturer', {
+      error: String(error)
+    });
+  }
+  return nativeScreenshots;
+}
+
+/**
+ * Match Electron displays to native monitors by size and relative order.
+ * Anything unusual (rotation, mixed-DPI ambiguity, a size mismatch) falls
+ * back to desktopCapturer instead of risking the wrong screen in an overlay.
+ */
+function matchNativeMonitors(
+  displays: Electron.Display[],
+  monitors: NativeMonitor[]
+): Map<number, NativeMonitor> | null {
+  if (!displays.length || displays.length !== monitors.length) return null;
+  if (monitors.some((monitor) => monitor.rotation() !== 0)) return null;
+  const sortedDisplays = [...displays].sort(
+    (left, right) => left.bounds.x - right.bounds.x || left.bounds.y - right.bounds.y
+  );
+  const sortedMonitors = [...monitors].sort(
+    (left, right) => left.x() - right.x() || left.y() - right.y()
+  );
+  const matches = new Map<number, NativeMonitor>();
+  for (let index = 0; index < sortedDisplays.length; index += 1) {
+    const display = sortedDisplays[index];
+    const monitor = sortedMonitors[index];
+    const expected = physicalSize(display);
+    if (
+      Math.abs(monitor.width() - expected.width) > 2 ||
+      Math.abs(monitor.height() - expected.height) > 2
+    ) {
+      return null;
+    }
+    matches.set(display.id, monitor);
+  }
+  return matches;
 }
 
 function windowFromSender(senderId: number): BrowserWindow | null {
@@ -81,6 +137,9 @@ export class CaptureService {
   private busy = false;
   private prewarmPending = false;
   private releaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private nativeCaptureUnavailable = false;
+  private nativeCaptureWarning: string | null = null;
+  private lastCaptureSource: 'native' | 'desktopCapturer' = 'desktopCapturer';
 
   constructor(
     private readonly windows: WindowManager,
@@ -89,6 +148,9 @@ export class CaptureService {
     private readonly iconPath: string
   ) {
     this.windows.setOverlayFailureHandler(() => this.cancelSession());
+    // Load the native binding before the first hotkey so the capture itself is
+    // the only work left on the critical path.
+    if (process.platform === 'win32') loadNativeScreenshots();
   }
 
   /**
@@ -144,6 +206,34 @@ export class CaptureService {
     }
   }
 
+  /**
+   * Focus another display's overlay and, by default, preselect its full screen.
+   * Every overlay is told which display won so only one selection stays active.
+   */
+  async selectDisplay(senderId: number, displayId: number, fullscreen = true): Promise<void> {
+    const session = this.session;
+    if (!session) throw new Error('Capture session has expired');
+    if (!this.pendingInits.has(senderId)) throw new Error('Capture window mismatch');
+    const target = session.overlays.get(displayId);
+    if (!target || target.isDestroyed()) throw new Error('Unknown display');
+
+    const ready = session.ready.get(displayId);
+    if (ready) await ready;
+    if (this.session?.id !== session.id) return;
+
+    session.activeDisplayId = displayId;
+    for (const win of session.overlays.values()) {
+      if (win.isDestroyed()) continue;
+      win.webContents.send(IPC.captureOverlaySelect, { displayId, fullscreen });
+    }
+
+    if (!target.isDestroyed()) {
+      target.show();
+      target.focus();
+      target.webContents.focus();
+    }
+  }
+
   async startRegion(): Promise<void> {
     if (this.busy) return;
     if (this.session) {
@@ -174,12 +264,19 @@ export class CaptureService {
       hidden,
       displays: new Map(captures.map((capture) => [capture.display.id, capture.display])),
       overlays: new Map(),
+      ready: new Map(),
       activeDisplayId: cursorDisplay.id,
       finishing: false
     };
     this.session = session;
     const settings = this.settings.get();
-    const readyWaits: Promise<unknown>[] = [];
+    const displays = [...session.displays.values()].sort(
+      (left, right) =>
+        Number(right.primary) - Number(left.primary) ||
+        left.bounds.x - right.bounds.x ||
+        left.bounds.y - right.bounds.y
+    );
+    const readyByDisplay = new Map<number, Promise<void>>();
 
     for (const capture of captures) {
       const win = this.windows.createOverlay(capture.display);
@@ -188,6 +285,7 @@ export class CaptureService {
       const init: OverlayInit = {
         sessionId,
         display: capture.display,
+        displays,
         imageDataUrl: capture.dataUrl,
         settings,
         lastRegion:
@@ -204,7 +302,8 @@ export class CaptureService {
         cursor: capture.cursor
       };
       this.pendingInits.set(webContentsId, init);
-      readyWaits.push(
+      readyByDisplay.set(
+        capture.display.id,
         Promise.race([
           new Promise<void>((resolve) => {
             this.pendingReady.set(webContentsId, resolve);
@@ -216,28 +315,41 @@ export class CaptureService {
       // before the renderer subscribes is not lost.
       win.webContents.send(IPC.captureOverlayPush, init);
     }
+    session.ready = readyByDisplay;
 
-    await Promise.all(readyWaits);
+    // Show the display under the cursor as soon as its image is ready. Waiting
+    // for every monitor made the first overlay as slow as the slowest one.
+    const activeId = readyByDisplay.has(session.activeDisplayId)
+      ? session.activeDisplayId
+      : captures[0]?.display.id;
+    if (activeId !== undefined) await readyByDisplay.get(activeId);
     if (this.session?.id !== sessionId) {
       this.busy = false;
       return;
     }
     log.info('Capture overlay ready', {
       captureMs: Math.round(capturedAt - started),
-      overlayMs: Math.round(performance.now() - capturedAt)
+      overlayMs: Math.round(performance.now() - capturedAt),
+      source: this.lastCaptureSource
     });
 
     const active = session.overlays.get(session.activeDisplayId) ?? [...session.overlays.values()][0];
-    for (const win of session.overlays.values()) {
-      if (win === active) continue;
-      if (!win.isDestroyed()) win.showInactive();
-    }
     if (active && !active.isDestroyed()) {
       active.show();
       active.focus();
       active.webContents.focus();
     }
     this.busy = false;
+
+    // Other displays join the frozen desktop as their images finish decoding.
+    for (const [displayId, ready] of readyByDisplay) {
+      const win = session.overlays.get(displayId);
+      if (!win || win === active) continue;
+      void ready.then(() => {
+        if (this.session?.id !== sessionId) return;
+        if (!win.isDestroyed()) win.showInactive();
+      });
+    }
   }
 
   async startFullscreen(action: CaptureAction): Promise<void> {
@@ -320,8 +432,62 @@ export class CaptureService {
     this.scheduleOverlayRelease();
   }
 
+  private warnNativeCapture(reason: string): void {
+    if (this.nativeCaptureWarning === reason) return;
+    this.nativeCaptureWarning = reason;
+    log.warn('Native screen capture failed; using desktopCapturer', { reason });
+  }
+
+  private async captureNative(
+    displays: Electron.Display[],
+    allDisplays: Electron.Display[] = displays
+  ): Promise<DisplayCapture[] | null> {
+    if (process.platform !== 'win32' || this.nativeCaptureUnavailable) return null;
+    const native = loadNativeScreenshots();
+    if (!native) {
+      this.nativeCaptureUnavailable = true;
+      return null;
+    }
+    try {
+      const monitors = native.Monitor.all();
+      const matches = matchNativeMonitors(allDisplays, monitors);
+      if (!matches) {
+        this.warnNativeCapture('Displays did not match the native monitor list');
+        return null;
+      }
+      const captures = await Promise.all(
+        displays.map(async (display) => {
+          const monitor = matches.get(display.id);
+          if (!monitor) throw new Error('Display did not match a native monitor');
+          const image = await monitor.captureImage();
+          const expected = physicalSize(display);
+          if (
+            Math.abs(image.width - expected.width) > 2 ||
+            Math.abs(image.height - expected.height) > 2
+          ) {
+            throw new Error(`Native capture size ${image.width}x${image.height} did not match the display`);
+          }
+          const png = await image.toPng();
+          return toDisplayCaptureFromDataUrl(
+            display,
+            `data:image/png;base64,${png.toString('base64')}`
+          );
+        })
+      );
+      this.nativeCaptureWarning = null;
+      this.lastCaptureSource = 'native';
+      return captures;
+    } catch (error) {
+      this.warnNativeCapture(describeError(error));
+      return null;
+    }
+  }
+
   private async captureAllDisplays(): Promise<DisplayCapture[]> {
     const displays = screen.getAllDisplays();
+    const native = await this.captureNative(displays);
+    if (native) return native;
+    this.lastCaptureSource = 'desktopCapturer';
     const physical = displays.map(physicalSize);
     // One call returns every screen. Each desktopCapturer call re-reads all
     // screens, so calling it once per display multiplied the cost.
@@ -349,6 +515,8 @@ export class CaptureService {
   }
 
   private async captureDisplay(display: Electron.Display): Promise<DisplayCapture> {
+    const native = await this.captureNative([display], screen.getAllDisplays());
+    if (native) return native[0];
     const size = physicalSize(display);
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
@@ -538,11 +706,15 @@ function aspectMatches(actual: { width: number; height: number }, expected: { wi
 
 function toDisplayCapture(display: Electron.Display, thumbnail: Electron.NativeImage): DisplayCapture {
   if (thumbnail.isEmpty()) throw new Error(`Display ${display.label} returned an empty image`);
+  return toDisplayCaptureFromDataUrl(display, thumbnail.toDataURL());
+}
+
+function toDisplayCaptureFromDataUrl(display: Electron.Display, dataUrl: string): DisplayCapture {
   const cursor = screen.getCursorScreenPoint();
   const info = toDisplayInfo(display, screen.getAllDisplays().findIndex((item) => item.id === display.id));
   return {
     display: info,
-    dataUrl: thumbnail.toDataURL(),
+    dataUrl,
     cursor: { x: cursor.x - display.bounds.x, y: cursor.y - display.bounds.y }
   };
 }

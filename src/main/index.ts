@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { HotkeyStatus } from '../shared/types';
 import type { Settings as SettingsType } from '../shared/settings';
 import { IPC } from '../shared/types';
+import { APP_VERSION } from '../shared/version';
 import { SettingsStore } from './settings-store';
 import { Library } from './library';
 import { WindowManager } from './windows';
@@ -239,7 +240,7 @@ if (!gotLock) {
     screen.on('display-metrics-changed', resyncOverlays);
 
     log.info('Snapleaf started', {
-      version: app.getVersion(),
+      version: APP_VERSION,
       electron: process.versions.electron,
       hotkeys: statuses
     });

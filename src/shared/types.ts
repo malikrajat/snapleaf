@@ -22,10 +22,16 @@ export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard';
 export interface OverlayInit {
   sessionId: string;
   display: DisplayInfo;
+  displays: DisplayInfo[];
   imageDataUrl: string;
   settings: Settings;
   lastRegion: SelectionRect | null;
   cursor: { x: number; y: number };
+}
+
+export interface OverlayDisplayTarget {
+  displayId: number;
+  fullscreen: boolean;
 }
 
 export interface OverlayConfirm {
@@ -159,6 +165,8 @@ export interface SnapleafApi {
     startFullscreen(action: CaptureAction): Promise<void>;
     getOverlayInit(): Promise<OverlayInit | null>;
     onInit(callback: (init: OverlayInit | null) => void): () => void;
+    selectDisplay(displayId: number, fullscreen?: boolean): Promise<void>;
+    onSelectDisplay(callback: (target: OverlayDisplayTarget) => void): () => void;
     overlayReady(): void;
     confirm(payload: OverlayConfirm): Promise<void>;
     cancel(): Promise<void>;
@@ -230,6 +238,8 @@ export const IPC = {
   captureOverlayInit: 'capture:overlay-init',
   captureOverlayReady: 'capture:overlay-ready',
   captureOverlayPush: 'capture:overlay-push',
+  captureSelectDisplay: 'capture:select-display',
+  captureOverlaySelect: 'capture:overlay-select',
   captureConfirm: 'capture:confirm',
   captureCancel: 'capture:cancel',
   captureFocus: 'capture:focus',

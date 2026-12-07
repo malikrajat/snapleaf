@@ -25,7 +25,7 @@ function load(win: BrowserWindow, route: string): void {
   }
 }
 
-function commonOptions(icon: string): Electron.BrowserWindowConstructorOptions {
+function commonOptions(icon: string, overlay = false): Electron.BrowserWindowConstructorOptions {
   return {
     show: false,
     backgroundColor: '#0f1216',
@@ -37,7 +37,11 @@ function commonOptions(icon: string): Electron.BrowserWindowConstructorOptions {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
-      webSecurity: true
+      webSecurity: true,
+      // Pre-warmed overlay windows stay hidden until a capture is ready. Keep
+      // their renderer at full speed so decoding the screenshot never waits on
+      // Chromium's hidden-page throttling.
+      ...(overlay ? { backgroundThrottling: false } : {})
     }
   };
 }
@@ -75,7 +79,7 @@ export class WindowManager {
     autoShow = kind === 'normal'
   ): BrowserWindow {
     const win = new BrowserWindow({
-      ...commonOptions(this.icon),
+      ...commonOptions(this.icon, kind === 'overlay'),
       ...options
     });
     lockNavigation(win);

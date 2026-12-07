@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 import type { GalleryData } from '@shared/types';
 import { formatBytes, formatRelativeTime } from '@shared/format';
+import { APP_VERSION } from '@shared/version';
 import { api } from '../lib/api';
-import { useAppInfo, useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
+import { useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
 import { formatAccelerator } from '../lib/hotkey';
 import { Wordmark } from '../components/Logo';
 import { Spinner } from '../components/Spinner';
@@ -24,7 +25,6 @@ import { UpdatePrompt } from '../components/UpdatePrompt';
 
 export function HomePage() {
   const { settings } = useSettings();
-  const info = useAppInfo();
   const statuses = useHotkeyStatus();
   const [library, setLibrary] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -243,7 +243,7 @@ export function HomePage() {
 
       <footer className="home-footer">
         <span>
-          Snapleaf {info?.version ? `v${info.version}` : ''} · Built by{' '}
+          Snapleaf v{APP_VERSION} · Built by{' '}
           <button type="button" className="footer-link" onClick={() => void api.app.openExternal('https://rajatmalik.dev/')}>
             Rajat Malik
           </button>{' '}
