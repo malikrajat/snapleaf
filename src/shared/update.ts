@@ -6,11 +6,39 @@ import type {
 } from './types';
 
 /**
- * The default manifest is a small JSON document the app can host next to the
- * Snapleaf download. It can also point at a GitHub "latest release" response or
- * a GitHub releases list; the parser accepts all three shapes.
+ * The default feed is GitHub's "latest release" endpoint. The installers are
+ * published there, so the advertised version and the downloadable files cannot
+ * drift apart. A hand-written manifest or a GitHub releases list works too; the
+ * parser accepts all three shapes.
  */
-export const DEFAULT_UPDATE_FEED = 'https://rajatmalik.dev/snapleaf/latest.json';
+export const DEFAULT_UPDATE_FEED =
+  'https://api.github.com/repos/malikrajat/snapleaf/releases/latest';
+
+/**
+ * The manifest URL shipped by earlier builds. Nothing was ever published at
+ * this path, so it answered 404; saved settings that still contain it are moved
+ * to the current default. A deliberately custom URL is left untouched.
+ */
+const RETIRED_UPDATE_FEEDS: readonly string[] = [
+  'https://rajatmalik.dev/snapleaf/latest.json'
+];
+
+/** Maps a retired default feed to its replacement, keeping custom feeds. */
+export function migrateUpdateFeed(value: string): string {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    const path = url.pathname.replace(/\/+$/, '').toLowerCase();
+    const retired = RETIRED_UPDATE_FEEDS.some((feed) => {
+      const known = new URL(feed);
+      return url.hostname.toLowerCase() === known.hostname && path === known.pathname;
+    });
+    if (retired) return DEFAULT_UPDATE_FEED;
+  } catch {
+    // Not a URL; the settings validator decides what to do with it.
+  }
+  return trimmed;
+}
 
 type UnknownRecord = Record<string, unknown>;
 

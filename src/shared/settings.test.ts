@@ -5,6 +5,7 @@ import {
   normalizeSettings,
   usesBarePrintScreen
 } from './settings';
+import { DEFAULT_UPDATE_FEED } from './update';
 
 describe('normalizeSettings', () => {
   it('fills missing values from defaults', () => {
@@ -60,6 +61,17 @@ describe('normalizeSettings', () => {
   it('migrates the legacy single laser hold key', () => {
     expect(normalizeSettings({ laser: { holdKey: 'F8' } }).laser.hotkey).toEqual(['F8']);
     expect(normalizeSettings({ laser: { holdKey: 'KeyA' } }).laser.hotkey).toEqual(['ControlLeft']);
+  });
+
+  it('upgrades the retired default update feed without touching a custom one', () => {
+    expect(
+      normalizeSettings({
+        updates: { feedUrl: 'https://rajatmalik.dev/snapleaf/latest.json' }
+      }).updates.feedUrl
+    ).toBe(DEFAULT_UPDATE_FEED);
+
+    const custom = 'https://updates.example.com/latest.json';
+    expect(normalizeSettings({ updates: { feedUrl: custom } }).updates.feedUrl).toBe(custom);
   });
 
   it('clamps numeric fields and rejects bad enums', () => {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_UPDATE_FEED,
   compareVersions,
   isNewerVersion,
+  migrateUpdateFeed,
   normalizeVersion,
   parseUpdateManifest,
   selectDownloadAsset,
@@ -20,6 +22,18 @@ describe('update manifest', () => {
     expect(compareVersions('1.2', '1.2.0')).toBe(0);
     expect(compareVersions('nope', '1.0.0')).toBeNull();
     expect(normalizeVersion('v0.2.0')).toBe('0.2.0');
+  });
+
+  it('replaces only the retired default feed and keeps custom feeds', () => {
+    expect(migrateUpdateFeed('https://rajatmalik.dev/snapleaf/latest.json')).toBe(
+      DEFAULT_UPDATE_FEED
+    );
+    expect(migrateUpdateFeed(' https://rajatmalik.dev/snapleaf/latest.json/ ')).toBe(
+      DEFAULT_UPDATE_FEED
+    );
+    expect(migrateUpdateFeed('https://updates.example.com/latest.json')).toBe(
+      'https://updates.example.com/latest.json'
+    );
   });
 
   it('accepts a Snapleaf manifest', () => {
