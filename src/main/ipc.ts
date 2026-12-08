@@ -83,6 +83,44 @@ function validateId(value: unknown): string {
 export function registerIpc(deps: IpcDependencies): void {
   const { windows, settings, capture, library, updates, iconPath } = deps;
 
+  /**
+   * The answer to "what should I send when Snapleaf misbehaves?" — the build,
+   * the environment, the hotkey state and the last 300 local log lines, in one
+   * paste. It deliberately contains no capture image data or settings values.
+   */
+  function diagnosticsReport(): string {
+    const info = appPaths();
+    const hotkeys = deps.getHotkeyStatuses();
+    const lines = log.recent(300);
+    return [
+      'Snapleaf diagnostics',
+      `when: ${new Date().toISOString()}`,
+      `version: ${APP_VERSION}`,
+      `electron: ${process.versions.electron}`,
+      `platform: ${process.platform} ${process.arch}`,
+      `node: ${process.versions.node}`,
+      `chrome: ${process.versions.chrome}`,
+      `data folder: ${info.userData}`,
+      `captures folder: ${info.captures}`,
+      `logs folder: ${info.logs}`,
+      `log file: ${log.file()}`,
+      '',
+      'hotkeys:',
+      ...(hotkeys.length
+        ? hotkeys.map(
+            (status) =>
+              `  ${status.id}: ${status.accelerator} · enabled=${status.enabled} · registered=${status.registered}${
+                status.error ? ` · ${status.error}` : ''
+              }`
+          )
+        : ['  (none reported yet)']),
+      '',
+      `recent log lines (${lines.length}):`,
+      ...(lines.length ? lines : ['(nothing recorded yet)']),
+      ''
+    ].join('\n');
+  }
+
   handle(IPC.appInfo, (): AppInfo => ({
     name: 'Snapleaf',
     version: APP_VERSION,
@@ -126,6 +164,19 @@ export function registerIpc(deps: IpcDependencies): void {
       properties: ['openDirectory', 'createDirectory']
     });
     return result.canceled ? null : result.filePaths[0] ?? null;
+  });
+  handle(IPC.appDiagnostics, () => diagnosticsReport());
+  handle(IPC.appCopyDiagnostics, () => {
+    const report = diagnosticsReport();
+    clipboard.writeText(report);
+    return report;
+  });
+  handle(IPC.appLog, (_event, level: unknown, message: unknown, meta: unknown) => {
+    const text = typeof message === 'string' ? message.slice(0, 2000) : String(message).slice(0, 2000);
+    const detail = meta && typeof meta === 'object' ? meta : undefined;
+    if (level === 'error') log.error(`renderer: ${text}`, detail);
+    else if (level === 'warn') log.warn(`renderer: ${text}`, detail);
+    else log.info(`renderer: ${text}`, detail);
   });
 
   handle(IPC.settingsGet, () => settings.get());
@@ -229,6 +280,15 @@ export function registerIpc(deps: IpcDependencies): void {
     return updates.dismiss(kind);
   });
   handle(IPC.updateOpen, () => updates.open());
+  handle(IPC.updateInstall, () => updates.install());
+  handle(IPC.updateDownload, () => updates.download());
+  handle(IPC.updateCancel, () => updates.cancel());
+  handle(IPC.updateCurrentProgress, () => updates.progress());
+  handle(IPC.updateWhatsNew, () => updates.whatsNew());
+  handle(IPC.updateMarkWhatsNewSeen, () => updates.markWhatsNewSeen());
+  handle(IPC.updateNotes, (_event, version: unknown) =>
+    updates.notes(typeof version === 'string' ? version : APP_VERSION)
+  );
 
   handle(IPC.notifyShow, (_event, title: unknown, body: unknown) => {
     if (!settings.get().general.notifications || !Notification.isSupported()) return;

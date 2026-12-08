@@ -11,6 +11,7 @@ import type {
   SnapleafApi,
   UpdateCheckResult,
   UpdateDismissKind,
+  UpdateProgress,
 } from '../shared/types';
 import type { Settings } from '../shared/settings';
 import { IPC } from '../shared/types';
@@ -34,6 +35,9 @@ const api: SnapleafApi = {
     openSettings: () => void ipcRenderer.invoke(IPC.appOpenSettings),
     openGallery: () => void ipcRenderer.invoke(IPC.appOpenGallery),
     chooseDirectory: () => ipcRenderer.invoke(IPC.appChooseDirectory),
+    diagnostics: () => ipcRenderer.invoke(IPC.appDiagnostics),
+    copyDiagnostics: () => ipcRenderer.invoke(IPC.appCopyDiagnostics),
+    log: (level, message, meta) => void ipcRenderer.invoke(IPC.appLog, level, message, meta),
     onNavigate: (callback: (message: NavigateMessage) => void) => on(IPC.appNavigate, callback)
   },
   settings: {
@@ -90,7 +94,15 @@ const api: SnapleafApi = {
     status: () => ipcRenderer.invoke(IPC.updateStatus),
     dismiss: (kind: UpdateDismissKind) => ipcRenderer.invoke(IPC.updateDismiss, kind),
     open: () => ipcRenderer.invoke(IPC.updateOpen),
-    onChanged: (callback: (result: UpdateCheckResult) => void) => on(IPC.updateChanged, callback)
+    install: () => ipcRenderer.invoke(IPC.updateInstall),
+    download: () => ipcRenderer.invoke(IPC.updateDownload),
+    cancel: () => ipcRenderer.invoke(IPC.updateCancel),
+    progress: () => ipcRenderer.invoke(IPC.updateCurrentProgress),
+    whatsNew: () => ipcRenderer.invoke(IPC.updateWhatsNew),
+    markWhatsNewSeen: () => ipcRenderer.invoke(IPC.updateMarkWhatsNewSeen),
+    notes: (version: string) => ipcRenderer.invoke(IPC.updateNotes, version),
+    onChanged: (callback: (result: UpdateCheckResult) => void) => on(IPC.updateChanged, callback),
+    onProgress: (callback: (progress: UpdateProgress) => void) => on(IPC.updateProgress, callback)
   },
   laser: {
     onEvent: (callback: (event: LaserEvent) => void) => on(IPC.laserEvent, callback)

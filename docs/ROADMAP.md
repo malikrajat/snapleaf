@@ -30,7 +30,7 @@ These are the deliberate follow-ups after the verified 1.0.0 core.
 
 ## Platform
 
-- Signed releases and silent/delta auto-install (on-launch update prompts already exist).
+- Signed releases and delta updates (in-app download and install already exist).
 - Code-signing certificate and SmartScreen reputation.
 - macOS and Linux capture/tray QA.
 - Portable mode.

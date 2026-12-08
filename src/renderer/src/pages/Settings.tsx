@@ -3,10 +3,12 @@ import {
   AlertCircle,
   Briefcase,
   Check,
+  ClipboardCopy,
   Copy,
   Download,
   ExternalLink,
   FileText,
+  FolderOpen,
   Globe2,
   Images,
   Info,
@@ -28,9 +30,15 @@ import {
   User,
   Users
 } from 'lucide-react';
-import type { HotkeyStatus, UpdateCheckResult } from '@shared/types';
+import type {
+  HotkeyStatus,
+  ReleaseNotesInfo,
+  UpdateCheckResult,
+  UpdateProgress
+} from '@shared/types';
 import type { Settings, ToolId } from '@shared/settings';
 import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
+import { formatBytes, formatReleaseDate } from '@shared/release';
 import {
   formatLaserHotkey,
   isValidLaserHotkey,
@@ -46,6 +54,8 @@ import { formatAccelerator } from '../lib/hotkey';
 import { toast } from '../lib/toast';
 import { Logo } from '../components/Logo';
 import { HotkeyRecorder } from '../components/HotkeyRecorder';
+import { ReleaseNotes } from '../components/ReleaseNotes';
+import { requestShortcutSheet } from '../components/ShortcutSheet';
 import { Switch } from '../components/Switch';
 
 type Section =
@@ -76,7 +86,15 @@ const DEVELOPER_LINKS = [
   { label: 'Contact / hire', href: 'https://rajatmalik.dev/#contact' },
   { label: 'LinkedIn', href: 'https://www.linkedin.com/in/errajatmalik/' },
   { label: 'GitHub', href: 'https://github.com/malikrajat' },
+  { label: 'Medium', href: 'https://medium.com/@codewithrajat' },
   { label: 'Resume PDF', href: 'https://rajatmalik.dev/assets/Rajat-JS-React-Angular.pdf' }
+];
+
+const PROJECT_LINKS = [
+  { label: 'Snapleaf website', href: 'https://snapleaf.rajatmalik.dev/' },
+  { label: 'All releases', href: 'https://github.com/malikrajat/snapleaf/releases' },
+  { label: 'Report an issue', href: 'https://github.com/malikrajat/snapleaf/issues/new' },
+  { label: 'Source code', href: 'https://github.com/malikrajat/snapleaf' }
 ];
 
 const DEVELOPER_SERVICES = [
@@ -151,9 +169,13 @@ export function SettingsPage() {
   const hotkeyStatuses = useHotkeyStatus();
   const {
     result: updateResult,
+    progress: updateProgress,
     checking: checkingUpdates,
     check: checkForUpdates,
-    dismiss: dismissUpdate
+    dismiss: dismissUpdate,
+    install: installUpdate,
+    download: downloadUpdate,
+    cancel: cancelUpdate
   } = useUpdates(false);
   const [section, setSection] = useState<Section>('general');
   const [draft, setDraft] = useState<Settings | null>(null);
@@ -161,10 +183,24 @@ export function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
+  const [currentNotes, setCurrentNotes] = useState<ReleaseNotesInfo | null>(null);
 
   useEffect(() => {
     if (settings && !dirty) setDraft(settings);
   }, [settings, dirty]);
+
+  useEffect(() => {
+    let alive = true;
+    api.updates
+      .notes(APP_VERSION)
+      .then((value) => {
+        if (alive) setCurrentNotes(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [updateResult?.release?.version]);
 
   useEffect(() => {
     if (!draft || !dirty) return;
@@ -215,6 +251,42 @@ export function SettingsPage() {
     try {
       await dismissUpdate(kind);
       toast(kind === 'skip' ? 'Version skipped' : 'We will remind you later', 'success');
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const installNow = async () => {
+    try {
+      const value = await installUpdate();
+      if (value.state === 'error') toast(value.error ?? 'The update could not be installed.', 'error');
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const downloadNow = async () => {
+    try {
+      const value = await downloadUpdate();
+      if (value.state === 'error') toast(value.error ?? 'The update could not be downloaded.', 'error');
+      else if (value.state === 'downloaded') toast('Download complete', 'success');
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const cancelDownload = async () => {
+    try {
+      await cancelUpdate();
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const copyDiagnostics = async () => {
+    try {
+      await api.app.copyDiagnostics();
+      toast('Diagnostics copied to the clipboard', 'success');
     } catch (reason) {
       toast(errorMessage(reason), 'error');
     }
@@ -594,6 +666,11 @@ export function SettingsPage() {
               <div className="hotkey-current">
                 Current capture shortcut: <kbd>{formatAccelerator(draft.hotkeys.capture.accelerator)}</kbd>
               </div>
+              <div className="inline-actions">
+                <button type="button" className="button ghost" onClick={requestShortcutSheet}>
+                  <Keyboard size={15} /> Open the shortcut sheet
+                </button>
+              </div>
               <Switch
                 checked={draft.capture.takeOverPrintScreen}
                 onChange={(value) => patch('capture', { takeOverPrintScreen: value })}
@@ -751,27 +828,38 @@ export function SettingsPage() {
                     <RefreshCw size={15} className={checkingUpdates ? 'spin' : ''} />
                     {checkingUpdates ? 'Checking…' : 'Check now'}
                   </button>
-                  {updateResult?.status === 'available' && updateResult.update ? (
-                    <button type="button" className="button primary" onClick={() => void api.updates.open()}>
-                      <Download size={15} /> Download {updateResult.update.version}
-                    </button>
-                  ) : null}
                 </div>
-                <UpdateStatus result={updateResult} onDismiss={dismissUpdateKind} />
+                <UpdateStatus
+                  result={updateResult}
+                  progress={updateProgress}
+                  onDismiss={dismissUpdateKind}
+                  onInstall={installNow}
+                  onDownload={downloadNow}
+                  onCancel={cancelDownload}
+                />
                 <p className="settings-note">
                   <Info size={14} />
-                  The manifest format and publishing steps are documented in docs/UPDATE-FEED.md.
+                  The manifest format, in-app install and checksum fields are documented in
+                  docs/UPDATE-FEED.md.
                 </p>
               </div>
 
               <div className="settings-card">
                 <h3>Files & diagnostics</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  Diagnostics name the build, platform, Electron version, hotkey state and the last
+                  300 local log lines. No screenshot or image data is included.
+                </p>
                 <div className="path-list">
                   <div><span>Data folder</span><code>{info?.userData}</code><button type="button" className="mini-button" onClick={() => void api.app.openPath(info?.userData ?? '')}>Open</button></div>
                   <div><span>Captures</span><code>{info?.capturesDir}</code><button type="button" className="mini-button" onClick={() => void api.library.openCapturesFolder()}>Open</button></div>
                   <div><span>Logs</span><code>{info?.logsDir}</code><button type="button" className="mini-button" onClick={() => void api.app.openPath(info?.logsDir ?? '')}>Open</button></div>
                 </div>
                 <div className="inline-actions">
+                  <button type="button" className="button ghost" onClick={() => void copyDiagnostics()}>
+                    <ClipboardCopy size={15} /> Copy diagnostics
+                  </button>
                   <button type="button" className="button ghost" onClick={() => void reset()}>
                     <RefreshCw size={15} /> Reset all settings
                   </button>
@@ -917,6 +1005,79 @@ export function SettingsPage() {
                 <span><Check size={14} /> No telemetry</span>
                 <span><Keyboard size={14} /> Keyboard friendly</span>
               </div>
+
+              <div className="about-project-links">
+                {PROJECT_LINKS.map((link) => (
+                  <button
+                    key={link.label}
+                    type="button"
+                    className="developer-link"
+                    onClick={() => openDeveloperLink(link.href)}
+                  >
+                    {link.label} <ExternalLink size={12} />
+                  </button>
+                ))}
+              </div>
+              <span className="about-links-label">Author and contact</span>
+              <div className="about-project-links">
+                {DEVELOPER_LINKS.map((link) => (
+                  <button
+                    key={link.label}
+                    type="button"
+                    className="developer-link"
+                    onClick={() => openDeveloperLink(link.href)}
+                  >
+                    {link.label} <ExternalLink size={12} />
+                  </button>
+                ))}
+              </div>
+
+              <div className="about-release">
+                <div className="about-release-head">
+                  <strong>What&apos;s new in Snapleaf {APP_VERSION}</strong>
+                  <span>
+                    {currentNotes?.publishedAt
+                      ? formatReleaseDate(currentNotes.publishedAt)
+                      : 'Release notes'}
+                  </span>
+                </div>
+                {currentNotes?.notes ? (
+                  <details className="about-release-details">
+                    <summary>Read the release notes</summary>
+                    <ReleaseNotes text={currentNotes.notes} />
+                  </details>
+                ) : (
+                  <p className="about-copy">
+                    The release notes are published with every GitHub release.
+                  </p>
+                )}
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="button ghost"
+                    onClick={() => openDeveloperLink(currentNotes?.releaseUrl ?? PROJECT_LINKS[1].href)}
+                  >
+                    <FileText size={15} /> Release notes
+                  </button>
+                  <button type="button" className="button ghost" onClick={requestShortcutSheet}>
+                    <Keyboard size={15} /> Keyboard shortcuts
+                  </button>
+                  <button type="button" className="button ghost" onClick={() => void copyDiagnostics()}>
+                    <ClipboardCopy size={15} /> Copy diagnostics
+                  </button>
+                </div>
+              </div>
+
+              <div className="about-update">
+                <div>
+                  <strong>Application updates</strong>
+                  <span>{updateSummary(updateResult)}</span>
+                </div>
+                <button type="button" className="button ghost" onClick={() => setSection('advanced')}>
+                  <Download size={15} /> Update settings
+                </button>
+              </div>
+
               <div className="about-developer">
                 <div>
                   <strong>Designed and built by Rajat Malik</strong>
@@ -1116,10 +1277,18 @@ function sectionDescription(section: Section): string {
 
 function UpdateStatus({
   result,
-  onDismiss
+  progress,
+  onDismiss,
+  onInstall,
+  onDownload,
+  onCancel
 }: {
   result: UpdateCheckResult | null;
+  progress: UpdateProgress;
   onDismiss: (kind: 'later' | 'skip') => Promise<void>;
+  onInstall: () => Promise<void>;
+  onDownload: () => Promise<void>;
+  onCancel: () => Promise<void>;
 }) {
   if (!result || result.checkedAt === 0) {
     return <p className="update-check-status">Not checked yet.</p>;
@@ -1138,21 +1307,131 @@ function UpdateStatus({
     );
   }
   if (result.status === 'available' && result.update) {
+    const update = result.update;
+    const busy =
+      progress.state === 'downloading' ||
+      progress.state === 'verifying' ||
+      progress.state === 'installing';
+    const started = progress.state === 'started';
+    const downloaded = progress.state === 'downloaded';
+    const asset = result.installAsset ?? result.downloadAsset;
+
     return (
       <div className="update-check-result is-available">
         <Download size={16} />
         <div>
-          <strong>Snapleaf {result.update.version} is available</strong>
-          <span>{result.update.notes || `You are on ${result.currentVersion}. Download the newer build when you are ready.`}</span>
+          <strong>Snapleaf {update.version} is available</strong>
+          <span>
+            You are on {result.currentVersion}
+            {update.publishedAt ? ` · published ${formatReleaseDate(update.publishedAt)}` : ''}
+            {asset?.size ? ` · ${formatBytes(asset.size)}` : ''}
+          </span>
+
+          {update.notes ? (
+            <details className="settings-release-notes">
+              <summary>What&apos;s new in {update.version}</summary>
+              <ReleaseNotes text={update.notes} />
+            </details>
+          ) : null}
+
+          {progress.state !== 'idle' && progress.state !== 'error' ? (
+            <div className={`update-meter is-${progress.state}`}>
+              <div className="update-meter-row">
+                <span>
+                  {progress.state === 'downloading'
+                    ? `Downloading… ${progress.percent}%`
+                    : progress.state === 'verifying'
+                      ? 'Checking the download…'
+                      : progress.state === 'installing'
+                        ? 'Starting the installer…'
+                        : progress.state === 'started'
+                          ? 'Installer started'
+                          : progress.state === 'downloaded'
+                            ? 'Download complete'
+                            : 'Update'}
+                </span>
+                <span className="update-meter-bytes">
+                  {progress.state === 'downloading' && progress.total > 0
+                    ? `${formatBytes(progress.received)} of ${formatBytes(progress.total)}`
+                    : ''}
+                </span>
+              </div>
+              <span className="update-meter-track" aria-hidden="true">
+                <span
+                  className="update-meter-fill"
+                  style={{
+                    width: `${progress.state === 'downloading' ? progress.percent : 100}%`
+                  }}
+                />
+              </span>
+            </div>
+          ) : null}
+
+          {progress.error ? (
+            <span className="update-progress-error">{progress.error}</span>
+          ) : null}
+          {progress.note ? <small>{progress.note}</small> : null}
+
           <div className="inline-actions">
-            <button type="button" className="button" onClick={() => void api.updates.open()}>
-              <Download size={14} /> Download update
-            </button>
-            <button type="button" className="button ghost" onClick={() => void onDismiss('later')}>
-              Remind me later
-            </button>
-            <button type="button" className="button ghost" onClick={() => void onDismiss('skip')}>
-              Skip this version
+            {busy ? (
+              <button
+                type="button"
+                className="button"
+                onClick={() => void onCancel()}
+                disabled={progress.state !== 'downloading'}
+              >
+                {progress.state === 'downloading' ? 'Cancel download' : 'Working…'}
+              </button>
+            ) : started ? (
+              <button type="button" className="button ghost" onClick={() => void onDismiss('later')}>
+                Hide
+              </button>
+            ) : downloaded ? (
+              <>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => void api.app.showItemInFolder(progress.path ?? '')}
+                >
+                  <FolderOpen size={14} /> Show in folder
+                </button>
+                <button type="button" className="button ghost" onClick={() => void onDismiss('later')}>
+                  Hide
+                </button>
+              </>
+            ) : (
+              <>
+                {result.installAsset ? (
+                  <button type="button" className="button primary" onClick={() => void onInstall()}>
+                    <Download size={14} /> Update now
+                  </button>
+                ) : result.downloadAsset ? (
+                  <button type="button" className="button primary" onClick={() => void onDownload()}>
+                    <Download size={14} /> Download
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="button primary"
+                    onClick={() => void api.app.openExternal(update.releaseUrl)}
+                  >
+                    <ExternalLink size={14} /> Release page
+                  </button>
+                )}
+                <button type="button" className="button ghost" onClick={() => void onDismiss('later')}>
+                  Remind me later
+                </button>
+                <button type="button" className="button ghost" onClick={() => void onDismiss('skip')}>
+                  Skip this version
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() => void api.app.openExternal(update.releaseUrl)}
+            >
+              <ExternalLink size={14} /> Release notes
             </button>
           </div>
           <small>Last checked {checked}</small>
@@ -1163,6 +1442,7 @@ function UpdateStatus({
   const messages: Record<Exclude<UpdateCheckResult['status'], 'error'>, string> = {
     available: 'An update is available.',
     current: `Snapleaf ${result.currentVersion} is up to date.`,
+    ahead: `This build (${result.currentVersion}) is newer than the latest published release.`,
     skipped: 'This version is skipped. Future versions will still be offered.',
     reminded: 'A reminder is scheduled for later.',
     disabled: 'Automatic update checks are turned off.'
@@ -1172,4 +1452,24 @@ function UpdateStatus({
       <Check size={14} /> {messages[result.status]} <small>Last checked {checked}</small>
     </p>
   );
+}
+
+function updateSummary(result: UpdateCheckResult | null): string {
+  if (!result || result.checkedAt === 0) return 'Not checked yet.';
+  switch (result.status) {
+    case 'available':
+      return `Snapleaf ${result.update?.version ?? ''} is available.`;
+    case 'current':
+      return `Snapleaf ${result.currentVersion} is up to date.`;
+    case 'ahead':
+      return `This build (${result.currentVersion}) is newer than the latest release.`;
+    case 'skipped':
+      return 'This version is skipped; future releases will still be offered.';
+    case 'reminded':
+      return 'A reminder is scheduled for later.';
+    case 'disabled':
+      return 'Automatic update checks are off.';
+    case 'error':
+      return result.error ?? 'The update check could not answer.';
+  }
 }

@@ -4,7 +4,9 @@ import type {
   AppInfo,
   HotkeyStatus,
   UpdateCheckResult,
-  UpdateDismissKind
+  UpdateDismissKind,
+  UpdateProgress,
+  WhatsNewInfo
 } from '@shared/types';
 import { api, errorMessage } from './api';
 
@@ -82,9 +84,17 @@ export function useAppInfo() {
   return info;
 }
 
+const IDLE_PROGRESS: UpdateProgress = {
+  state: 'idle',
+  received: 0,
+  total: 0,
+  percent: 0
+};
+
 export function useUpdates(autoCheck = false) {
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [checking, setChecking] = useState(false);
+  const [progress, setProgress] = useState<UpdateProgress>(IDLE_PROGRESS);
 
   useEffect(() => {
     let alive = true;
@@ -94,8 +104,17 @@ export function useUpdates(autoCheck = false) {
         if (alive) setResult(value);
       })
       .catch(() => undefined);
+    api.updates
+      .progress()
+      .then((value) => {
+        if (alive) setProgress(value);
+      })
+      .catch(() => undefined);
     const unsubscribe = api.updates.onChanged((value) => {
       if (alive) setResult(value);
+    });
+    const unsubscribeProgress = api.updates.onProgress((value) => {
+      if (alive) setProgress(value);
     });
     if (autoCheck) {
       api.updates
@@ -108,6 +127,7 @@ export function useUpdates(autoCheck = false) {
     return () => {
       alive = false;
       unsubscribe();
+      unsubscribeProgress();
     };
   }, [autoCheck]);
 
@@ -128,7 +148,58 @@ export function useUpdates(autoCheck = false) {
     return value;
   }, []);
 
-  return { result, checking, check, dismiss };
+  const install = useCallback(async () => {
+    const value = await api.updates.install();
+    setProgress(value);
+    return value;
+  }, []);
+
+  const download = useCallback(async () => {
+    const value = await api.updates.download();
+    setProgress(value);
+    return value;
+  }, []);
+
+  const cancel = useCallback(async () => {
+    const value = await api.updates.cancel();
+    setProgress(value);
+    return value;
+  }, []);
+
+  return { result, checking, progress, check, dismiss, install, download, cancel };
+}
+
+/**
+ * The one-time "What's New" card. It asks the main process after the window is
+ * ready, so a first run is recorded without showing a changelog for a version
+ * the user never had.
+ */
+export function useWhatsNew() {
+  const [info, setInfo] = useState<WhatsNewInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    api.updates
+      .whatsNew()
+      .then((value) => {
+        if (alive) setInfo(value);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const dismiss = useCallback(async () => {
+    setInfo(null);
+    await api.updates.markWhatsNewSeen().catch(() => undefined);
+  }, []);
+
+  return { info, loading, dismiss };
 }
 
 export function useHotkeyStatus() {

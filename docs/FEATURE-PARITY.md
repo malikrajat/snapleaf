@@ -94,7 +94,7 @@ intentionally replaced; **Todo** = not implemented.
 | Language selection | 54 locales | **Partial** | English UI today; language plumbing for community translations |
 | Launch at login | Not in UI | **Better** | Settings toggle |
 | Single instance | Done | **Done** | Second launch focuses the dashboard |
-| Auto-update | Vendor updater | **Partial** | On-launch manifest check, in-app prompt + Windows notification, Remind me later / Skip this version; Download opens the release page, no silent install |
+| Auto-update | Vendor updater | **Better** | On-launch manifest check, update card + one notification per version, Remind me later / Skip this version; downloads the matching installer in-app with progress, verifies SHA-256, starts the setup, and shows a one-time What's New card. Portable-only releases are downloaded, never run |
 | Telemetry | Google Analytics | **Better** | None |
 | Browser extension/plugin | Legacy NPAPI | **Different** | Standalone only |
 | macOS/Linux | Lightshot has a Mac build | **Todo** | Electron code is cross-platform; capture/tray need platform QA |
@@ -113,6 +113,8 @@ intentionally replaced; **Todo** = not implemented.
 8. Human-readable hotkey errors and a shortcut recorder.
 9. No account, no ads, no analytics, no vendor lock-in.
 10. Everything is stored in a predictable `%APPDATA%\Snapleaf` tree.
+11. A `?` shortcut sheet, in-app updates with checksum verification and What's New,
+    and a copyable local diagnostics report.
 
 ## Explicit non-goals
 

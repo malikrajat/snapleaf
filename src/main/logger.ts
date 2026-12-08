@@ -1,6 +1,6 @@
 import { app } from 'electron';
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 let logFile = '';
 
@@ -50,5 +50,21 @@ export const log = {
   info: (message: string, meta?: unknown) => write('INFO', message, meta),
   warn: (message: string, meta?: unknown) => write('WARN', message, meta),
   error: (message: string, meta?: unknown) => write('ERROR', message, meta),
-  file: () => ensureLogFile()
+  file: () => ensureLogFile(),
+  dir: () => dirname(ensureLogFile()),
+  /**
+   * The most recent log lines, oldest first.
+   *
+   * Diagnostics read this rather than the whole file: the log rotates at 2 MB,
+   * and the first line of a long session is rarely the one that explains a
+   * failure. A missing file is simply "(nothing recorded yet)".
+   */
+  recent: (count = 300): string[] => {
+    try {
+      const lines = readFileSync(ensureLogFile(), 'utf8').split(/\r?\n/).filter(Boolean);
+      return lines.slice(-Math.max(1, Math.min(count, 2000)));
+    } catch {
+      return [];
+    }
+  }
 };

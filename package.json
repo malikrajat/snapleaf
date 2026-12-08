@@ -1,6 +1,6 @@
 {
   "name": "snapleaf",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Fast, local-first screenshot capture, annotation, and sharing.",
   "main": "./out/main/index.js",
   "author": {
@@ -123,6 +123,10 @@
       {
         "from": "resources/icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "CHANGELOG.md",
+        "to": "CHANGELOG.md"
       }
     ]
   },

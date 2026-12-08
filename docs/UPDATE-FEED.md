@@ -1,10 +1,16 @@
 # Update feed
 
 Snapleaf checks a small JSON manifest when it starts. If the manifest advertises a
-newer version, the app shows an in-app prompt with **Download update**, **Remind me
-later**, and **Skip this version**, and posts a Windows notification. Snapleaf never
-downloads or installs an update silently; **Download update** opens the release page
-in the default browser.
+newer version, the app shows an update card on Home, Gallery, and Settings, and
+posts a notification. The card can:
+
+- **download and install** the new build inside the app when the release carries a
+  setup for this computer;
+- **download a portable build** to the Downloads folder and reveal it when there is
+  no installer;
+- fall back to the release page when there is no file for this platform.
+
+Nothing is downloaded until the user presses **Update now** or **Download**.
 
 ## Default location
 
@@ -12,8 +18,8 @@ in the default browser.
 https://rajatmalik.dev/snapleaf/latest.json
 ```
 
-The URL can be changed under **Settings → Advanced → Application updates**. A different
-feed can also be injected for testing:
+The URL can be changed under **Settings → Advanced → Application updates**. A
+different feed can also be injected for testing:
 
 ```powershell
 $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
@@ -24,42 +30,99 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 ```json
 {
   "version": "2.2.0",
-  "downloadUrl": "https://rajatmalik.dev/snapleaf/Snapleaf-2.2.0-Setup.exe",
-  "releaseUrl": "https://rajatmalik.dev/snapleaf/",
-  "notes": "Numbered steps, a per-object eraser, and ellipse/lasso capture.",
-  "publishedAt": "2026-12-01T10:00:00Z"
+  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0",
+  "notes": "In-app updates, a What's New card, and a shortcut sheet.",
+  "publishedAt": "2026-12-08T10:00:00Z",
+  "assets": [
+    {
+      "name": "Snapleaf-2.2.0-Setup.exe",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-Setup.exe",
+      "size": 87000000,
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "platform": "windows",
+      "kind": "installer"
+    },
+    {
+      "name": "Snapleaf-2.2.0-universal.dmg",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-universal.dmg",
+      "size": 120000000,
+      "platform": "macos",
+      "kind": "installer"
+    },
+    {
+      "name": "Snapleaf-2.2.0-x86_64.AppImage",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-x86_64.AppImage",
+      "size": 98000000,
+      "platform": "linux",
+      "kind": "installer"
+    },
+    {
+      "name": "Snapleaf-2.2.0-win-x64.zip",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-win-x64.zip",
+      "size": 93000000,
+      "platform": "windows",
+      "kind": "portable"
+    }
+  ]
 }
 ```
 
 | Field | Required | Purpose |
 | --- | --- | --- |
 | `version` | Yes | Version being advertised, with or without a leading `v`. |
-| `downloadUrl` | Yes | `http(s)` page or installer the Download button opens. |
-| `releaseUrl` | No | Release page; falls back to `downloadUrl`. |
-| `notes` | No | Short release notes shown in the prompt. |
-| `publishedAt` | No | ISO date shown as release metadata. |
+| `releaseUrl` | No | The release page. Falls back to `downloadUrl` / the first asset. |
+| `notes` | No | Markdown release notes. Headings, bullets, bold, code, and links are shown. |
+| `publishedAt` | No | ISO date shown on the update card and About page. |
+| `assets` | No | Per-platform files. When absent, `downloadUrl` is used as a single fallback. |
+| `downloadUrl` | No | Legacy fallback: a page or file opened in the browser. |
 
-A GitHub `releases/latest` API response is also accepted: `tag_name`, `html_url`,
-`body`, and `published_at` are read automatically. The download button will open the
-GitHub release page.
+### Asset fields
+
+| Field | Required | Purpose |
+| --- | --- | --- |
+| `name` | Yes | File name, used to pick the platform and the temp path. |
+| `url` / `downloadUrl` / `browser_download_url` | Yes | HTTPS download URL. |
+| `size` | No | Byte count. A mismatch stops the install. |
+| `sha256` / `digest` | No | Lower-case SHA-256; `sha256:` prefixes are accepted. A mismatch stops the install. |
+| `platform` | No | `windows`, `macos`, or `linux`. Inferred from the name when omitted. |
+| `kind` | No | `installer`, `portable`, or `other`. Inferred from the extension when omitted. |
+
+A GitHub `releases/latest` API response is accepted as well: `tag_name`,
+`html_url`, `body`, `published_at` and the `assets` array are read automatically.
+A GitHub releases **list** is also accepted; Snapleaf picks the newest version.
+Draft releases are ignored.
 
 ## Behaviour
 
 - Checks run on launch when **Check for updates when Snapleaf starts** is enabled.
-- A successful check is cached for 30 minutes per feed URL.
-- **Remind me later** suppresses the prompt for 24 hours.
+- A successful check is cached for six hours per feed URL, and the last answer is
+  kept across launches in `update-state.json`.
+- **Remind me later** suppresses the card for 24 hours.
 - **Skip this version** suppresses only that version; a newer one prompts again.
 - Manual checks from Settings ignore the reminder and skipped-version filters.
-- The notification is skipped when **Settings → General → Notifications** is off.
-- Only `http` and `https` URLs are accepted from a manifest.
-- Network failures and invalid manifests are shown only in Settings, not as a popup.
+- The notification is posted once per version and is skipped when
+  **Settings → General → Notifications** is off.
+- Only `http` and `https` URLs are accepted from a manifest. In-app downloads must
+  be HTTPS and from GitHub's release hosts or the manifest's own origin.
+- Network failures and invalid manifests are shown only in Settings on automatic
+  checks, not as a pop-up.
+- An installer is started only when it was written by Snapleaf to its own temp
+  folder, so a tampered manifest cannot run an arbitrary file.
+- On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
+  installer can replace the app. macOS opens the disk image; Linux starts the
+  AppImage or hands a `.deb`/`.rpm` to the desktop installer.
+- After the version changes, the first launch shows a **What's New** card built
+  from the feed or the bundled `CHANGELOG.md`.
 
 ## Publishing a release
 
-1. Build the installer with `npm run dist`.
-2. Upload the installer and release notes to a stable URL.
-3. Upload `latest.json` next to the release (or update the feed URL in Settings).
+1. Build the installers and portable files.
+2. Compute a SHA-256 for each file and put it in the manifest.
+3. Upload the files and `latest.json` to a stable HTTPS location, or use the
+   GitHub release assets directly.
 4. Keep the manifest version higher than the installed `package.json` version.
+5. Add the matching `## [x.y.z]` section to `CHANGELOG.md`; it ships with the app
+   and is the offline fallback for What's New.
 
 The feed is intentionally static; no analytics or identifiers are sent with the
 request beyond what the host already receives for any HTTP request.

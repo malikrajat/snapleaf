@@ -8,7 +8,25 @@ const root = path.resolve('.');
 const out = path.join(root, 'analysis');
 fs.mkdirSync(out, { recursive: true });
 const userDataDir = path.join(out, 'e2e-user-data');
+fs.rmSync(userDataDir, { recursive: true, force: true });
 fs.mkdirSync(userDataDir, { recursive: true });
+// Represent an installation that is upgrading from the previous release, so the
+// one-time What's New card is exercised rather than a first-run profile.
+fs.writeFileSync(
+  path.join(userDataDir, 'update-state.json'),
+  JSON.stringify(
+    {
+      version: 1,
+      feedUrl: null,
+      checkedAt: 0,
+      release: null,
+      announcedVersion: null,
+      lastSeenVersion: '2.1.0'
+    },
+    null,
+    2
+  )
+);
 const errors = [];
 const logs = [];
 let updateFeedServer = null;
@@ -107,6 +125,19 @@ try {
   watch(home, 'home');
   await home.waitForLoadState('domcontentloaded');
   await home.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 15000 });
+
+  // Upgrade path: the previous version is in update-state, so the What's New
+  // card must appear once with the current changelog.
+  await home.waitForSelector('.whats-new-dialog', { timeout: 15000 });
+  console.log('WHATS_NEW', await home.locator('#whats-new-title').textContent());
+  const whatsNewNotes = await home.locator('.whats-new-body').textContent();
+  if (!whatsNewNotes || !whatsNewNotes.includes('In-app updates')) {
+    throw new Error(`What's New notes did not include the current release: ${whatsNewNotes?.slice(0, 200)}`);
+  }
+  await home.screenshot({ path: path.join(out, 'e2e-whats-new.png') });
+  await home.getByRole('button', { name: 'Done', exact: true }).click();
+  await home.waitForSelector('.whats-new-dialog', { state: 'detached', timeout: 5000 });
+
   await delay(500);
   await home.evaluate(async () => {
     const settings = await window.snapleaf.settings.get();
@@ -122,6 +153,23 @@ try {
   });
   await delay(300);
   await home.screenshot({ path: path.join(out, 'e2e-home.png') });
+
+  // Shortcut sheet: `?` opens it, Escape closes it, and it must not let the
+  // keypress leak into the page.
+  await home.keyboard.press('?');
+  await home.waitForSelector('.shortcut-sheet', { timeout: 5000 });
+  console.log('SHORTCUT_SHEET', await home.locator('#shortcut-title').textContent());
+  await home.screenshot({ path: path.join(out, 'e2e-shortcuts.png') });
+  await home.keyboard.press('Escape');
+  await home.waitForSelector('.shortcut-sheet', { state: 'detached', timeout: 5000 });
+
+  // Diagnostics: the report is generated in main and must name the build and
+  // include the recent log section.
+  const diagnostics = await home.evaluate(() => window.snapleaf.app.copyDiagnostics());
+  if (!diagnostics.includes('Snapleaf diagnostics') || !diagnostics.includes('version:')) {
+    throw new Error(`Diagnostics report is incomplete: ${diagnostics.slice(0, 200)}`);
+  }
+  console.log('DIAGNOSTICS_BYTES', diagnostics.length);
 
   await home.click('button:has-text("Capture a region")');
   const overlay = await waitForWindow(app, 'overlay');
@@ -851,7 +899,7 @@ try {
   }, { feedUrl: updateFeedUrl });
   await homeAgain.reload({ waitUntil: 'domcontentloaded' });
   await homeAgain.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 15000 });
-  await homeAgain.waitForSelector('.update-dialog', { timeout: 15000 });
+  await homeAgain.waitForSelector('.update-card', { timeout: 15000 });
   await delay(350);
   console.log('UPDATE_DIALOG', JSON.stringify(await homeAgain.locator('#update-title').textContent()));
   await homeAgain.screenshot({ path: path.join(out, 'e2e-update-prompt.png') });
@@ -864,7 +912,7 @@ try {
   }
 
   await homeAgain.evaluate(() => window.snapleaf.updates.check(true));
-  await homeAgain.waitForSelector('.update-dialog', { timeout: 10000 });
+  await homeAgain.waitForSelector('.update-card', { timeout: 10000 });
   await homeAgain.getByRole('button', { name: 'Skip this version', exact: true }).click();
   await delay(500);
   const skipped = await homeAgain.evaluate(async () => (await window.snapleaf.settings.get()).updates);
