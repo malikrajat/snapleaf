@@ -56,8 +56,14 @@ Neither workflow requires saving first. Both write the same final image.
   Inline markup is carried into the editor as a flattened starting image.
 - **Undo and redo**, clear markup, crop, zoom, and fit-to-window in the full editor.
 - **Copy** the finished PNG, **Save** as PNG/JPEG, or **Print** from either workflow.
-- **Update checks on launch**, with an in-app prompt and Windows notification when a newer
-  release is published: Download update, Remind me later, or Skip this version.
+- **In-app updates on launch**, with an update card and Windows notification when a newer
+  release is published: download with a progress bar, verify the checksum, and start the
+  installer; or Remind me later / Skip this version. After an update, a one-time
+  **What's New** card shows the release notes.
+- **Keyboard shortcut sheet** on `?`, with the current global bindings plus the selector
+  and editor shortcuts.
+- **Logs and diagnostics**: copy a local report with the build, platform, hotkey state,
+  and the last 300 log lines.
 - **Gallery** for captures, with search, open, reveal, and delete.
 - **Global hotkeys** with a recorder and clear conflict diagnostics.
 - **Tray app** with quick capture actions and a Windows startup choice (off, tray, or open window).
@@ -179,6 +185,7 @@ npm install --global rea-agents
 | Editor copy / save / print | `Ctrl+C` / `Ctrl+S` / `Ctrl+P` |
 | Selection shape (before dragging) | `R` rectangle, `O` ellipse, `L` freehand lasso |
 | Tools | `P` pen, `L` line, `A` arrow, `R` box, `O` circle, `M` marker, `T` text, `S` step, `B` pixelate, `E` eraser, `C` crop |
+| Shortcut sheet | `?` in the app, outside a text field |
 
 Global shortcuts can be changed under **Settings → Shortcuts**. While the recorder is
 listening, Snapleaf pauses its global shortcuts so the pressed combination reaches the
@@ -194,6 +201,7 @@ Snapleaf keeps everything under `%APPDATA%\Snapleaf`:
 | `captures\` | Editor screenshots and imported images |
 | `library.json` | Gallery metadata |
 | `settings.json` | Your preferences |
+| `update-state.json` | Last update answer, announced version, and What's New marker |
 | `logs\snapleaf.log` | Local diagnostics |
 
 The default save folder is `Pictures\Snapleaf` and can be changed in Settings.
@@ -207,9 +215,12 @@ The default feed is:
 https://rajatmalik.dev/snapleaf/latest.json
 ```
 
-A newer version produces an in-app prompt plus a Windows notification with **Download
-update**, **Remind me later**, and **Skip this version**. Download opens the release page
-in the browser; Snapleaf does not install anything silently. See
+A newer version produces an update card plus a Windows notification with **Update now**,
+**Remind me later**, and **Skip this version**. When the release carries a setup for this
+machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and starts the
+installer; a portable-only release is downloaded to your Downloads folder instead. Nothing
+is downloaded until you press the button. The first launch on a new version shows a
+one-time **What's New** card from the bundled changelog or the release feed. See
 [docs/UPDATE-FEED.md](docs/UPDATE-FEED.md) for the manifest format and publishing steps.
 
 ## Developer & references
@@ -232,9 +243,9 @@ managers, product owners, and project managers. The same details live in
 - Electron end-to-end: `node scripts/e2e.mjs` — launches a real Electron instance,
   captures rectangle, ellipse, and lasso regions, adds numbered steps, erases one step,
   exercises undo, opens the editor, draws an arrow, adds text, pixelates, tests clipboard
-  image output, verifies the gallery HTML, opens Settings and the
-  Developer references, and exercises the update prompt with a local feed. Screenshots
-  are written to `analysis/` (ignored by git).
+  image output, opens Settings and the Developer references, verifies What's New, the
+  shortcut sheet and the diagnostics report, and exercises the update card with a local
+  feed. Screenshots are written to `analysis/` (ignored by git).
 - TypeScript: `npm run typecheck`.
 
 ## Project layout
@@ -256,9 +267,10 @@ resources/       Original app icon
 - Rectangle/ellipse/lasso selection applies to capture. The full editor's Crop is still
   rectangular, and existing annotations can be erased but not moved or resized.
 - The UI is English-only; the language layer is ready for community translations.
-- Update checks prompt and open the release page; silent auto-download/install and signed
-  delta updates are not implemented yet.
-- No code-signing certificate is configured yet.
+- In-app update download and install is implemented; signed delta updates are not, and
+  no code-signing certificate is configured yet.
+- The update feed has to list per-platform assets (or point directly at an installer) for
+  the one-click install path; a plain release-page manifest still falls back to the browser.
 
 See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 

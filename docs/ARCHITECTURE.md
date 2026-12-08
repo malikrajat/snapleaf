@@ -78,12 +78,20 @@ Composite/export always renders at native image resolution; zoom is presentation
 `UpdateService` runs in the main process so it can use `net.fetch` through the configured
 proxy, survive window closes, and post a native notification. It fetches the JSON manifest
 on launch (and on manual request), compares the advertised version with `APP_VERSION`
-(injected from `package.json` at build time), and keeps the last result in memory for
-30 minutes. The renderer subscribes to
-`updates:changed` and shows the in-app prompt; the main process shows the Windows
-notification on automatic checks. **Remind me later** stores a 24-hour reminder and
-**Skip this version** stores the version in settings. Download opens the release page;
-there is no silent installer. See [UPDATE-FEED.md](UPDATE-FEED.md).
+(injected from `package.json` at build time), and keeps the last result in
+`update-state.json` for six hours. The renderer subscribes to `updates:changed` and
+`updates:progress`; the card appears on Home, Gallery, and Settings, while the capture
+overlay stays clear.
+
+When the release carries a setup for this machine, **Update now** streams it to
+`%TEMP%\snapleaf-update` with byte progress, verifies the optional SHA-256, and starts the
+installer; Windows quits behind it so files can be replaced. Only HTTPS GitHub release
+hosts or the manifest's own origin are accepted, and only a file written by Snapleaf to
+its own temp folder can be run. Portable-only releases go to Downloads and are revealed,
+never executed. **Remind me later** stores a 24-hour reminder and **Skip this version**
+stores the version in settings. After the version changes, a one-time What's New card is
+built from the release feed or the bundled `CHANGELOG.md`. See
+[UPDATE-FEED.md](UPDATE-FEED.md).
 
 ## Storage
 
@@ -132,6 +140,6 @@ chosen URLs to the UI. The public base URL only changes generated links.
 - Vitest: settings validation, filename tokens, geometry, URL classification.
 - Playwright Electron E2E (`scripts/e2e.mjs`): real rectangle/ellipse/lasso capture →
   numbered steps → per-step eraser/undo → editor → arrow/text/pixelate → clipboard image →
-  upload → HTTP share page/gallery → settings/developer references → update prompt with a
-  local manifest.
+  What's New → shortcut sheet → diagnostics → settings/developer references → update card
+  with a local manifest.
 - TypeScript strict typecheck for main, preload, shared and renderer.

@@ -1,15 +1,57 @@
-import { net, Notification, shell } from 'electron';
-import type { UpdateCheckResult, UpdateDismissKind, UpdateInfo } from '../shared/types';
+import { app, net, Notification, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import { appPaths } from './paths';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  statSync
+} from 'node:fs';
+import { open } from 'node:fs/promises';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
+import type {
+  ReleaseNotesInfo,
+  UpdateAsset,
+  UpdateCheckResult,
+  UpdateDismissKind,
+  UpdateInfo,
+  UpdatePlatform,
+  UpdateProgress,
+  UpdateStatus,
+  WhatsNewInfo
+} from '../shared/types';
 import { IPC } from '../shared/types';
 import { APP_VERSION } from '../shared/version';
-import type { SettingsStore } from './settings-store';
-import type { WindowManager } from './windows';
+import {
+  compareVersions,
+  normalizePlatform,
+  normalizeVersion,
+  parseUpdateManifest,
+  selectDownloadAsset,
+  selectInstallAsset
+} from '../shared/update';
+import { changelogEntry } from './changelog';
 import { log } from './logger';
-import { isNewerVersion, parseUpdateManifest } from '../shared/update';
+import type { SettingsStore } from './settings-store';
+import { loadUpdateState, saveUpdateState } from './update-state';
+import type { WindowManager } from './windows';
 
-const CACHE_MS = 30 * 60 * 1000;
+/** How long a successful check is trusted before asking again. */
+const CACHE_MS = 6 * 60 * 60 * 1000;
+/** How long "Remind me later" hides the card. */
 const REMIND_MS = 24 * 60 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 8000;
+/** A request that never answers must not leave the card spinning forever. */
+const REQUEST_TIMEOUT_MS = 10_000;
+/** How often a download reports its progress. */
+const PROGRESS_STEP_MS = 120;
+/** How long the window stays up after the installer starts. */
+const QUIT_BEHIND_INSTALLER_MS = 2_200;
+/** The folder under the system temp directory where installers wait. */
+const UPDATE_FOLDER = 'snapleaf-update';
+const RELEASES_URL = 'https://github.com/malikrajat/snapleaf/releases';
 
 interface UpdateServiceOptions {
   settings: SettingsStore;
@@ -18,21 +60,56 @@ interface UpdateServiceOptions {
   broadcast: (channel: string, payload: unknown) => void;
 }
 
+/** Thrown when the user presses Cancel, so it is not reported as a failure. */
+class DownloadCancelled extends Error {}
+
+/**
+ * Answers "is there a newer Snapleaf?" and, when the release carries a setup
+ * for this machine, downloads and starts it.
+ *
+ * The check itself only reads the manifest. Installing is explicit: nothing is
+ * fetched until the user presses Update, because an installer is a large file
+ * and an action on their machine. The renderer receives both the check result
+ * (`updates:changed`) and the download progress (`updates:progress`).
+ */
 export class UpdateService {
   private lastResult: UpdateCheckResult | null = null;
   private lastFeedUrl: string | null = null;
   private checking: Promise<UpdateCheckResult> | null = null;
-  private notifiedVersion: string | null = null;
+  private readonly platform: UpdatePlatform = normalizePlatform(process.platform);
 
-  constructor(private readonly deps: UpdateServiceOptions) {}
+  private downloadController: AbortController | null = null;
+  private downloadGeneration = 0;
+  private cancelRequested = false;
+  private lastProgressAt = 0;
+  private progressState: UpdateProgress = {
+    state: 'idle',
+    received: 0,
+    total: 0,
+    percent: 0
+  };
 
+  constructor(private readonly deps: UpdateServiceOptions) {
+    this.hydrate();
+  }
+
+  /** The last answer, or a quiet default before the first request. */
   status(): UpdateCheckResult {
     if (this.lastResult) return this.lastResult;
+    const preferences = this.deps.settings.get().updates;
     return {
-      status: this.deps.settings.get().updates.checkOnLaunch ? 'current' : 'disabled',
+      status: preferences.checkOnLaunch ? 'current' : 'disabled',
       currentVersion: APP_VERSION,
-      checkedAt: 0
+      checkedAt: 0,
+      platform: this.platform,
+      installAsset: null,
+      downloadAsset: null
     };
+  }
+
+  /** The current download/install state, for a window opened mid-download. */
+  progress(): UpdateProgress {
+    return { ...this.progressState };
   }
 
   async check(manual = false): Promise<UpdateCheckResult> {
@@ -44,16 +121,74 @@ export class UpdateService {
     return task;
   }
 
+  /** Opens the fallback page: the release page, or the best file. */
   async open(): Promise<void> {
-    const url = this.lastResult?.update?.downloadUrl;
+    const url =
+      this.lastResult?.downloadAsset?.url ??
+      this.lastResult?.update?.downloadUrl ??
+      this.lastResult?.update?.releaseUrl;
     if (!url) return;
     await shell.openExternal(url);
   }
 
+  /**
+   * Downloads the installer for this machine and starts it.
+   *
+   * A release with only a portable build is downloaded and shown in its folder
+   * instead of being run: handing Windows a `.zip` is `os error 193`, not an
+   * update.
+   */
+  async install(): Promise<UpdateProgress> {
+    if (this.isBusy()) return this.progress();
+
+    const installAsset = this.lastResult?.installAsset;
+    if (!installAsset) {
+      const fallback = this.lastResult?.downloadAsset;
+      if (fallback) return this.performDownload(fallback, false);
+      return this.failProgress(
+        'This release has no installer for this computer. Open the release page to download it.'
+      );
+    }
+
+    return this.performDownload(installAsset, true);
+  }
+
+  /** Downloads this machine's file without running it. */
+  async download(): Promise<UpdateProgress> {
+    if (this.isBusy()) return this.progress();
+    const asset = this.lastResult?.downloadAsset;
+    if (!asset) {
+      return this.failProgress('This release has no file for this computer.');
+    }
+    return this.performDownload(asset, false);
+  }
+
+  /** Stops a download in flight and removes the partial file. */
+  async cancel(): Promise<UpdateProgress> {
+    this.cancelRequested = true;
+    this.downloadController?.abort();
+    this.setProgress({
+      state: 'idle',
+      received: 0,
+      total: 0,
+      percent: 0,
+      error: undefined,
+      note: 'Update download cancelled.'
+    });
+    return this.progress();
+  }
+
+  /**
+   * "Remind me later" snoozes this version; "Skip this version" ends the
+   * conversation about it for good. A newer release is a new question.
+   */
   dismiss(kind: UpdateDismissKind): UpdateCheckResult {
     const previous = this.deps.settings.get();
-    const update = this.lastResult?.update;
-    if (!update) return this.status();
+    const offered = this.lastResult;
+    const update = offered?.update;
+    if (!offered || !update) return this.status();
+
+    this.cancelIfBusy();
     const next = {
       ...previous,
       updates: {
@@ -62,16 +197,100 @@ export class UpdateService {
         remindAfter: kind === 'later' ? Date.now() + REMIND_MS : null
       }
     };
-    this.deps.settings.update(next);
+    const saved = this.deps.settings.update(next);
+    this.deps.broadcast(IPC.settingsChanged, saved);
+
     const result: UpdateCheckResult = {
+      ...offered,
       status: kind === 'skip' ? 'skipped' : 'reminded',
-      currentVersion: APP_VERSION,
       checkedAt: Date.now(),
+      currentVersion: APP_VERSION,
+      platform: this.platform,
       update
     };
     this.lastResult = result;
     this.publish(result);
     return result;
+  }
+
+  /**
+   * The one-time "What's New" card, or null when this version has been seen.
+   *
+   * A fresh install has no previous version and is not shown a changelog for a
+   * version it never used: the first call records the running version and
+   * returns null. The card belongs to the launch *after* an upgrade.
+   */
+  whatsNew(): WhatsNewInfo | null {
+    const state = loadUpdateState();
+    if (state.lastSeenVersion === null) {
+      // A profile with a gallery index is an existing installation upgrading
+      // into the first build that knows about update-state. A truly fresh
+      // profile has no library file yet, so it is not shown a changelog for a
+      // version it never used.
+      const upgrading = existsSync(appPaths().libraryFile);
+      saveUpdateState({ lastSeenVersion: APP_VERSION });
+      if (!upgrading) return null;
+    }
+    if (state.lastSeenVersion === APP_VERSION) return null;
+
+    const notes = this.notes(APP_VERSION);
+    return {
+      version: APP_VERSION,
+      previousVersion: state.lastSeenVersion,
+      notes: notes.notes,
+      publishedAt: notes.publishedAt,
+      releaseUrl: notes.releaseUrl
+    };
+  }
+
+  /** Records that the post-update card has been read. */
+  markWhatsNewSeen(): void {
+    saveUpdateState({ lastSeenVersion: APP_VERSION });
+  }
+
+  /** Release notes for one version, from the feed or the bundled changelog. */
+  notes(version: string): ReleaseNotesInfo {
+    const wanted = normalizeVersion(version) ?? APP_VERSION;
+    const release = this.lastResult?.release;
+    if (release && release.version === wanted && release.notes.trim()) {
+      return {
+        version: wanted,
+        notes: release.notes,
+        publishedAt: release.publishedAt,
+        releaseUrl: release.releaseUrl
+      };
+    }
+
+    const entry = changelogEntry(wanted);
+    if (entry) {
+      return {
+        version: wanted,
+        notes: entry.notes,
+        publishedAt: entry.date ?? release?.publishedAt ?? null,
+        releaseUrl: release?.releaseUrl ?? `${RELEASES_URL}/tag/v${wanted}`
+      };
+    }
+
+    return {
+      version: wanted,
+      notes: release?.notes ?? '',
+      publishedAt: release?.publishedAt ?? null,
+      releaseUrl: release?.releaseUrl ?? RELEASES_URL
+    };
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Checking
+  // ───────────────────────────────────────────────────────────────────────────
+
+  private hydrate(): void {
+    const preferences = this.deps.settings.get().updates;
+    const state = loadUpdateState();
+    this.lastFeedUrl = state.feedUrl;
+    if (!preferences.checkOnLaunch || !state.release || state.feedUrl !== preferences.feedUrl) {
+      return;
+    }
+    this.lastResult = this.resultFor(state.release, state.checkedAt, false);
   }
 
   private async performCheck(manual: boolean): Promise<UpdateCheckResult> {
@@ -81,19 +300,17 @@ export class UpdateService {
       return this.finish({
         status: 'disabled',
         currentVersion,
-        checkedAt: Date.now()
+        checkedAt: Date.now(),
+        platform: this.platform,
+        installAsset: null,
+        downloadAsset: null
       });
     }
 
     const feedUrl = process.env.SNAPLEAF_UPDATE_FEED?.trim() || preferences.feedUrl;
     if (!/^https?:\/\//i.test(feedUrl)) {
-      return this.finish(
-        {
-          status: 'error',
-          currentVersion,
-          checkedAt: Date.now(),
-          error: 'The update manifest URL must start with http:// or https://.'
-        },
+      return this.fail(
+        'The update manifest URL must start with http:// or https://.',
         manual
       );
     }
@@ -101,13 +318,18 @@ export class UpdateService {
     if (feedUrl !== this.lastFeedUrl) {
       this.lastFeedUrl = feedUrl;
       this.lastResult = null;
+      saveUpdateState({ feedUrl, release: null, checkedAt: 0 });
     }
+
     if (
       !manual &&
       this.lastResult &&
       this.lastResult.status !== 'error' &&
       Date.now() - this.lastResult.checkedAt < CACHE_MS
     ) {
+      if (this.lastResult.status === 'available' && this.lastResult.update) {
+        this.notify(this.lastResult.update);
+      }
       return this.lastResult;
     }
 
@@ -121,107 +343,130 @@ export class UpdateService {
         cache: 'no-store'
       });
     } catch (error) {
+      clearTimeout(timeout);
       log.warn('Update check failed', { error: String(error) });
-      return this.finish(
-        {
-          status: 'error',
-          currentVersion,
-          checkedAt: Date.now(),
-          error: 'Could not reach the update server.'
-        },
-        manual
-      );
+      return this.fail('Could not reach the update server.', manual);
     } finally {
       clearTimeout(timeout);
     }
 
     if (!response.ok) {
-      return this.finish(
-        {
-          status: 'error',
-          currentVersion,
-          checkedAt: Date.now(),
-          error: `The update server returned HTTP ${response.status}.`
-        },
-        manual
-      );
+      return this.fail(`The update server returned HTTP ${response.status}.`, manual);
     }
 
     let payload: unknown;
     try {
       payload = await response.json();
     } catch {
-      return this.finish(
-        {
-          status: 'error',
-          currentVersion,
-          checkedAt: Date.now(),
-          error: 'The update manifest is not valid JSON.'
-        },
+      return this.fail('The update manifest is not valid JSON.', manual);
+    }
+
+    const release = parseUpdateManifest(payload, currentVersion);
+    if (!release) {
+      return this.fail(
+        'The update manifest is missing a version or download URL.',
         manual
       );
     }
 
-    const update = parseUpdateManifest(payload, currentVersion);
-    if (!update) {
-      return this.finish(
-        {
-          status: 'error',
-          currentVersion,
-          checkedAt: Date.now(),
-          error: 'The update manifest is missing a version or download URL.'
-        },
-        manual
-      );
-    }
-    if (!isNewerVersion(update.version, currentVersion)) {
-      return this.finish({
-        status: 'current',
-        currentVersion,
-        checkedAt: Date.now()
-      });
-    }
-
-    if (!manual) {
-      if (preferences.skippedVersion === update.version) {
-        return this.finish({
-          status: 'skipped',
-          currentVersion,
-          checkedAt: Date.now(),
-          update
-        });
-      }
-      if (preferences.remindAfter && preferences.remindAfter > Date.now()) {
-        return this.finish({
-          status: 'reminded',
-          currentVersion,
-          checkedAt: Date.now(),
-          update
-        });
-      }
-    }
-
-    const result: UpdateCheckResult = {
-      status: 'available',
-      currentVersion,
-      checkedAt: Date.now(),
-      update
-    };
+    const result = this.resultFor(release, Date.now(), manual);
+    if (this.lastResult?.update?.version !== release.version) this.resetProgress();
     this.lastResult = result;
+    saveUpdateState({ feedUrl, checkedAt: result.checkedAt, release });
     this.publish(result);
-    if (!manual) this.notify(update);
+    if (!manual && result.status === 'available') this.notify(release);
+    log.info('Update check completed', {
+      running: APP_VERSION,
+      latest: release.version,
+      status: result.status,
+      install: result.installAsset?.name ?? null
+    });
     return result;
   }
 
-  private finish(result: UpdateCheckResult, publish = true): UpdateCheckResult {
-    if (publish) {
+  /** Turns a release and the current preferences into the result the UI sees. */
+  private resultFor(
+    release: UpdateInfo,
+    checkedAt: number,
+    manual: boolean
+  ): UpdateCheckResult {
+    const preferences = this.deps.settings.get().updates;
+    const comparison = compareVersions(release.version, APP_VERSION);
+    let status: UpdateStatus;
+    let error: string | undefined;
+
+    if (comparison === null) {
+      status = 'error';
+      error = `The release tag "${release.version}" is not a version this build can compare against.`;
+    } else if (comparison > 0) {
+      if (!manual && preferences.skippedVersion === release.version) status = 'skipped';
+      else if (!manual && preferences.remindAfter && preferences.remindAfter > Date.now()) {
+        status = 'reminded';
+      } else status = 'available';
+    } else if (comparison === 0) {
+      status = 'current';
+    } else {
+      status = 'ahead';
+    }
+
+    const offered = comparison !== null && comparison > 0;
+    return {
+      status,
+      currentVersion: APP_VERSION,
+      checkedAt,
+      platform: this.platform,
+      release,
+      update: offered ? release : undefined,
+      installAsset: offered
+        ? selectInstallAsset(release.assets, this.platform, process.arch)
+        : null,
+      downloadAsset: offered
+        ? selectDownloadAsset(release.assets, this.platform, process.arch)
+        : null,
+      error
+    };
+  }
+
+  /** A failure the user can act on, shown only when they asked for it. */
+  private fail(message: string, manual: boolean): UpdateCheckResult {
+    log.warn('Update check could not answer', { message });
+    const cached = loadUpdateState().release;
+    const result: UpdateCheckResult = {
+      status: 'error',
+      currentVersion: APP_VERSION,
+      checkedAt: Date.now(),
+      platform: this.platform,
+      release: cached ?? this.lastResult?.release,
+      update: undefined,
+      installAsset: null,
+      downloadAsset: null,
+      error: message
+    };
+    if (manual) {
       this.lastResult = result;
       this.publish(result);
-    } else {
-      // Automatic check failures should not show a red error in Settings; the
-      // next manual check will surface the diagnostic.
-      this.lastResult = null;
+      return result;
     }
+
+    // An automatic failure must not replace a good answer already on screen,
+    // or turn the launch check into a red error in Settings. The next manual
+    // check will surface the diagnostic.
+    if (this.lastResult) return this.lastResult;
+    const preferences = this.deps.settings.get().updates;
+    return {
+      status: preferences.checkOnLaunch ? 'current' : 'disabled',
+      currentVersion: APP_VERSION,
+      checkedAt: Date.now(),
+      platform: this.platform,
+      release: cached ?? undefined,
+      installAsset: null,
+      downloadAsset: null
+    };
+  }
+
+  private finish(result: UpdateCheckResult): UpdateCheckResult {
+    this.lastResult = result;
+    this.publish(result);
     return result;
   }
 
@@ -233,12 +478,20 @@ export class UpdateService {
     if (process.env.SNAPLEAF_E2E === '1') return;
     if (!this.deps.settings.get().general.notifications) return;
     if (!Notification.isSupported()) return;
-    if (this.notifiedVersion === update.version) return;
-    this.notifiedVersion = update.version;
+
+    const state = loadUpdateState();
+    if (state.announcedVersion === update.version) return;
+
     try {
+      const installable = Boolean(this.lastResult?.installAsset);
+      const downloadable = Boolean(this.lastResult?.downloadAsset);
       const notification = new Notification({
         title: `Snapleaf ${update.version} is available`,
-        body: update.notes.split('\n')[0]?.slice(0, 240) || 'Open Snapleaf to review and download the update.',
+        body: installable
+          ? 'Open Snapleaf to download and install it.'
+          : downloadable
+            ? 'Open Snapleaf to download the portable build.'
+            : 'Open Snapleaf to get it from the release page.',
         icon: this.deps.iconPath
       });
       notification.on('click', () => {
@@ -246,8 +499,401 @@ export class UpdateService {
         if (this.lastResult) this.publish(this.lastResult);
       });
       notification.show();
+      saveUpdateState({ announcedVersion: update.version });
     } catch (error) {
       log.warn('Could not show update notification', { error: String(error) });
     }
   }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Downloading and installing
+  // ───────────────────────────────────────────────────────────────────────────
+
+  private isBusy(): boolean {
+    return (
+      this.progressState.state === 'downloading' ||
+      this.progressState.state === 'verifying' ||
+      this.progressState.state === 'installing'
+    );
+  }
+
+  private resetProgress(): void {
+    this.progressState = {
+      state: 'idle',
+      received: 0,
+      total: 0,
+      percent: 0
+    };
+    this.deps.broadcast(IPC.updateProgress, this.progressState);
+  }
+
+  private cancelIfBusy(): void {
+    if (!this.isBusy()) return;
+    this.cancelRequested = true;
+    this.downloadController?.abort();
+  }
+
+  private async performDownload(
+    asset: UpdateAsset,
+    install: boolean
+  ): Promise<UpdateProgress> {
+    if (!this.isAllowedUrl(asset.url)) {
+      return this.failProgress(
+        'The update download link is not from a trusted HTTPS host. Open the release page instead.'
+      );
+    }
+
+    this.cancelRequested = false;
+    const generation = ++this.downloadGeneration;
+    const targetDir = install
+      ? join(app.getPath('temp'), UPDATE_FOLDER)
+      : app.getPath('downloads');
+    const target = install
+      ? join(targetDir, sanitizeFileName(asset.name))
+      : uniquePath(targetDir, sanitizeFileName(asset.name));
+
+    this.setProgress({
+      state: 'downloading',
+      received: 0,
+      total: asset.size ?? 0,
+      percent: 0,
+      error: undefined,
+      note: undefined,
+      path: undefined
+    });
+
+    try {
+      await this.downloadFile(asset, target);
+
+      if (!install) {
+        this.setProgress({
+          state: 'downloaded',
+          received: asset.size ?? this.progressState.received,
+          total: asset.size ?? this.progressState.total,
+          percent: 100,
+          path: target,
+          note: 'The download is complete. The file is selected in your Downloads folder.'
+        });
+        shell.showItemInFolder(target);
+        return this.progress();
+      }
+
+      this.setProgress({
+        state: 'verifying',
+        received: asset.size ?? this.progressState.received,
+        total: asset.size ?? this.progressState.total,
+        percent: 100,
+        note: asset.sha256 ? 'Checking the download against the release checksum…' : 'Checking the download…'
+      });
+
+      this.setProgress({
+        state: 'installing',
+        received: asset.size ?? this.progressState.received,
+        total: asset.size ?? this.progressState.total,
+        percent: 100,
+        note: 'Starting the installer…'
+      });
+      await this.launchInstaller(target, asset);
+      return this.progress();
+    } catch (error) {
+      // A newer download or a cancel has taken over; this attempt must not
+      // delete its file or overwrite its progress.
+      if (generation !== this.downloadGeneration) return this.progress();
+
+      try {
+        rmSync(target, { force: true });
+      } catch {
+        // A file that cannot be removed costs nothing else.
+      }
+
+      if (error instanceof DownloadCancelled || this.cancelRequested) {
+        this.setProgress({
+          state: 'idle',
+          received: 0,
+          total: 0,
+          percent: 0,
+          error: undefined,
+          note: 'Update download cancelled.'
+        });
+        return this.progress();
+      }
+
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : 'The update could not be downloaded. Open the release page instead.';
+      log.warn('Update download failed', { message });
+      return this.failProgress(message);
+    } finally {
+      if (generation === this.downloadGeneration) this.downloadController = null;
+    }
+  }
+
+  private async downloadFile(asset: UpdateAsset, target: string): Promise<void> {
+    const controller = new AbortController();
+    this.downloadController = controller;
+
+    const response = await net.fetch(asset.url, {
+      headers: { Accept: 'application/octet-stream' },
+      signal: controller.signal,
+      cache: 'no-store'
+    });
+    if (!response.ok) {
+      throw new Error(`The update server returned HTTP ${response.status}.`);
+    }
+    if (response.url && !this.isAllowedUrl(response.url)) {
+      throw new Error('The update download redirected to an untrusted host.');
+    }
+    if (!response.body) {
+      throw new Error('The update server sent an empty response.');
+    }
+
+    const total =
+      Number(response.headers.get('content-length') ?? 0) || asset.size || 0;
+    mkdirSync(dirname(target), { recursive: true });
+
+    const handle = await open(target, 'w');
+    const reader = response.body.getReader();
+    let received = 0;
+    this.lastProgressAt = 0;
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (controller.signal.aborted || this.cancelRequested) throw new DownloadCancelled();
+
+        await handle.write(value);
+        received += value.length;
+
+        const now = Date.now();
+        if (now - this.lastProgressAt >= PROGRESS_STEP_MS || (total > 0 && received >= total)) {
+          this.lastProgressAt = now;
+          this.setProgress({
+            state: 'downloading',
+            received,
+            total,
+            percent: total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0
+          });
+        }
+      }
+    } finally {
+      await handle.close().catch(() => undefined);
+    }
+
+    if (controller.signal.aborted) throw new DownloadCancelled();
+    if (received === 0) throw new Error('The update download was empty.');
+    if (asset.size && received !== asset.size) {
+      throw new Error(
+        `The update download is incomplete (${received} of ${asset.size} bytes).`
+      );
+    }
+
+    this.setProgress({
+      state: 'downloading',
+      received,
+      total: total || received,
+      percent: 100
+    });
+    this.lastProgressAt = 0;
+
+    if (asset.sha256) {
+      const digest = await sha256Of(target);
+      if (digest !== asset.sha256) {
+        throw new Error(
+          'The downloaded installer did not match the release checksum, so it was not run.'
+        );
+      }
+    }
+  }
+
+  private async launchInstaller(path: string, asset: UpdateAsset): Promise<void> {
+    if (!isInside(join(app.getPath('temp'), UPDATE_FOLDER), path)) {
+      throw new Error('Refusing to run a file outside the update folder.');
+    }
+    if (!existsSync(path) || !statSync(path).isFile()) {
+      throw new Error('The downloaded installer is missing.');
+    }
+
+    if (process.platform === 'win32') {
+      if (asset.name.toLowerCase().endsWith('.msi')) {
+        const failure = await shell.openPath(path);
+        if (failure) throw new Error(failure);
+      } else {
+        await spawnDetached(path, []);
+      }
+      this.setProgress({
+        state: 'started',
+        received: asset.size ?? this.progressState.received,
+        total: asset.size ?? this.progressState.total,
+        percent: 100,
+        path,
+        note: 'The Snapleaf installer is running. Snapleaf will close so it can replace the app.'
+      });
+      if (process.env.SNAPLEAF_E2E !== '1') {
+        setTimeout(() => app.quit(), QUIT_BEHIND_INSTALLER_MS);
+      }
+      return;
+    }
+
+    if (process.platform === 'darwin') {
+      const failure = await shell.openPath(path);
+      if (failure) throw new Error(failure);
+      this.setProgress({
+        state: 'started',
+        received: asset.size ?? 0,
+        total: asset.size ?? 0,
+        percent: 100,
+        path,
+        note: 'The disk image is open. Drag Snapleaf into Applications, then open it again.'
+      });
+      return;
+    }
+
+    if (asset.name.toLowerCase().endsWith('.appimage')) {
+      chmodSync(path, 0o755);
+      await spawnDetached('sh', ['-c', 'sleep 2; exec "$1"', 'snapleaf-update', path]);
+      this.setProgress({
+        state: 'started',
+        received: asset.size ?? 0,
+        total: asset.size ?? 0,
+        percent: 100,
+        path,
+        note: 'The new AppImage is starting. Snapleaf will close first.'
+      });
+      if (process.env.SNAPLEAF_E2E !== '1') {
+        setTimeout(() => app.quit(), QUIT_BEHIND_INSTALLER_MS);
+      }
+      return;
+    }
+
+    const failure = await shell.openPath(path);
+    if (failure) throw new Error(failure);
+    this.setProgress({
+      state: 'started',
+      received: asset.size ?? 0,
+      total: asset.size ?? 0,
+      percent: 100,
+      path,
+      note: 'Your software installer is opening. Follow it through, then open Snapleaf again.'
+    });
+  }
+
+  private setProgress(change: Partial<UpdateProgress>): void {
+    this.progressState = {
+      ...this.progressState,
+      ...change,
+      error: change.error,
+      note: change.note
+    };
+    this.deps.broadcast(IPC.updateProgress, this.progressState);
+  }
+
+  private failProgress(message: string): UpdateProgress {
+    this.setProgress({
+      state: 'error',
+      received: 0,
+      total: 0,
+      percent: 0,
+      error: message,
+      note: undefined
+    });
+    return this.progress();
+  }
+
+  /**
+   * True when the URL is HTTPS and either GitHub's release infrastructure or
+   * the same origin as the manifest. A tampered check cannot talk the app into
+   * downloading an arbitrary executable.
+   */
+  private isAllowedUrl(value: string): boolean {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:') return false;
+
+      const host = url.hostname.toLowerCase();
+      if (
+        host === 'github.com' ||
+        host === 'api.github.com' ||
+        host.endsWith('.githubusercontent.com') ||
+        host === 'rajatmalik.dev' ||
+        host.endsWith('.rajatmalik.dev')
+      ) {
+        return true;
+      }
+
+      const feed = this.lastFeedUrl ?? this.deps.settings.get().updates.feedUrl;
+      try {
+        return new URL(feed).origin === url.origin;
+      } catch {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// File helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Strips path separators and characters Windows cannot store in a name. */
+function sanitizeFileName(value: string): string {
+  const name = basename(value)
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 140);
+
+  return name || `Snapleaf-update-${Date.now()}.bin`;
+}
+
+/** `dir/name` if free, otherwise `dir/name (2).ext`. */
+function uniquePath(dir: string, name: string): string {
+  const first = join(dir, name);
+  if (!existsSync(first)) return first;
+
+  const extension = extname(name);
+  const stem = name.slice(0, name.length - extension.length);
+  for (let index = 2; index < 100; index += 1) {
+    const candidate = join(dir, `${stem} (${index})${extension}`);
+    if (!existsSync(candidate)) return candidate;
+  }
+  return join(dir, `${stem}-${Date.now()}${extension}`);
+}
+
+/** True when `path` resolves inside `dir`. */
+function isInside(dir: string, path: string): boolean {
+  const root = resolve(dir);
+  const target = resolve(path);
+  return target === root || target.startsWith(`${root}${sep}`);
+}
+
+/** Lower-case SHA-256 of a file. */
+async function sha256Of(path: string): Promise<string> {
+  return new Promise((resolveHash, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(path);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolveHash(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+}
+
+/** Starts a process without tying it to this app's lifetime. */
+async function spawnDetached(command: string, args: string[]): Promise<void> {
+  await new Promise<void>((resolveSpawn, reject) => {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    });
+    child.once('error', reject);
+    child.once('spawn', () => {
+      child.unref();
+      resolveSpawn();
+    });
+  });
 }

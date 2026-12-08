@@ -17,11 +17,11 @@ import type { GalleryData } from '@shared/types';
 import { formatBytes, formatRelativeTime } from '@shared/format';
 import { APP_VERSION } from '@shared/version';
 import { api } from '../lib/api';
-import { useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
+import { useHotkeyStatus, useSettings } from '../lib/hooks';
 import { formatAccelerator } from '../lib/hotkey';
+import { requestShortcutSheet } from '../components/ShortcutSheet';
 import { Wordmark } from '../components/Logo';
 import { Spinner } from '../components/Spinner';
-import { UpdatePrompt } from '../components/UpdatePrompt';
 
 export function HomePage() {
   const { settings } = useSettings();
@@ -29,7 +29,6 @@ export function HomePage() {
   const [library, setLibrary] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
-  const { result: updateResult, dismiss: dismissUpdate } = useUpdates(true);
 
   const load = () => {
     api.library
@@ -69,6 +68,14 @@ export function HomePage() {
       <header className="home-topbar">
         <Wordmark />
         <div className="home-top-actions">
+          <button
+            type="button"
+            className="button ghost"
+            title="Keyboard shortcuts (?)"
+            onClick={requestShortcutSheet}
+          >
+            <Keyboard size={16} /> Shortcuts
+          </button>
           <button type="button" className="button ghost" onClick={() => api.app.openGallery()}>
             <Images size={16} /> Gallery
           </button>
@@ -253,8 +260,6 @@ export function HomePage() {
           </button>
         </span>
       </footer>
-
-      <UpdatePrompt result={updateResult} onDismiss={dismissUpdate} />
     </div>
   );
 }

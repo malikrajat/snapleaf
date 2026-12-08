@@ -96,24 +96,107 @@ export interface NavigateMessage {
   route: string;
 }
 
-export type UpdateStatus = 'available' | 'current' | 'skipped' | 'reminded' | 'disabled' | 'error';
+export type UpdateStatus =
+  | 'available'
+  | 'current'
+  | 'ahead'
+  | 'skipped'
+  | 'reminded'
+  | 'disabled'
+  | 'error';
 export type UpdateDismissKind = 'later' | 'skip';
+
+/** The platforms Snapleaf publishes installers for. */
+export type UpdatePlatform = 'windows' | 'macos' | 'linux' | 'unknown';
+
+/**
+ * How a release file can be used:
+ * - `installer` — the system's own setup, which replaces the installed copy.
+ * - `portable` — a build the user unpacks or runs beside the installed copy.
+ * - `other` — a file for another platform, or one this build does not know.
+ */
+export type UpdateAssetKind = 'installer' | 'portable' | 'other';
+
+/** One downloadable file attached to a release. */
+export interface UpdateAsset {
+  name: string;
+  url: string;
+  /** Size in bytes when the manifest or GitHub reports one. */
+  size: number | null;
+  /** Lower-case SHA-256 hex digest when the manifest reports one. */
+  sha256: string | null;
+  platform: UpdatePlatform;
+  kind: UpdateAssetKind;
+}
 
 export interface UpdateInfo {
   version: string;
   currentVersion: string;
+  /** Release title, or the tag when the release has no title. */
+  title: string;
+  /** The best general download link (an asset URL or the release page). */
   downloadUrl: string;
+  /** The human-facing release page. */
   releaseUrl: string;
   notes: string;
   publishedAt: string | null;
+  prerelease: boolean;
+  assets: UpdateAsset[];
 }
 
 export interface UpdateCheckResult {
   status: UpdateStatus;
   currentVersion: string;
   checkedAt: number;
+  platform: UpdatePlatform;
+  /** The release being offered, when the status is available/skipped/reminded. */
   update?: UpdateInfo;
+  /** The newest release that was read, even when this build is already on it. */
+  release?: UpdateInfo;
+  /** The installer this build can download and run itself, if one exists. */
+  installAsset?: UpdateAsset | null;
+  /** The best file for this machine even when it is not an installer. */
+  downloadAsset?: UpdateAsset | null;
   error?: string;
+}
+
+/** How far the in-app update download/install has got. */
+export type UpdateInstallState =
+  | 'idle'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'started'
+  | 'downloaded'
+  | 'error';
+
+export interface UpdateProgress {
+  state: UpdateInstallState;
+  received: number;
+  total: number;
+  percent: number;
+  error?: string;
+  /** What happens next, once an installer has been started. */
+  note?: string;
+  /** Where a downloaded portable build was written. */
+  path?: string;
+}
+
+/** The "What's New" card shown once after the app version changes. */
+export interface WhatsNewInfo {
+  version: string;
+  previousVersion: string | null;
+  notes: string;
+  publishedAt: string | null;
+  releaseUrl: string;
+}
+
+/** Release notes for one version, from the feed or the bundled changelog. */
+export interface ReleaseNotesInfo {
+  version: string;
+  notes: string;
+  publishedAt: string | null;
+  releaseUrl: string;
 }
 
 export interface CaptureSummary {
@@ -149,6 +232,12 @@ export interface SnapleafApi {
     openSettings(): void;
     openGallery(): void;
     chooseDirectory(): Promise<string | null>;
+    /** A plain-text report with the environment and recent local log lines. */
+    diagnostics(): Promise<string>;
+    /** Copies the diagnostics report to the clipboard and returns it. */
+    copyDiagnostics(): Promise<string>;
+    /** Writes a renderer-side error or warning into the local log. */
+    log(level: 'info' | 'warn' | 'error', message: string, meta?: unknown): void;
     onNavigate(callback: (message: NavigateMessage) => void): () => void;
   };
   settings: {
@@ -199,7 +288,19 @@ export interface SnapleafApi {
     status(): Promise<UpdateCheckResult>;
     dismiss(kind: UpdateDismissKind): Promise<UpdateCheckResult>;
     open(): Promise<void>;
+    /** Downloads the installer and starts it, reporting progress as it goes. */
+    install(): Promise<UpdateProgress>;
+    /** Downloads this machine's file without running it (a portable build). */
+    download(): Promise<UpdateProgress>;
+    cancel(): Promise<UpdateProgress>;
+    progress(): Promise<UpdateProgress>;
+    /** The post-update card, or null when there is nothing new to show. */
+    whatsNew(): Promise<WhatsNewInfo | null>;
+    markWhatsNewSeen(): Promise<void>;
+    /** Release notes for one version, falling back to the bundled changelog. */
+    notes(version: string): Promise<ReleaseNotesInfo>;
     onChanged(callback: (result: UpdateCheckResult) => void): () => void;
+    onProgress(callback: (progress: UpdateProgress) => void): () => void;
   };
   laser: {
     onEvent(callback: (event: LaserEvent) => void): () => void;
@@ -221,6 +322,9 @@ export const IPC = {
   appOpenSettings: 'app:open-settings',
   appOpenGallery: 'app:open-gallery',
   appChooseDirectory: 'app:choose-directory',
+  appDiagnostics: 'app:diagnostics',
+  appCopyDiagnostics: 'app:copy-diagnostics',
+  appLog: 'app:log',
   appNavigate: 'app:navigate',
 
   settingsGet: 'settings:get',
@@ -263,6 +367,14 @@ export const IPC = {
   updateStatus: 'updates:status',
   updateDismiss: 'updates:dismiss',
   updateOpen: 'updates:open',
+  updateInstall: 'updates:install',
+  updateDownload: 'updates:download',
+  updateCancel: 'updates:cancel',
+  updateProgress: 'updates:progress',
+  updateCurrentProgress: 'updates:current-progress',
+  updateWhatsNew: 'updates:whats-new',
+  updateMarkWhatsNewSeen: 'updates:mark-whats-new-seen',
+  updateNotes: 'updates:notes',
   updateChanged: 'updates:changed',
 
   laserEvent: 'laser:event',

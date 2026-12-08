@@ -9,6 +9,7 @@ let cached: {
   settingsFile: string;
   libraryFile: string;
   systemHotkeysFile: string;
+  updateStateFile: string;
   defaultSaveDir: string;
 } | null = null;
 
@@ -25,6 +26,7 @@ export function appPaths() {
     settingsFile: join(userData, 'settings.json'),
     libraryFile: join(userData, 'library.json'),
     systemHotkeysFile: join(userData, 'system-hotkeys.json'),
+    updateStateFile: join(userData, 'update-state.json'),
     defaultSaveDir: join(app.getPath('pictures'), 'Snapleaf')
   };
   return cached;

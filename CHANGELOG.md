@@ -5,6 +5,44 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-08
+
+### Added
+
+- **In-app updates.** When a release carries an installer for this computer, the
+  update card downloads it with a progress bar, verifies the release checksum, and
+  starts the installer. A portable-only release is downloaded to the Downloads
+  folder and revealed instead of being run.
+- **What's New after an update.** The first launch on a new version shows a
+  one-time release-notes card, built from this changelog or the release feed, so
+  the features in a release are visible without opening a browser.
+- **Keyboard shortcut sheet.** Press `?` anywhere outside a text field, or use the
+  Shortcuts button, to see the global, selector, and editor bindings in one place.
+  The global rows read the current Settings values.
+- **Logs and diagnostics.** Settings → Advanced and About can copy a report with
+  the build, platform, Electron version, hotkey state, and the last 300 local log
+  lines. Renderer errors now reach the same log as main-process failures.
+- **Release hub in About.** Current version, release notes, all releases,
+  report-an-issue, source code, website, and author links.
+
+### Changed
+
+- The update checker caches a successful answer for six hours, remembers the
+  announced and skipped version across launches, reports when this build is newer
+  than the latest release, and compares semantic versions including pre-releases.
+- The update card appears on Home, Gallery, and Settings instead of only Home, and
+  stays out of the full-screen capture and laser overlays.
+- The About page now carries the project and contact links that used to live only
+  under Developer.
+- `CHANGELOG.md` ships with the app so What's New works offline.
+
+### Fixed
+
+- An automatic update check that fails no longer replaces a good cached answer or
+  shows a red error in Settings; a manual check still reports the diagnostic.
+- Update notifications are shown once per version rather than on every launch.
+- Portable archives are never handed to the operating system as installers.
+
 ## [2.1.0] - 2026-12-07
 
 ### Added
@@ -212,6 +250,7 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[2.2.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0
 [2.1.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.1.0
 [2.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.0.0
 [1.0.1]: https://github.com/malikrajat/snapleaf/releases/tag/v1.0.1
