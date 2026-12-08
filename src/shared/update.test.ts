@@ -48,21 +48,21 @@ describe('update manifest', () => {
   it('reads platform assets from a Snapleaf manifest', () => {
     const update = parseUpdateManifest(
       {
-        version: '2.2.0',
-        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0',
+        version: '3.0.0',
+        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0',
         notes: 'Release notes',
         assets: [
           {
-            name: 'Snapleaf-2.2.0-Setup.exe',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-Setup.exe',
+            name: 'Snapleaf-3.0.0-Setup.exe',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-Setup.exe',
             size: 87_000_000,
             sha256: 'a'.repeat(64),
             platform: 'windows',
             kind: 'installer'
           },
           {
-            name: 'Snapleaf-2.2.0-universal.dmg',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-universal.dmg',
+            name: 'Snapleaf-3.0.0-universal.dmg',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-universal.dmg',
             size: 120_000_000,
             platform: 'macos',
             kind: 'installer'
@@ -75,10 +75,10 @@ describe('update manifest', () => {
     expect(update).not.toBeNull();
     expect(update?.assets).toHaveLength(2);
     expect(selectInstallAsset(update?.assets ?? [], 'windows')?.name).toBe(
-      'Snapleaf-2.2.0-Setup.exe'
+      'Snapleaf-3.0.0-Setup.exe'
     );
     expect(selectInstallAsset(update?.assets ?? [], 'macos')?.name).toBe(
-      'Snapleaf-2.2.0-universal.dmg'
+      'Snapleaf-3.0.0-universal.dmg'
     );
     expect(selectInstallAsset(update?.assets ?? [], 'linux')).toBeNull();
     expect(selectDownloadAsset(update?.assets ?? [], 'linux')).toBeNull();
@@ -133,12 +133,12 @@ describe('update manifest', () => {
   it('classifies portable archives without treating them as installers', () => {
     const update = parseUpdateManifest(
       {
-        version: '2.2.0',
-        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0',
+        version: '3.0.0',
+        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0',
         assets: [
           {
-            name: 'Snapleaf-2.2.0-win-x64.zip',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-win-x64.zip'
+            name: 'Snapleaf-3.0.0-win-x64.zip',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-win-x64.zip'
           }
         ]
       },
@@ -146,23 +146,23 @@ describe('update manifest', () => {
     );
     expect(selectInstallAsset(update?.assets ?? [], 'windows')).toBeNull();
     expect(selectDownloadAsset(update?.assets ?? [], 'windows')?.name).toBe(
-      'Snapleaf-2.2.0-win-x64.zip'
+      'Snapleaf-3.0.0-win-x64.zip'
     );
   });
 
   it('picks the build for the architecture it is running on', () => {
     const update = parseUpdateManifest(
       {
-        version: '2.2.0',
-        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0',
+        version: '3.0.0',
+        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0',
         assets: [
           {
-            name: 'Snapleaf-2.2.0-linux-x64.AppImage',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-linux-x64.AppImage'
+            name: 'Snapleaf-3.0.0-linux-x64.AppImage',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-linux-x64.AppImage'
           },
           {
-            name: 'Snapleaf-2.2.0-linux-arm64.AppImage',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-linux-arm64.AppImage'
+            name: 'Snapleaf-3.0.0-linux-arm64.AppImage',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-linux-arm64.AppImage'
           }
         ]
       },
@@ -170,22 +170,22 @@ describe('update manifest', () => {
     );
 
     expect(selectInstallAsset(update?.assets ?? [], 'linux', 'x64')?.name).toBe(
-      'Snapleaf-2.2.0-linux-x64.AppImage'
+      'Snapleaf-3.0.0-linux-x64.AppImage'
     );
     expect(selectInstallAsset(update?.assets ?? [], 'linux', 'arm64')?.name).toBe(
-      'Snapleaf-2.2.0-linux-arm64.AppImage'
+      'Snapleaf-3.0.0-linux-arm64.AppImage'
     );
   });
 
   it('does not trust a manifest that calls a portable archive an installer', () => {
     const update = parseUpdateManifest(
       {
-        version: '2.2.0',
-        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v2.2.0',
+        version: '3.0.0',
+        releaseUrl: 'https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0',
         assets: [
           {
-            name: 'Snapleaf-2.2.0-win-x64.zip',
-            url: 'https://github.com/malikrajat/snapleaf/releases/download/v2.2.0/Snapleaf-2.2.0-win-x64.zip',
+            name: 'Snapleaf-3.0.0-win-x64.zip',
+            url: 'https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-win-x64.zip',
             platform: 'windows',
             kind: 'installer'
           }
@@ -195,7 +195,7 @@ describe('update manifest', () => {
     );
     expect(selectInstallAsset(update?.assets ?? [], 'windows')).toBeNull();
     expect(selectDownloadAsset(update?.assets ?? [], 'windows')?.name).toBe(
-      'Snapleaf-2.2.0-win-x64.zip'
+      'Snapleaf-3.0.0-win-x64.zip'
     );
   });
 
