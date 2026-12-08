@@ -208,11 +208,11 @@ The default save folder is `Pictures\Snapleaf` and can be changed in Settings.
 
 ## Application updates
 
-Snapleaf checks a JSON manifest on launch unless disabled in **Settings → Advanced**.
-The default feed is:
+Snapleaf checks for updates on launch unless disabled in **Settings → Advanced**.
+The default feed is the project's latest GitHub release:
 
 ```
-https://rajatmalik.dev/snapleaf/latest.json
+https://api.github.com/repos/malikrajat/snapleaf/releases/latest
 ```
 
 A newer version produces an update card plus a Windows notification with **Update now**,

@@ -76,8 +76,8 @@ Composite/export always renders at native image resolution; zoom is presentation
 ## Update checks
 
 `UpdateService` runs in the main process so it can use `net.fetch` through the configured
-proxy, survive window closes, and post a native notification. It fetches the JSON manifest
-on launch (and on manual request), compares the advertised version with `APP_VERSION`
+proxy, survive window closes, and post a native notification. It fetches a JSON update
+feed on launch (and on manual request), compares the advertised version with `APP_VERSION`
 (injected from `package.json` at build time), and keeps the last result in
 `update-state.json` for six hours. The renderer subscribes to `updates:changed` and
 `updates:progress`; the card appears on Home, Gallery, and Settings, while the capture

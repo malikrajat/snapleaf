@@ -1,6 +1,6 @@
 # Update feed
 
-Snapleaf checks a small JSON manifest when it starts. If the manifest advertises a
+Snapleaf checks a JSON update feed when it starts. If the feed advertises a
 newer version, the app shows an update card on Home, Gallery, and Settings, and
 posts a notification. The card can:
 
@@ -15,11 +15,13 @@ Nothing is downloaded until the user presses **Update now** or **Download**.
 ## Default location
 
 ```
-https://rajatmalik.dev/snapleaf/latest.json
+https://api.github.com/repos/malikrajat/snapleaf/releases/latest
 ```
 
-The URL can be changed under **Settings → Advanced → Application updates**. A
-different feed can also be injected for testing:
+Snapleaf reads the latest published GitHub release for the project, so the
+version and the files always come from the same place. The URL can be changed
+under **Settings → Advanced → Application updates**. A different feed can also
+be injected for testing:
 
 ```powershell
 $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
@@ -104,8 +106,9 @@ Draft releases are ignored.
   **Settings → General → Notifications** is off.
 - Only `http` and `https` URLs are accepted from a manifest. In-app downloads must
   be HTTPS and from GitHub's release hosts or the manifest's own origin.
-- Network failures and invalid manifests are shown only in Settings on automatic
-  checks, not as a pop-up.
+- Network failures and invalid manifests are reported in Settings after a launch
+  check, but never as a pop-up. A failure does not replace an update card that is
+  already showing.
 - An installer is started only when it was written by Snapleaf to its own temp
   folder, so a tampered manifest cannot run an arbitrary file.
 - On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
@@ -117,12 +120,14 @@ Draft releases are ignored.
 ## Publishing a release
 
 1. Build the installers and portable files.
-2. Compute a SHA-256 for each file and put it in the manifest.
-3. Upload the files and `latest.json` to a stable HTTPS location, or use the
-   GitHub release assets directly.
-4. Keep the manifest version higher than the installed `package.json` version.
+2. Compute a SHA-256 for each file if you are also maintaining a hand-written
+   manifest.
+3. Publish a GitHub release and attach the files. The default feed reads the
+   latest non-draft, non-prerelease release automatically; no extra `latest.json`
+   upload is needed.
+4. Keep the release version higher than the installed `package.json` version.
 5. Add the matching `## [x.y.z]` section to `CHANGELOG.md`; it ships with the app
    and is the offline fallback for What's New.
 
-The feed is intentionally static; no analytics or identifiers are sent with the
-request beyond what the host already receives for any HTTP request.
+The feed carries no analytics or identifiers beyond what the host already
+receives for any HTTP request.

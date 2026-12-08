@@ -452,16 +452,12 @@ export class UpdateService {
     // or turn the launch check into a red error in Settings. The next manual
     // check will surface the diagnostic.
     if (this.lastResult) return this.lastResult;
-    const preferences = this.deps.settings.get().updates;
-    return {
-      status: preferences.checkOnLaunch ? 'current' : 'disabled',
-      currentVersion: APP_VERSION,
-      checkedAt: Date.now(),
-      platform: this.platform,
-      release: cached ?? undefined,
-      installAsset: null,
-      downloadAsset: null
-    };
+    // With no earlier answer, record the failure so Settings can show that the
+    // launch check ran and why it failed. The Home card renders only an
+    // available update, so this stays out of the user's way.
+    this.lastResult = result;
+    this.publish(result);
+    return result;
   }
 
   private finish(result: UpdateCheckResult): UpdateCheckResult {

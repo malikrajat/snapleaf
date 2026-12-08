@@ -1,4 +1,4 @@
-import { DEFAULT_UPDATE_FEED } from './update';
+import { DEFAULT_UPDATE_FEED, migrateUpdateFeed } from './update';
 import { DEFAULT_LASER_HOTKEY, normalizeLaserHotkey } from './laser';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -235,7 +235,7 @@ function asTimestamp(value: unknown): number | null {
 function asFeedUrl(value: unknown, fallback: string): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 1024) return fallback;
   try {
-    const parsed = new URL(value.trim());
+    const parsed = new URL(migrateUpdateFeed(value));
     return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : fallback;
   } catch {
     return fallback;

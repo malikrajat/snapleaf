@@ -813,7 +813,7 @@ export function SettingsPage() {
                   <div>
                     <span className="field-label">Update manifest URL</span>
                     <span className="field-help">
-                      A small JSON file with the latest version and download link. The default is hosted on rajatmalik.dev.
+                      A small JSON file with the latest version and download link. The default is the project&apos;s latest GitHub release.
                     </span>
                   </div>
                   <input
