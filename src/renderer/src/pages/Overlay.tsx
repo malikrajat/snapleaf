@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowUpRight,
   Check,
   ChevronDown,
   Circle,
+  CircleDot,
   Copy,
+  Download,
   Eraser,
   ExternalLink,
+  FolderOpen,
   Hand,
   Highlighter,
   Lasso,
   LayoutGrid,
   ListOrdered,
+  Loader2,
   Maximize2,
+  Mic,
   Minus,
   Monitor,
   Palette,
@@ -26,10 +32,21 @@ import {
   Trash2,
   Type,
   Undo2,
+  Volume2,
+  VolumeX,
   X
 } from 'lucide-react';
 import type { CaptureAction, DisplayInfo, OverlayInit, SelectionRect } from '@shared/types';
 import { COLOR_SWATCHES } from '@shared/settings';
+import type {
+  RecordingAudioSource,
+  RecordingPermissionKind,
+  RecordingPermissionReport,
+  RecordingResult,
+  RecordingRegion
+} from '@shared/recording';
+import { formatRecordingDuration } from '@shared/recording';
+import { formatBytes } from '@shared/format';
 import { clamp } from '@shared/geometry';
 import {
   annotationHit,
@@ -42,6 +59,8 @@ import {
   type TextAnnotation
 } from '../lib/annotations';
 import { api, errorMessage } from '../lib/api';
+import type { RecordingPipeline } from '../lib/recording-pipeline';
+import type { RecordingDeviceList } from '../lib/recording-devices';
 import { Spinner } from '../components/Spinner';
 
 interface Viewport {
@@ -55,6 +74,19 @@ type InlineTool = 'move' | 'pen' | 'line' | 'arrow' | 'rect' | 'ellipse' | 'mark
 type SelectionShape = 'rect' | 'ellipse' | 'lasso';
 type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 'e' | 's' | 'w';
 type Panel = 'color' | 'size' | null;
+type RecordingPhase = 'idle' | 'starting' | 'recording' | 'stopping' | 'ready';
+
+interface RecordingIssue {
+  message: string;
+  permission?: RecordingPermissionKind;
+}
+
+const AUDIO_SOURCE_LABELS: Record<RecordingAudioSource, string> = {
+  none: 'No audio',
+  microphone: 'Microphone',
+  system: 'System audio',
+  both: 'Mic + system'
+};
 
 const SELECTION_MODES: Array<{ id: SelectionShape; label: string; icon: typeof Square }> = [
   { id: 'rect', label: 'Rectangle selection', icon: Square },
@@ -137,6 +169,7 @@ interface MarchInput {
   selection: SelectionRect | null;
   shape: SelectionShape;
   lassoPoints: Point[];
+  recording: boolean;
 }
 
 interface ResizeState {
@@ -326,15 +359,48 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     initial.fullscreenTargetId
   );
   const [submitting, setSubmitting] = useState(false);
+  const [recordPhase, setRecordPhase] = useState<RecordingPhase>('idle');
+  const [recordResult, setRecordResult] = useState<RecordingResult | null>(null);
+  const [recordIssue, setRecordIssue] = useState<RecordingIssue | null>(null);
+  const [recordWarnings, setRecordWarnings] = useState<string[]>([]);
+  const [recordNotice, setRecordNotice] = useState<string | null>(null);
+  const [recordElapsed, setRecordElapsed] = useState(0);
+  const [recordBytes, setRecordBytes] = useState(0);
+  const [recordLevel, setRecordLevel] = useState(0);
+  const [recordMuted, setRecordMuted] = useState(false);
+  const [recordSaving, setRecordSaving] = useState(false);
+  const [recordSavedPath, setRecordSavedPath] = useState<string | null>(null);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [audioSource, setAudioSource] = useState<RecordingAudioSource>(
+    initial.settings.recording.audioSource
+  );
+  const [micDeviceId, setMicDeviceId] = useState(initial.settings.recording.micDeviceId);
+  const [micDeviceLabel, setMicDeviceLabel] = useState(
+    initial.settings.recording.micDeviceLabel
+  );
+  const [devices, setDevices] = useState<RecordingDeviceList | null>(null);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [permissionReport, setPermissionReport] = useState<RecordingPermissionReport | null>(
+    null
+  );
+  const pipelineRef = useRef<RecordingPipeline | null>(null);
+  const recordPhaseRef = useRef<RecordingPhase>('idle');
+  const recordResultRef = useRef<RecordingResult | null>(null);
+  const stopRecordingRef = useRef<(reason?: string) => void>(() => undefined);
+  const nativeInteractiveRef = useRef(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marchCanvasRef = useRef<HTMLCanvasElement>(null);
-  const marchInput = useRef<MarchInput>({ selection: null, shape: 'rect', lassoPoints: [] });
+  const marchInput = useRef<MarchInput>({ selection: null, shape: 'rect', lassoPoints: [], recording: false });
   const annotationStart = useRef<Point | null>(null);
   const erasing = useRef(false);
   const eraseSnapshot = useRef<Annotation[] | null>(null);
   const cancelTextRef = useRef(false);
   const textFocused = useRef(false);
   const readySent = useRef(false);
+
+  recordPhaseRef.current = recordPhase;
+  recordResultRef.current = recordResult;
 
   useEffect(() => {
     let alive = true;
@@ -379,6 +445,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     };
   }, []);
 
+  useEffect(() => {
+    marchInput.current = {
+      ...marchInput.current,
+      recording: recordPhase === 'recording' || recordPhase === 'stopping'
+    };
+  }, [recordPhase]);
+
   const scaleX = image && viewport.width ? image.naturalWidth / viewport.width : 1;
   const scaleY = image && viewport.height ? image.naturalHeight / viewport.height : 1;
 
@@ -401,32 +474,51 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     ctx.fillStyle = `rgba(5, 8, 12, ${init.settings.capture.dimOpacity})`;
     ctx.fillRect(0, 0, width, height);
 
-    if (selection && selection.width > 0 && selection.height > 0) {
-      const shape = lassoDrawing ? 'lasso' : selectionShape;
-      const hasPath = shape !== 'lasso' || lassoPoints.length > 2;
-      if (hasPath) {
-        ctx.save();
-        traceSelectionPath(ctx, shape, selection, lassoPoints);
-        ctx.clip();
-        ctx.drawImage(image, 0, 0, width, height);
-        for (const annotation of annotations) drawAnnotation(ctx, annotation);
-        if (draft) drawAnnotation(ctx, draft);
-        ctx.restore();
-        // The moving border is painted on marchCanvasRef every animation frame.
-      }
-      if (!lassoDrawing && selectionShape !== 'lasso') {
-        // Four corner squares plus four edge-wall squares. The dark plate keeps
-        // every square readable on both light and dark screenshots.
-        const handle = 8;
-        for (const { point: handlePoint } of handlePoints(selection)) {
-          ctx.fillStyle = 'rgba(0,0,0,.75)';
-          ctx.fillRect(handlePoint.x - handle / 2 - 2, handlePoint.y - handle / 2 - 2, handle + 4, handle + 4);
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(handlePoint.x - handle / 2, handlePoint.y - handle / 2, handle, handle);
-        }
+    if (!selection || selection.width <= 0 || selection.height <= 0) return;
+
+    const liveRecording = recordPhase === 'recording' || recordPhase === 'stopping';
+    if (liveRecording) {
+      // Open a real transparent hole inside the selection so the desktop being
+      // recorded shows through this same overlay. Annotations remain painted on
+      // top and are therefore part of the captured display. A rectangular hole
+      // is used even for ellipse/lasso selections because the video track is
+      // rectangular.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(selection.x, selection.y, selection.width, selection.height);
+      ctx.clip();
+      ctx.clearRect(0, 0, width, height);
+      for (const annotation of annotations) drawAnnotation(ctx, annotation);
+      if (draft) drawAnnotation(ctx, draft);
+      ctx.restore();
+      // No handles or marching border: they would be baked into the video.
+      return;
+    }
+
+    const shape = lassoDrawing ? 'lasso' : selectionShape;
+    const hasPath = shape !== 'lasso' || lassoPoints.length > 2;
+    if (hasPath) {
+      ctx.save();
+      traceSelectionPath(ctx, shape, selection, lassoPoints);
+      ctx.clip();
+      ctx.drawImage(image, 0, 0, width, height);
+      for (const annotation of annotations) drawAnnotation(ctx, annotation);
+      if (draft) drawAnnotation(ctx, draft);
+      ctx.restore();
+      // The moving border is painted on marchCanvasRef every animation frame.
+    }
+    if (!lassoDrawing && selectionShape !== 'lasso') {
+      // Four corner squares plus four edge-wall squares. The dark plate keeps
+      // every square readable on both light and dark screenshots.
+      const handle = 8;
+      for (const { point: handlePoint } of handlePoints(selection)) {
+        ctx.fillStyle = 'rgba(0,0,0,.75)';
+        ctx.fillRect(handlePoint.x - handle / 2 - 2, handlePoint.y - handle / 2 - 2, handle + 4, handle + 4);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(handlePoint.x - handle / 2, handlePoint.y - handle / 2, handle, handle);
       }
     }
-  }, [annotations, draft, image, init, lassoDrawing, lassoPoints, selection, selectionShape]);
+  }, [annotations, draft, image, init, lassoDrawing, lassoPoints, recordPhase, selection, selectionShape]);
 
   useEffect(() => {
     draw();
@@ -444,6 +536,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   useEffect(() => {
     marchInput.current = {
+      ...marchInput.current,
       selection,
       shape: lassoDrawing ? 'lasso' : selectionShape,
       lassoPoints
@@ -462,7 +555,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     const origin = performance.now();
     const paint = (now: number) => {
       frame = window.requestAnimationFrame(paint);
-      const { selection: current, shape, lassoPoints: points } = marchInput.current;
+      const {
+        selection: current,
+        shape,
+        lassoPoints: points,
+        recording: recordingBorder
+      } = marchInput.current;
       const hasPath = Boolean(
         current && current.width > 0 && current.height > 0 && (shape !== 'lasso' || points.length > 2)
       );
@@ -485,11 +583,27 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       const direction = shape === 'lasso' && signedArea(points) < 0 ? 1 : -1;
       ctx.setLineDash(MARCH_DASH);
       ctx.lineDashOffset = direction * phase;
-      traceSelectionPath(ctx, shape, current, points);
+      const trace = () => {
+        ctx.beginPath();
+        if (recordingBorder) {
+          // Keep the animated boundary visible while recording, but draw it
+          // just outside the crop so it never appears in the encoded video.
+          const outset = 6;
+          ctx.rect(
+            current.x - outset,
+            current.y - outset,
+            current.width + outset * 2,
+            current.height + outset * 2
+          );
+        } else {
+          traceSelectionPath(ctx, shape, current, points);
+        }
+      };
+      trace();
       ctx.strokeStyle = 'rgba(0,0,0,.72)';
       ctx.lineWidth = 3.5;
       ctx.stroke();
-      traceSelectionPath(ctx, shape, current, points);
+      trace();
       ctx.strokeStyle = 'rgba(255,255,255,.98)';
       ctx.lineWidth = 2;
       ctx.stroke();
@@ -515,6 +629,17 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   });
 
   const cursorStyle = useMemo(() => {
+    if (recordPhase !== 'idle') {
+      if (
+        recordPhase === 'recording' &&
+        tool !== 'move' &&
+        selection &&
+        pointInRect(cursor, selection)
+      ) {
+        return tool === 'eraser' ? 'cell' : 'crosshair';
+      }
+      return 'default';
+    }
     if (!selection) return 'crosshair';
     if (lassoPending) return 'crosshair';
     if (tool === 'eraser') return pointInRect(cursor, selection) ? 'cell' : 'default';
@@ -524,7 +649,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     if (moveDrag) return 'grabbing';
     if (tool === 'move') return pointInRect(cursor, selection) ? 'grab' : 'default';
     return pointInRect(cursor, selection) ? 'crosshair' : 'default';
-  }, [cursor, lassoPending, moveDrag, selection, selectionShape, tool]);
+  }, [cursor, lassoPending, moveDrag, recordPhase, selection, selectionShape, tool]);
 
   const eraseAt = (at: Point) => {
     if (!selection) return;
@@ -568,32 +693,46 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setCursor(p);
     setPanel(null);
     setScreensOpen(false);
-    if (lassoPending) {
-      beginSelection(p, event);
-      return;
-    }
-    if (!selection || selection.width < 4 || selection.height < 4) {
-      beginSelection(p, event);
-      return;
-    }
+    setAudioPanelOpen(false);
+    if (recordPhase !== 'idle') {
+      // The selection is locked while recording. The hand tool is click-through
+      // and never reaches this handler; drawing tools only affect annotations.
+      if (
+        recordPhase !== 'recording' ||
+        !selection ||
+        tool === 'move' ||
+        !pointInRect(p, selection)
+      ) {
+        return;
+      }
+    } else {
+      if (lassoPending) {
+        beginSelection(p, event);
+        return;
+      }
+      if (!selection || selection.width < 4 || selection.height < 4) {
+        beginSelection(p, event);
+        return;
+      }
 
-    const handle = selectionShape === 'lasso' ? null : handleAt(p, selection);
-    if (handle) {
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setResize({ handle, initial: selection });
-      return;
-    }
+      const handle = selectionShape === 'lasso' ? null : handleAt(p, selection);
+      if (handle) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setResize({ handle, initial: selection });
+        return;
+      }
 
-    if (!pointInRect(p, selection)) {
-      // A remembered region can be tiny or stale. With no markup yet, dragging
-      // outside it should start a fresh selection instead of doing nothing.
-      if (!annotations.length) beginSelection(p, event);
-      return;
-    }
-    if (tool === 'move') {
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setMoveDrag({ start: p, initial: selection });
-      return;
+      if (!pointInRect(p, selection)) {
+        // A remembered region can be tiny or stale. With no markup yet, dragging
+        // outside it should start a fresh selection instead of doing nothing.
+        if (!annotations.length) beginSelection(p, event);
+        return;
+      }
+      if (tool === 'move') {
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setMoveDrag({ start: p, initial: selection });
+        return;
+      }
     }
     if (tool === 'text') {
       setCursor(p);
@@ -817,6 +956,39 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   };
 
   const applyPixelate = async (rect: SelectionRect): Promise<void> => {
+    if (recordPhaseRef.current === 'recording') {
+      // Let React clear the dashed draft rectangle from the overlay before
+      // grabbing the live frame; otherwise it would be baked into the patch.
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+      });
+      const dataUrl = pipelineRef.current?.createLivePatch(rect);
+      if (!dataUrl) {
+        addRecordWarning('Live pixelate could not read the current frame. Try again.');
+        return;
+      }
+      try {
+        const patchImage = new Image();
+        await new Promise<void>((resolve, reject) => {
+          patchImage.onload = () => resolve();
+          patchImage.onerror = () => reject(new Error('Could not create the live pixelated patch'));
+          patchImage.src = dataUrl;
+        });
+        commit({
+          id: uid(),
+          type: 'patch',
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          image: patchImage,
+          dataUrl
+        });
+      } catch (reason) {
+        addRecordWarning(errorMessage(reason));
+      }
+      return;
+    }
     if (!image) return;
     try {
       const source = document.createElement('canvas');
@@ -984,7 +1156,306 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     [color, fontSize, image, init, selection, submitting, renderAnnotatedCrop, textEditor]
   );
 
+  const updateRecordPhase = useCallback((next: RecordingPhase) => {
+    recordPhaseRef.current = next;
+    setRecordPhase(next);
+  }, []);
+
+  const setNativeInteractive = useCallback((interactive: boolean) => {
+    if (nativeInteractiveRef.current === interactive) return;
+    nativeInteractiveRef.current = interactive;
+    api.capture.setInteractive(interactive);
+  }, []);
+
+  const addRecordWarning = useCallback((message: string) => {
+    setRecordWarnings((current) =>
+      current.includes(message) ? current : [...current, message].slice(-4)
+    );
+  }, []);
+
+  const nextPaint = () =>
+    new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    });
+
+  const refreshAudioPanel = useCallback(
+    async (allow = false) => {
+      setDevicesLoading(true);
+      setDeviceError(null);
+      try {
+        const [report, devicesModule] = await Promise.all([
+          api.recording.permissions(),
+          import('../lib/recording-devices')
+        ]);
+        setPermissionReport(report);
+        if (allow) {
+          await api.recording.requestMicrophoneAccess();
+          await devicesModule.probeMicrophone();
+        }
+        const list = await devicesModule.listRecordingDevices();
+        setDevices(list);
+        if (
+          micDeviceId &&
+          list.labelsVisible &&
+          !list.inputs.some((device) => device.deviceId === micDeviceId)
+        ) {
+          setMicDeviceId('');
+          setMicDeviceLabel('');
+        }
+      } catch (error) {
+        setDeviceError(errorMessage(error));
+      } finally {
+        setDevicesLoading(false);
+      }
+    },
+    [micDeviceId]
+  );
+
+  const toggleAudioPanel = useCallback(() => {
+    setAudioPanelOpen((current) => {
+      const next = !current;
+      if (next) void refreshAudioPanel(false);
+      return next;
+    });
+    setPanel(null);
+  }, [refreshAudioPanel]);
+
+  const allowAudioDevices = useCallback(() => {
+    void refreshAudioPanel(true);
+  }, [refreshAudioPanel]);
+
+  const openRecordingPrivacy = useCallback(
+    async (kind: RecordingPermissionKind) => {
+      const opened = await api.recording.openPrivacySettings(kind).catch(() => false);
+      if (!opened) {
+        addRecordWarning(
+          'Open your operating system sound and privacy settings manually, allow Snapleaf, then try again.'
+        );
+      }
+    },
+    [addRecordWarning]
+  );
+
+  const chooseMicDevice = useCallback(
+    (deviceId: string) => {
+      const device = devices?.inputs.find((item) => item.deviceId === deviceId);
+      setMicDeviceId(deviceId);
+      setMicDeviceLabel(device?.label ?? '');
+      if (recordPhaseRef.current === 'recording') {
+        void pipelineRef.current?.switchMicrophone(deviceId).then((result) => {
+          if (!result.ok) addRecordWarning(`Microphone switch failed: ${result.error ?? 'unknown error'}`);
+        });
+      }
+    },
+    [addRecordWarning, devices?.inputs]
+  );
+
+  const startRecording = useCallback(async () => {
+    if (!selection || selection.width < 32 || selection.height < 32) {
+      setRecordIssue({ message: 'Select an area first, then press Record.' });
+      return;
+    }
+    if (recordPhaseRef.current !== 'idle' || submitting) return;
+    const settings = initial.settings.recording;
+    const region: RecordingRegion = {
+      displayId: init?.display.id ?? initial.display.id,
+      displayLabel: init?.display.label ?? initial.display.label,
+      scaleFactor: init?.display.scaleFactor ?? initial.display.scaleFactor,
+      x: Math.round(selection.x),
+      y: Math.round(selection.y),
+      width: Math.round(selection.width),
+      height: Math.round(selection.height)
+    };
+    setAudioPanelOpen(false);
+    setPanel(null);
+    setScreensOpen(false);
+    // Video tracks are rectangular; record the selection's bounding rectangle
+    // even if the screenshot selection was an ellipse or lasso.
+    setSelectionShape('rect');
+    setLassoPoints([]);
+    setLassoPending(false);
+    setRecordIssue(null);
+    setRecordWarnings([]);
+    setRecordNotice(null);
+    setRecordResult(null);
+    recordResultRef.current = null;
+    setRecordSavedPath(null);
+    setRecordElapsed(0);
+    setRecordBytes(0);
+    setRecordLevel(0);
+    setRecordMuted(false);
+    updateRecordPhase('starting');
+    setNativeInteractive(true);
+    let begun = false;
+    try {
+      await api.recording.begin({
+        region,
+        format: settings.format,
+        fps: settings.fps,
+        audioSource,
+        microphoneId: micDeviceId,
+        microphoneLabel: micDeviceLabel
+      });
+      begun = true;
+      const [report, pipelineModule] = await Promise.all([
+        api.recording.permissions(),
+        import('../lib/recording-pipeline')
+      ]);
+      setPermissionReport(report);
+      const pipeline = new pipelineModule.RecordingPipeline({
+        region,
+        display: init?.display ?? initial.display,
+        format: settings.format,
+        quality: settings.quality,
+        fps: settings.fps,
+        audioSource,
+        microphoneId: micDeviceId,
+        microphoneLabel: micDeviceLabel,
+        systemAudio: report.systemAudio,
+        platform: report.platform,
+        onMicrophonePermission: async () => {
+          await api.recording.requestMicrophoneAccess();
+        },
+        onWarning: addRecordWarning,
+        onCaptureEnded: (reason) => stopRecordingRef.current(reason),
+        onFailure: (message) => {
+          setRecordIssue({ message });
+          stopRecordingRef.current();
+        },
+        onTick: (elapsedMs, level, bytes) => {
+          setRecordElapsed(elapsedMs);
+          setRecordLevel(level);
+          setRecordBytes(bytes);
+        }
+      });
+      pipelineRef.current = pipeline;
+      const prepared = await pipeline.prepare();
+      if (prepared.warnings.length) {
+        prepared.warnings.forEach((warning) => addRecordWarning(warning));
+      }
+      await api.recording.markPermission('screen', true).catch(() => undefined);
+      if (prepared.microphoneCaptured) {
+        await api.recording.markPermission('microphone', true).catch(() => undefined);
+      }
+      api.capture.setRecordingMode(true);
+      setTool('move');
+      updateRecordPhase('recording');
+      await nextPaint();
+      pipeline.start();
+    } catch (error) {
+      const pipeline = pipelineRef.current;
+      pipelineRef.current = null;
+      await pipeline?.dispose();
+      if (begun) {
+        api.capture.setRecordingMode(false);
+        await api.recording.discard().catch(() => undefined);
+      }
+      updateRecordPhase('idle');
+      setNativeInteractive(true);
+      setRecordIssue({
+        message: errorMessage(error),
+        permission: /permission|denied|notallowed|screen recording/i.test(errorMessage(error))
+          ? 'screen'
+          : undefined
+      });
+    }
+  }, [
+    addRecordWarning,
+    audioSource,
+    initial.display,
+    initial.settings.recording,
+    init?.display,
+    micDeviceId,
+    micDeviceLabel,
+    selection,
+    setNativeInteractive,
+    submitting,
+    updateRecordPhase
+  ]);
+
+  const stopRecording = useCallback(
+    async (reason?: string) => {
+      if (recordPhaseRef.current !== 'recording') return;
+      updateRecordPhase('stopping');
+      setAudioPanelOpen(false);
+      setNativeInteractive(true);
+      const pipeline = pipelineRef.current;
+      if (!pipeline) {
+        updateRecordPhase('idle');
+        setRecordIssue({ message: 'The recording pipeline is no longer available.' });
+        return;
+      }
+      try {
+        const finishRequest = await pipeline.stop();
+        pipelineRef.current = null;
+        const result = await api.recording.finish(finishRequest);
+        recordResultRef.current = result;
+        setRecordResult(result);
+        setRecordSavedPath(result.savedPath ?? null);
+        setRecordNotice(reason ?? null);
+        setRecordMuted(false);
+        setTool('move');
+        api.capture.setRecordingMode(false);
+        updateRecordPhase('ready');
+        if (finishRequest.audioActive) {
+          await api.recording.markPermission('microphone', true).catch(() => undefined);
+        }
+      } catch (error) {
+        pipelineRef.current = null;
+        await api.recording.discard().catch(() => undefined);
+        updateRecordPhase('idle');
+        setRecordIssue({ message: errorMessage(error) });
+      }
+    },
+    [setNativeInteractive, updateRecordPhase]
+  );
+
+  stopRecordingRef.current = (reason?: string) => {
+    void stopRecording(reason);
+  };
+
+  const downloadRecording = useCallback(async () => {
+    if (!recordResultRef.current || recordSaving) return;
+    setRecordSaving(true);
+    try {
+      const result = await api.recording.save();
+      if (!result.canceled && result.path) {
+        setRecordSavedPath(result.path);
+        setRecordResult((current) =>
+          current ? { ...current, savedPath: result.path } : current
+        );
+      }
+    } catch (error) {
+      setRecordIssue({ message: errorMessage(error) });
+    } finally {
+      setRecordSaving(false);
+    }
+  }, [recordSaving]);
+
+  const discardFinishedRecording = useCallback(async () => {
+    await api.recording.discard().catch(() => undefined);
+    recordResultRef.current = null;
+    setRecordResult(null);
+    setRecordSavedPath(null);
+    setRecordWarnings([]);
+    setRecordNotice(null);
+    setRecordMuted(false);
+    api.capture.setRecordingMode(false);
+    updateRecordPhase('idle');
+    setNativeInteractive(true);
+  }, [setNativeInteractive, updateRecordPhase]);
+
   const cancel = useCallback(() => {
+    if (recordPhaseRef.current === 'recording') {
+      stopRecordingRef.current();
+      return;
+    }
+    if (recordPhaseRef.current === 'starting' || recordPhaseRef.current === 'stopping') {
+      return;
+    }
+    if (recordPhaseRef.current === 'ready' || recordResultRef.current) {
+      void api.recording.discard().catch(() => undefined);
+    }
     void api.capture.cancel();
   }, []);
 
@@ -1092,6 +1563,27 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         }
         return;
       }
+      if (recordPhase === 'recording') {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          stopRecordingRef.current();
+          return;
+        }
+        if (
+          event.key === 'Enter' ||
+          (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey) ||
+          ((event.ctrlKey || event.metaKey) && ['c', 's', 'p'].includes(event.key.toLowerCase()))
+        ) {
+          event.preventDefault();
+          return;
+        }
+      } else if (recordPhase !== 'idle') {
+        if (event.key === 'Escape' && recordPhase === 'ready') {
+          event.preventDefault();
+          void discardFinishedRecording();
+        }
+        return;
+      }
       if (event.key === 'Escape') {
         event.preventDefault();
         if (screensOpen) {
@@ -1177,7 +1669,80 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotations, draft, lassoPending, moveDrag, panel, past, future, screensOpen, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
+  }, [annotations, discardFinishedRecording, draft, lassoPending, moveDrag, panel, past, future, recordPhase, screensOpen, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
+
+  useEffect(() => {
+    const media = navigator.mediaDevices;
+    if (!media?.addEventListener) return;
+    let timer: number | null = null;
+    const onDeviceChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        timer = null;
+        try {
+          const devicesModule = await import('../lib/recording-devices');
+          const list = await devicesModule.listRecordingDevices();
+          setDevices(list);
+          if (
+            micDeviceId &&
+            list.labelsVisible &&
+            !list.inputs.some((device) => device.deviceId === micDeviceId)
+          ) {
+            setMicDeviceId('');
+            setMicDeviceLabel('');
+            if (recordPhaseRef.current === 'recording') {
+              const result = await pipelineRef.current?.switchMicrophone('');
+              addRecordWarning(
+                result?.ok
+                  ? 'The selected microphone disconnected. Using the system default.'
+                  : `The selected microphone disconnected. ${result?.error ?? ''}`
+              );
+            }
+          }
+        } catch {
+          // Device refresh is best effort.
+        }
+      }, 350);
+    };
+    media.addEventListener('devicechange', onDeviceChange);
+    return () => {
+      media.removeEventListener('devicechange', onDeviceChange);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [addRecordWarning, micDeviceId]);
+
+  useEffect(() => {
+    if (recordPhase !== 'recording') {
+      setNativeInteractive(true);
+      return;
+    }
+    if (tool !== 'move' || audioPanelOpen || panel) {
+      setNativeInteractive(true);
+      return;
+    }
+    const onMove = (event: MouseEvent) => {
+      const target = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+      const overControl = Boolean(target?.closest('[data-overlay-control]'));
+      const insideSelection = Boolean(
+        selection && pointInRect({ x: event.clientX, y: event.clientY }, selection)
+      );
+      setNativeInteractive(overControl || !insideSelection);
+    };
+    setNativeInteractive(true);
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, [audioPanelOpen, panel, recordPhase, selection, setNativeInteractive, tool]);
+
+  useEffect(() => {
+    return () => {
+      nativeInteractiveRef.current = true;
+      api.capture.setInteractive(true);
+      void pipelineRef.current?.dispose();
+      if (recordPhaseRef.current !== 'idle' || recordResultRef.current) {
+        void api.recording.discard().catch(() => undefined);
+      }
+    };
+  }, []);
 
   if (error && !init) {
     return (
@@ -1203,12 +1768,20 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   const hasSelection = Boolean(selection && selection.width >= 8 && selection.height >= 8);
   const showInline = hasSelection && !selectionDrag && !lassoDrawing;
+  const settingsFormatLabel = `${initial.settings.recording.format.toUpperCase()} · ${AUDIO_SOURCE_LABELS[audioSource]}`;
+  const activeToolLabel = INLINE_TOOLS.find((item) => item.id === tool)?.label ?? 'Tool';
   const RAIL_W = 20;
   const RAIL_H = 322;
-  const RAIL_GAP = 4;
-  const BAR_W = 161;
+  // Leave the animated recording border (drawn 6px outside the crop) visible
+  // between the selection and the tool rail while recording.
+  const RAIL_GAP = recordPhase === 'idle' ? 4 : 12;
+  const BAR_W = 182;
   const BAR_H = 20;
   const BAR_GAP = 4;
+  const RECORDING_DOCK_W = Math.min(430, Math.max(320, viewport.width - 24));
+  const RECORDING_DOCK_H = 52;
+  const AUDIO_PANEL_W = 248;
+  const AUDIO_PANEL_H = 252;
   const SHAPE_W = 60;
   const SHAPE_H = 20;
   // The shape strip sits a full grab radius above the top edge so reaching for
@@ -1221,6 +1794,10 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   let railTop = 0;
   let actionLeft = 0;
   let actionTop = 0;
+  let recordingDockLeft = 8;
+  let recordingDockTop = 8;
+  let audioPanelLeft = 8;
+  let audioPanelTop = 8;
   let shapeBarLeft = 12;
   let shapeBarTop = 12;
   if (selection) {
@@ -1253,6 +1830,34 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       selection.y >= SHAPE_H + SHAPE_GAP + 8
         ? selection.y - SHAPE_H - SHAPE_GAP
         : Math.min(selection.y + SHAPE_GAP, Math.max(0, viewport.height - SHAPE_H));
+
+    recordingDockLeft = clamp(
+      selectionRight - RECORDING_DOCK_W,
+      8,
+      Math.max(8, viewport.width - RECORDING_DOCK_W - 8)
+    );
+    recordingDockTop = selectionBottom + 8;
+    if (recordingDockTop + RECORDING_DOCK_H > viewport.height - 8) {
+      recordingDockTop = selection.y - RECORDING_DOCK_H - 8;
+    }
+    if (recordingDockTop < 8) {
+      recordingDockTop = clamp(
+        selectionBottom - RECORDING_DOCK_H - 8,
+        8,
+        Math.max(8, viewport.height - RECORDING_DOCK_H - 8)
+      );
+    }
+
+    audioPanelLeft = clamp(
+      recordingDockLeft - AUDIO_PANEL_W + 34,
+      8,
+      Math.max(8, viewport.width - AUDIO_PANEL_W - 8)
+    );
+    audioPanelTop =
+      recordingDockTop > viewport.height / 2
+        ? recordingDockTop - AUDIO_PANEL_H - 8
+        : recordingDockTop + RECORDING_DOCK_H + 8;
+    audioPanelTop = clamp(audioPanelTop, 8, Math.max(8, viewport.height - AUDIO_PANEL_H - 8));
   }
 
   const panelLeft = clamp(
@@ -1270,7 +1875,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const isFullscreenTarget = fullscreenTargetId === init.display.id;
 
   return (
-    <div className="capture-overlay" onMouseEnter={() => api.capture.focus()} onContextMenu={(event) => event.preventDefault()}>
+    <div
+      className="capture-overlay"
+      onMouseEnter={() => {
+        if (recordPhase === 'idle') api.capture.focus();
+      }}
+      onContextMenu={(event) => event.preventDefault()}
+    >
       <canvas
         ref={canvasRef}
         className="capture-canvas"
@@ -1289,10 +1900,17 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           eraseSnapshot.current = null;
         }}
         onDoubleClick={() => {
-          if (!selection) selectFull();
+          if (recordPhase === 'idle' && !selection) selectFull();
         }}
         onClick={(event) => {
-          if (tool !== 'text' || !selection || submitting) return;
+          if (
+            (recordPhase !== 'idle' && recordPhase !== 'recording') ||
+            tool !== 'text' ||
+            !selection ||
+            submitting
+          ) {
+            return;
+          }
           const p = { x: clamp(event.clientX, 0, viewport.width), y: clamp(event.clientY, 0, viewport.height) };
           if (!pointInRect(p, selection)) return;
           const point = clampToRect(p, selection);
@@ -1301,20 +1919,22 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         }}
         onContextMenu={(event) => {
           event.preventDefault();
-          if (!selection) cancel();
+          if (recordPhase === 'recording') stopRecordingRef.current();
+          else if (recordPhase === 'idle' && !selection) cancel();
         }}
         onMouseLeave={() => setCursor({ x: -100, y: -100 })}
       />
       <canvas ref={marchCanvasRef} className="capture-march-canvas" aria-hidden="true" />
 
-      {hasFullscreenTarget ? (
+      {hasFullscreenTarget && recordPhase === 'idle' ? (
         <div
           className={`capture-target-frame ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
           aria-hidden="true"
         />
       ) : null}
 
-      <div className="display-picker">
+      {recordPhase === 'idle' ? (
+      <div className="display-picker" data-overlay-control>
         <button
           type="button"
           className={`display-picker-trigger ${screensOpen ? 'is-open' : ''} ${
@@ -1362,8 +1982,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           </div>
         ) : null}
       </div>
+      ) : null}
 
-      {hasFullscreenTarget && !screensOpen ? (
+      {hasFullscreenTarget && !screensOpen && recordPhase === 'idle' ? (
         <div
           className={`capture-target-status ${isFullscreenTarget ? 'is-selected' : 'is-unselected'}`}
           role="status"
@@ -1378,12 +1999,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         </div>
       ) : null}
 
-      {!selectionDrag && !lassoDrawing ? (
+      {!selectionDrag && !lassoDrawing && recordPhase === 'idle' ? (
         <div
           className={`selection-shapebar ${selection ? 'is-attached' : 'is-idle'}`}
           style={selection ? { left: shapeBarLeft, top: shapeBarTop } : undefined}
           role="group"
           aria-label="Selection shape"
+          data-overlay-control
         >
           {SELECTION_MODES.map((mode) => {
             const Icon = mode.icon;
@@ -1415,6 +2037,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         </div>
       ) : null}
 
+      {recordPhase === 'idle' ? (
       <div className="capture-hint">
         {lassoPending ? (
           <>
@@ -1428,7 +2051,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
               {Math.round(selection.width * scaleX)} × {Math.round(selection.height * scaleY)}
             </span>
             <span className="hint-dot" />
-            <span>Drag inside to move · pick a tool to draw</span>
+            <span>Drag to move · Record below · draw beside</span>
             <span className="hint-dot" />
             <span><kbd>Enter</kbd> full editor</span>
             <span className="hint-dot" />
@@ -1452,13 +2075,16 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           </>
         )}
       </div>
+      ) : null}
 
       {showInline && selection ? (
         <>
+          {recordPhase === 'idle' || recordPhase === 'recording' ? (
           <div
             className="inline-rail"
             style={{ left: railLeft, top: railTop }}
             data-markup-count={annotations.length}
+            data-overlay-control
             onClick={() => setLassoPending(false)}
           >
             {INLINE_TOOLS.map((item) => {
@@ -1468,7 +2094,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
                   key={item.id}
                   type="button"
                   className={`inline-tool ${tool === item.id ? 'is-active' : ''}`}
-                  title={`${item.label} (${item.shortcut})`}
+                  title={
+                    recordPhase === 'recording' && item.id === 'move'
+                      ? 'Interact with the app (click-through)'
+                      : item.id === 'blur' && recordPhase === 'recording'
+                        ? 'Pixelate the current live frame'
+                        : `${item.label} (${item.shortcut})`
+                  }
                   aria-label={item.label}
                   aria-pressed={tool === item.id}
                   onClick={() => {
@@ -1511,34 +2143,308 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
               <SlidersHorizontal size={15} />
             </button>
           </div>
+          ) : null}
 
-          <div className="inline-actionbar" style={{ left: actionLeft, top: actionTop }}>
-            <button type="button" className="inline-action" onClick={() => void confirmInline('edit')} disabled={submitting} title="Open the full editor with this crop" aria-label="Edit">
-              <ExternalLink size={16} />
-            </button>
-            <button type="button" className="inline-action" onClick={() => void confirmInline('copy')} disabled={submitting} title="Copy annotated image" aria-label="Copy">
-              <Copy size={16} />
-            </button>
-            <button type="button" className="inline-action" onClick={() => void confirmInline('save')} disabled={submitting} title="Save annotated image" aria-label="Save">
-              <Save size={16} />
-            </button>
-            <button type="button" className="inline-action" onClick={() => void confirmInline('print')} disabled={submitting} title="Print annotated image" aria-label="Print">
-              <Printer size={16} />
-            </button>
-            <div className="inline-action-divider" />
-            <button type="button" className="inline-action" title="Redraw selection (clears markup)" aria-label="Redraw" onClick={redraw}>
-              <RotateCcw size={16} />
-            </button>
-            <button type="button" className="inline-action" title="Use the full screen" aria-label="Full screen" onClick={selectFull}>
-              <Maximize2 size={16} />
-            </button>
-            <button type="button" className="inline-action" title="Cancel capture" aria-label="Close" onClick={cancel}>
-              <X size={17} />
-            </button>
-          </div>
+          {recordPhase === 'idle' && !recordIssue ? (
+            <div className="inline-actionbar" style={{ left: actionLeft, top: actionTop }} data-overlay-control>
+              <button
+                type="button"
+                className="inline-action record"
+                onClick={() => void startRecording()}
+                disabled={submitting}
+                title={`Record selected area (${settingsFormatLabel})`}
+                aria-label="Record"
+              >
+                <CircleDot size={16} />
+              </button>
+              <button
+                type="button"
+                className={`inline-action ${audioPanelOpen ? 'is-active' : ''}`}
+                onClick={toggleAudioPanel}
+                title={`Recording audio: ${AUDIO_SOURCE_LABELS[audioSource]}`}
+                aria-label="Recording audio options"
+              >
+                <Mic size={16} />
+              </button>
+              <div className="inline-action-divider" />
+              <button type="button" className="inline-action" onClick={() => void confirmInline('edit')} disabled={submitting} title="Open the full editor with this crop" aria-label="Edit">
+                <ExternalLink size={16} />
+              </button>
+              <button type="button" className="inline-action" onClick={() => void confirmInline('copy')} disabled={submitting} title="Copy annotated image" aria-label="Copy">
+                <Copy size={16} />
+              </button>
+              <button type="button" className="inline-action" onClick={() => void confirmInline('save')} disabled={submitting} title="Save annotated image" aria-label="Save">
+                <Save size={16} />
+              </button>
+              <button type="button" className="inline-action" onClick={() => void confirmInline('print')} disabled={submitting} title="Print annotated image" aria-label="Print">
+                <Printer size={16} />
+              </button>
+              <div className="inline-action-divider" />
+              <button type="button" className="inline-action" title="Redraw selection (clears markup)" aria-label="Redraw" onClick={redraw}>
+                <RotateCcw size={16} />
+              </button>
+              <button type="button" className="inline-action" title="Use the full screen" aria-label="Full screen" onClick={selectFull}>
+                <Maximize2 size={16} />
+              </button>
+              <button type="button" className="inline-action" title="Cancel capture" aria-label="Close" onClick={cancel}>
+                <X size={17} />
+              </button>
+            </div>
+          ) : null}
 
-          {panel ? (
-            <div className="inline-popover" style={{ left: panelLeft, top: panelTop }}>
+          {recordPhase !== 'idle' || recordIssue ? (
+            <div
+              className={`recording-dock ${recordPhase === 'recording' ? 'is-live' : ''} ${recordPhase === 'ready' ? 'is-ready' : ''} ${recordIssue && recordPhase === 'idle' ? 'is-error' : ''}`}
+              style={{
+                left: recordingDockLeft,
+                top: recordingDockTop,
+                width: RECORDING_DOCK_W
+              }}
+              data-overlay-control
+            >
+              {recordIssue && recordPhase === 'idle' ? (
+                <>
+                  <span className="recording-dock-icon is-error"><AlertTriangle size={16} /></span>
+                  <div className="recording-dock-copy">
+                    <strong>Recording could not start</strong>
+                    <span title={recordIssue.message}>{recordIssue.message}</span>
+                  </div>
+                  <div className="recording-dock-actions">
+                    {recordIssue.permission ? (
+                      <button
+                        type="button"
+                        className="recording-dock-button"
+                        onClick={() => void openRecordingPrivacy(recordIssue.permission!)}
+                      >
+                        OS settings
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="recording-dock-button"
+                      onClick={() => setRecordIssue(null)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </>
+              ) : recordPhase === 'starting' || recordPhase === 'stopping' ? (
+                <>
+                  <span className="recording-dock-icon"><Loader2 size={16} className="spin" /></span>
+                  <div className="recording-dock-copy">
+                    <strong>
+                      {recordPhase === 'starting' ? 'Preparing recording…' : 'Finishing recording…'}
+                    </strong>
+                    <span>
+                      {recordPhase === 'starting'
+                        ? 'The system may ask for screen or microphone access.'
+                        : 'Writing the last frames to disk.'}
+                    </span>
+                  </div>
+                </>
+              ) : recordPhase === 'recording' ? (
+                <>
+                  <span className="recording-dock-dot" />
+                  <div className="recording-dock-copy">
+                    <strong>
+                      Recording <time>{formatRecordingDuration(recordElapsed)}</time>
+                    </strong>
+                    <span className="recording-dock-subline">
+                      {AUDIO_SOURCE_LABELS[audioSource]}
+                      {recordMuted ? ' · Muted' : ''}
+                      {recordWarnings.length
+                        ? ` · ${recordWarnings[recordWarnings.length - 1]}`
+                        : tool === 'move'
+                          ? ' · Hand interacts · pick a tool to draw'
+                          : ` · ${activeToolLabel} active · Hand to interact`}
+                    </span>
+                    <span className="recording-dock-meter" aria-hidden="true">
+                      <i style={{ width: `${Math.round(recordLevel * 100)}%` }} />
+                    </span>
+                  </div>
+                  <div className="recording-dock-actions">
+                    <button
+                      type="button"
+                      className={`recording-dock-icon-button ${audioPanelOpen ? 'is-on' : ''}`}
+                      title="Audio source and microphone"
+                      onClick={toggleAudioPanel}
+                    >
+                      <Mic size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`recording-dock-icon-button ${recordMuted ? 'is-on' : ''}`}
+                      title={recordMuted ? 'Unmute recording audio' : 'Mute recording audio'}
+                      onClick={() => {
+                        setRecordMuted((current) => {
+                          const next = !current;
+                          pipelineRef.current?.setMuted(next);
+                          return next;
+                        });
+                      }}
+                      disabled={audioSource === 'none'}
+                    >
+                      {recordMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="recording-dock-stop"
+                      onClick={() => stopRecordingRef.current()}
+                    >
+                      <Square size={12} fill="currentColor" /> Stop
+                    </button>
+                  </div>
+                </>
+              ) : recordResult ? (
+                <>
+                  <span className="recording-dock-icon is-ready"><Check size={16} /></span>
+                  <div className="recording-dock-copy">
+                    <strong>
+                      Recording ready
+                      <span className="recording-dock-format">
+                        {recordResult.format.toUpperCase()} · {formatRecordingDuration(recordResult.durationMs)} · {formatBytes(recordResult.bytes)}
+                        {' · '}
+                        {recordResult.hasAudio
+                          ? `${AUDIO_SOURCE_LABELS[recordResult.audioSource]}${recordResult.audioActive ? '' : ' (no input)'}`
+                          : 'Video only'}
+                      </span>
+                    </strong>
+                    <span title={recordWarnings.join('\n')}>
+                      {recordIssue?.message ||
+                        recordNotice ||
+                        recordWarnings[recordWarnings.length - 1] ||
+                        (recordSavedPath ? 'Saved to disk.' : 'Download the recording or discard it.')}
+                    </span>
+                  </div>
+                  <div className="recording-dock-actions">
+                    {recordSavedPath ? (
+                      <button
+                        type="button"
+                        className="recording-dock-icon-button"
+                        title="Show saved file"
+                        onClick={() => void api.app.showItemInFolder(recordSavedPath)}
+                      >
+                        <FolderOpen size={14} />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="recording-dock-button"
+                      onClick={() => void discardFinishedRecording()}
+                    >
+                      Discard
+                    </button>
+                    <button
+                      type="button"
+                      className="recording-dock-button primary"
+                      onClick={() => void downloadRecording()}
+                      disabled={recordSaving}
+                    >
+                      {recordSaving ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                      {recordSavedPath ? 'Download again' : `Download ${recordResult.format.toUpperCase()}`}
+                    </button>
+                    <button
+                      type="button"
+                      className="recording-dock-icon-button"
+                      title="Close without keeping the temp file"
+                      onClick={cancel}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
+          {audioPanelOpen ? (
+            <div
+              className="recording-audio-panel"
+              style={{
+                left: audioPanelLeft,
+                top: audioPanelTop,
+                width: AUDIO_PANEL_W,
+                maxHeight: AUDIO_PANEL_H
+              }}
+              data-overlay-control
+            >
+              <div className="recording-audio-head">
+                <Mic size={14} />
+                <strong>Recording audio</strong>
+                <button
+                  type="button"
+                  className="recording-dock-icon-button"
+                  title="Close audio options"
+                  onClick={() => setAudioPanelOpen(false)}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+              <label className="recording-audio-field">
+                <span>Source</span>
+                <select
+                  value={audioSource}
+                  onChange={(event) => setAudioSource(event.target.value as RecordingAudioSource)}
+                  disabled={recordPhase !== 'idle'}
+                >
+                  <option value="none">No audio</option>
+                  <option value="microphone">Microphone</option>
+                  <option value="system" disabled={permissionReport?.systemAudio === 'unsupported'}>
+                    System audio
+                  </option>
+                  <option value="both" disabled={permissionReport?.systemAudio === 'unsupported'}>
+                    Microphone + system audio
+                  </option>
+                </select>
+              </label>
+              <label className="recording-audio-field">
+                <span>Microphone</span>
+                <select
+                  value={micDeviceId}
+                  onChange={(event) => chooseMicDevice(event.target.value)}
+                  disabled={
+                    (audioSource !== 'microphone' && audioSource !== 'both') ||
+                    recordPhase === 'starting' ||
+                    recordPhase === 'stopping' ||
+                    recordPhase === 'ready'
+                  }
+                >
+                  <option value="">System default</option>
+                  {(devices?.inputs ?? [])
+                    .filter((device) => device.deviceId !== 'default')
+                    .map((device) => (
+                      <option key={device.deviceId} value={device.deviceId}>{device.label}</option>
+                    ))}
+                </select>
+              </label>
+              {devicesLoading ? (
+                <span className="recording-audio-status"><Loader2 size={12} className="spin" /> Looking for audio devices…</span>
+              ) : devices && !devices.labelsVisible && (audioSource === 'microphone' || audioSource === 'both') ? (
+                <button type="button" className="recording-audio-allow" onClick={allowAudioDevices}>
+                  <Mic size={12} /> Allow microphone and list devices
+                </button>
+              ) : null}
+              {deviceError ? (
+                <span className="recording-audio-error"><AlertTriangle size={12} /> {deviceError}</span>
+              ) : null}
+              {permissionReport?.microphone === 'denied' ? (
+                <button
+                  type="button"
+                  className="recording-audio-allow"
+                  onClick={() => void openRecordingPrivacy('microphone')}
+                >
+                  Microphone blocked · open OS settings
+                </button>
+              ) : null}
+              <span className="recording-audio-note">
+                {permissionReport?.systemAudioNote ??
+                  'Hand interacts with the app below. Pick a drawing tool to annotate while recording.'}
+              </span>
+            </div>
+          ) : null}
+
+          {panel && (recordPhase === 'idle' || recordPhase === 'recording') ? (
+            <div className="inline-popover" style={{ left: panelLeft, top: panelTop }} data-overlay-control>
               <div className="inline-popover-head">
                 {panel === 'color' ? <Palette size={14} /> : <SlidersHorizontal size={14} />}
                 <button type="button" className="inline-icon" onClick={() => setPanel(null)} title="Close panel" aria-label="Close panel">
@@ -1589,6 +2495,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           {textEditor ? (
             <textarea
               className="inline-text-editor"
+              data-overlay-control
               value={textEditor.value}
               onChange={(event) => setTextEditor({ ...textEditor, value: event.target.value })}
               onBlur={commitText}

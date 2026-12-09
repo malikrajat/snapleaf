@@ -8,11 +8,18 @@ main process                      preload                 renderer
 tray / shortcuts                  contextBridge           Home
 settings store                    typed IPC API           Overlay picker
 capture service  ───────────────►                         Editor canvas
-library (captures + uploads)                              Gallery
-local HTTP server                                         Settings
-custom snapleaf:// protocol                               Share page
-print / save / clipboard
+recording service (lazy chunk)                            Gallery
+library (captures + uploads)                              Settings
+local HTTP server                                         Share page
+custom snapleaf:// protocol                               Recording runs inside
+print / save / clipboard                                  the capture overlay
 ```
+
+Recording is not a route or a second window. The main-process
+`RecordingService` and the renderer `RecordingPipeline`/device modules are
+imported dynamically only when Record or the audio menu is used. Screenshot,
+editor, gallery and settings routes never download the recorder or audio mixer.
+See [RECORDING.md](RECORDING.md).
 
 ## Capture flow
 
@@ -64,6 +71,25 @@ such as Win+Shift+S are reserved before application hotkeys are dispatched and c
 registered by Electron; Snapleaf reports a registration error for those and asks the user
 to choose another combination.
 
+## Recording flow
+
+Recording uses the capture overlay that is already open. The overlay window is
+transparent; while recording, Snapleaf clears the selection rectangle in the
+canvas so the real desktop shows through, hides the marching border and handles,
+and keeps painting annotations into that live hole. The inline rail remains
+available, and the Hand tool toggles native click-through so the demonstrated
+app can be used without the overlay stealing input.
+
+A dynamic `RecordingPipeline` in the overlay calls `getDisplayMedia` (served the
+chosen display by `setDisplayMediaRequestHandler`), crops the selection on a
+canvas at real DPI, and mixes microphone/loopback audio through WebAudio.
+MediaRecorder chunks are appended to a temp file once per second. The in-overlay
+dock changes from Record to the live timer/Stop controls; after Stop it shows
+Download, Discard and Close. There is no preview window and no `snapleaf://`
+recording route. Other displays' frozen overlays are hidden while one display
+records. Permissions are read lazily and requested only on Record. See
+[RECORDING.md](RECORDING.md).
+
 ## Editor flow
 
 The editor loads images as **data URLs** via IPC, not through the custom protocol, so the
@@ -101,6 +127,7 @@ built from the release feed or the bundled `CHANGELOG.md`. See
   library.json       capture and upload metadata
   system-hotkeys.json remembered pre-takeover Print Screen setting
   captures\          editor/imported images
+  recordings\        temporary recording chunks, deleted after save/discard
   uploads\           shared images
   logs\              local log
 ```

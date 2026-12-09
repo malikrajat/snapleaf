@@ -1,0 +1,594 @@
+import {
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  screen,
+  session,
+  shell,
+  systemPreferences,
+  webContents as electronWebContents
+} from 'electron';
+import { once } from 'node:events';
+import {
+  copyFileSync,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  type WriteStream
+} from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import type {
+  MediaPermissionState,
+  RecordingFinishRequest,
+  RecordingFormat,
+  RecordingPermissionKind,
+  RecordingPermissionReport,
+  RecordingRegion,
+  RecordingResult,
+  RecordingStartRequest,
+  RecordingStarted,
+  RecordingSystemAudioSupport
+} from '../shared/recording';
+import {
+  isValidRecordingRegion,
+  recordingExtension,
+  recordingFormatForMime
+} from '../shared/recording';
+import { formatFilename } from '../shared/format';
+import type { SettingsStore } from './settings-store';
+import { appPaths } from './paths';
+import { log } from './logger';
+
+type Platform = 'win32' | 'darwin' | 'linux' | 'other';
+
+interface RecordingServiceDeps {
+  settings: SettingsStore;
+}
+
+interface ActiveRecording {
+  id: string;
+  ownerWebContentsId: number;
+  region: RecordingRegion;
+  filePath: string;
+  fileName: string;
+  stream: WriteStream;
+  bytes: number;
+  phase: 'starting' | 'recording' | 'finished';
+  mimeType: string;
+  width: number;
+  height: number;
+  fps: 30 | 60;
+  audioSource: RecordingStartRequest['audioSource'];
+  durationMs: number;
+  hasAudio: boolean;
+  audioActive: boolean;
+  format: RecordingFormat;
+  savedPath?: string;
+  finishing: boolean;
+}
+
+function platformName(): Platform {
+  if (process.platform === 'win32') return 'win32';
+  if (process.platform === 'darwin') return 'darwin';
+  if (process.platform === 'linux') return 'linux';
+  return 'other';
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function readPermission(type: 'microphone' | 'screen'): MediaPermissionState {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') return 'unknown';
+  try {
+    return systemPreferences.getMediaAccessStatus(type);
+  } catch (error) {
+    log.warn('Could not read media access status', { type, error: String(error) });
+    return 'unknown';
+  }
+}
+
+function systemAudioSupport(): RecordingSystemAudioSupport {
+  if (process.platform === 'win32') return 'supported';
+  if (process.platform === 'darwin') {
+    const [majorRaw, minorRaw] = process.getSystemVersion().split('.');
+    const major = Number(majorRaw ?? '0');
+    const minor = Number(minorRaw ?? '0');
+    return major > 14 || (major === 14 && minor >= 2) ? 'supported' : 'limited';
+  }
+  if (process.platform === 'linux') return 'limited';
+  return 'unsupported';
+}
+
+function permissionGuidance(): Pick<
+  RecordingPermissionReport,
+  'microphoneNote' | 'screenNote' | 'systemAudioNote'
+> {
+  const platform = platformName();
+  if (platform === 'win32') {
+    return {
+      microphoneNote:
+        'Windows asks the first time Snapleaf uses your microphone. If it was blocked, re-enable it in Settings › Privacy & security › Microphone.',
+      screenNote:
+        'Windows does not require a per-app screen recording permission. Snapleaf records only the selected area.',
+      systemAudioNote:
+        'Windows system audio is captured through WASAPI loopback and may include every sound playing on the default output device.'
+    };
+  }
+  if (platform === 'darwin') {
+    return {
+      microphoneNote:
+        'macOS asks the first time Snapleaf uses your microphone. If it was denied, enable Snapleaf in System Settings › Privacy & Security › Microphone.',
+      screenNote:
+        'macOS requires Screen Recording permission. Enable Snapleaf in System Settings › Privacy & Security › Screen Recording, then relaunch if macOS asks.',
+      systemAudioNote:
+        'System audio uses ScreenCaptureKit loopback on macOS 14.2+. Conference speakers should be selected as the microphone input to avoid echo.'
+    };
+  }
+  if (platform === 'linux') {
+    return {
+      microphoneNote:
+        'Linux audio access is managed by PulseAudio or PipeWire. If capture fails, check that Snapleaf can access the input in your sound settings.',
+      screenNote:
+        'On Wayland, screen capture goes through the XDG desktop portal and PipeWire. Your desktop may show a source picker the first time.',
+      systemAudioNote:
+        'Linux system audio needs an exposed monitor source (PulseAudio/PipeWire). Pick a “Monitor of …” input if your desktop provides one.'
+    };
+  }
+  return {
+    microphoneNote: 'Microphone access is controlled by your operating system.',
+    screenNote: 'Screen capture behaviour depends on your platform.',
+    systemAudioNote: 'System audio capture is not supported on this platform.'
+  };
+}
+
+function settingsUrl(kind: RecordingPermissionKind): string | null {
+  const platform = platformName();
+  if (platform === 'win32') {
+    if (kind === 'microphone') return 'ms-settings:privacy-microphone';
+    if (kind === 'system-audio') return 'ms-settings:sound';
+    return 'ms-settings:privacy';
+  }
+  if (platform === 'darwin') {
+    if (kind === 'microphone') {
+      return 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone';
+    }
+    if (kind === 'system-audio') {
+      return 'x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture';
+    }
+    return 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture';
+  }
+  return null;
+}
+
+/**
+ * Owns only the recording session and temp file. There are no recorder windows:
+ * the renderer running inside the existing capture overlay starts the display
+ * stream, encodes it, and displays the record/stop/download controls.
+ */
+export class RecordingService {
+  private session: ActiveRecording | null = null;
+  /** Overlay windows that may probe the microphone before a recording starts. */
+  private mediaPermissionIds = new Set<number>();
+
+  constructor(private readonly deps: RecordingServiceDeps) {
+    this.installPermissionHandlers();
+  }
+
+  isActive(): boolean {
+    return this.session !== null;
+  }
+
+  isRecording(): boolean {
+    return this.session?.phase === 'recording' || this.session?.phase === 'starting';
+  }
+
+  permissions(): RecordingPermissionReport {
+    return {
+      platform: platformName(),
+      microphone: readPermission('microphone'),
+      screen: readPermission('screen'),
+      systemAudio: systemAudioSupport(),
+      ...permissionGuidance()
+    };
+  }
+
+  async requestMicrophoneAccess(senderId?: number): Promise<MediaPermissionState> {
+    // The in-overlay audio menu probes getUserMedia before a session exists so
+    // device labels can be listed. Allow audio media for the requesting window
+    // only; screen capture still needs an active recording owner.
+    if (senderId !== undefined) this.mediaPermissionIds.add(senderId);
+    if (process.platform !== 'darwin') return readPermission('microphone');
+    const current = readPermission('microphone');
+    if (current === 'granted' || current === 'restricted') return current;
+    if (current === 'denied') return current;
+    try {
+      await systemPreferences.askForMediaAccess('microphone');
+    } catch (error) {
+      log.warn('Microphone permission prompt failed', { error: String(error) });
+    }
+    return readPermission('microphone');
+  }
+
+  markPermission(kind: 'microphone' | 'screen', granted: boolean): void {
+    if (kind !== 'microphone' && kind !== 'screen') throw new Error('Unknown permission');
+    const current = this.deps.settings.get();
+    const key = kind === 'microphone' ? 'micPermissionGranted' : 'screenPermissionGranted';
+    if (current.recording[key] === granted) return;
+    this.deps.settings.update({
+      ...current,
+      recording: { ...current.recording, [key]: granted }
+    });
+  }
+
+  async openPrivacySettings(kind: RecordingPermissionKind): Promise<boolean> {
+    const url = settingsUrl(kind);
+    if (!url) return false;
+    try {
+      await shell.openExternal(url);
+      return true;
+    } catch (error) {
+      log.warn('Could not open OS privacy settings', { kind, error: String(error) });
+      return false;
+    }
+  }
+
+  async begin(senderId: number, request: RecordingStartRequest): Promise<RecordingStarted> {
+    if (this.session) throw new Error('A recording is already active');
+    if (!request || typeof request !== 'object') throw new Error('Invalid recording request');
+    if (request.format !== 'mp4' && request.format !== 'webm') {
+      throw new Error('Invalid recording format');
+    }
+    if (request.fps !== 30 && request.fps !== 60) throw new Error('Invalid frame rate');
+    if (!['none', 'microphone', 'system', 'both'].includes(request.audioSource)) {
+      throw new Error('Invalid audio source');
+    }
+
+    const display = screen.getAllDisplays().find((item) => item.id === request.region.displayId);
+    if (!display) throw new Error('The selected display is no longer available');
+    const width = Math.min(
+      display.bounds.width,
+      Math.max(32, Math.round(Number(request.region.width) || 0))
+    );
+    const height = Math.min(
+      display.bounds.height,
+      Math.max(32, Math.round(Number(request.region.height) || 0))
+    );
+    if (!isValidRecordingRegion({ width, height })) throw new Error('Choose a larger recording area');
+    const region: RecordingRegion = {
+      displayId: display.id,
+      displayLabel: display.label || request.region.displayLabel || 'Display',
+      scaleFactor: display.scaleFactor,
+      x: clamp(Math.round(Number(request.region.x) || 0), 0, Math.max(0, display.bounds.width - width)),
+      y: clamp(Math.round(Number(request.region.y) || 0), 0, Math.max(0, display.bounds.height - height)),
+      width,
+      height
+    };
+
+    const id = `rec_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
+    const tempPath = join(appPaths().recordings, `${id}.part`);
+    mkdirSync(appPaths().recordings, { recursive: true });
+    const stream = createWriteStream(tempPath, { flags: 'w' });
+    stream.on('error', (error) => {
+      log.error('Recording file write failed', { error: String(error) });
+    });
+    this.session = {
+      id,
+      ownerWebContentsId: senderId,
+      region,
+      filePath: tempPath,
+      fileName: `${id}.${request.format}`,
+      stream,
+      bytes: 0,
+      phase: 'starting',
+      mimeType: '',
+      width: 0,
+      height: 0,
+      fps: request.fps,
+      audioSource: request.audioSource,
+      durationMs: 0,
+      hasAudio: false,
+      audioActive: false,
+      format: request.format,
+      finishing: false
+    };
+
+    // Remember the last physical microphone and, when the user asked Snapleaf
+    // to keep selections, the region this recording used. Format/quality/audio
+    // source remain the Capture settings defaults.
+    const current = this.deps.settings.get();
+    const keepsSelection = current.capture.keepSelection;
+    const lastRegion = keepsSelection
+      ? {
+          displayId: region.displayId,
+          x: region.x,
+          y: region.y,
+          width: region.width,
+          height: region.height
+        }
+      : current.capture.lastRegion;
+    if (
+      current.recording.micDeviceId !== request.microphoneId ||
+      current.recording.micDeviceLabel !== request.microphoneLabel ||
+      (keepsSelection &&
+        (current.capture.lastRegion?.displayId !== region.displayId ||
+          current.capture.lastRegion?.x !== region.x ||
+          current.capture.lastRegion?.y !== region.y ||
+          current.capture.lastRegion?.width !== region.width ||
+          current.capture.lastRegion?.height !== region.height))
+    ) {
+      this.deps.settings.update({
+        ...current,
+        capture: { ...current.capture, lastRegion },
+        recording: {
+          ...current.recording,
+          micDeviceId: request.microphoneId,
+          micDeviceLabel: request.microphoneLabel
+        }
+      });
+    }
+
+    log.info('Recording started from capture overlay', {
+      id,
+      region,
+      format: request.format,
+      audio: request.audioSource
+    });
+    return { id };
+  }
+
+  async appendChunk(senderId: number, chunk: unknown): Promise<void> {
+    const record = this.session;
+    if (!record || record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (record.phase === 'finished') throw new Error('Recording is not accepting data');
+    let buffer: Buffer | null = null;
+    if (chunk instanceof ArrayBuffer) buffer = Buffer.from(chunk);
+    else if (ArrayBuffer.isView(chunk)) {
+      buffer = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    }
+    if (!buffer || buffer.byteLength === 0) return;
+    if (buffer.byteLength > 64 * 1024 * 1024) throw new Error('Recording chunk is too large');
+    await new Promise<void>((resolve, reject) => {
+      record.stream.write(buffer!, (error) => (error ? reject(error) : resolve()));
+    });
+    record.bytes += buffer.byteLength;
+    if (record.phase === 'starting') record.phase = 'recording';
+  }
+
+  async finish(senderId: number, request: RecordingFinishRequest): Promise<RecordingResult> {
+    const record = this.session;
+    if (!record || record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (record.phase === 'finished') return this.toResult(record);
+    if (record.finishing) throw new Error('The recording is already being finished');
+    if (request.format !== 'mp4' && request.format !== 'webm') {
+      throw new Error('Invalid recording format');
+    }
+    if (!/^video\/(mp4|webm)(;|$)/i.test(request.mimeType)) {
+      throw new Error('Invalid recording codec');
+    }
+    if (recordingFormatForMime(request.mimeType) !== request.format) {
+      throw new Error('Recording format does not match the codec');
+    }
+    record.finishing = true;
+    await this.endStream(record);
+
+    let bytes = record.bytes;
+    try {
+      bytes = statSync(record.filePath).size;
+    } catch {
+      // Keep the accumulated count when stat fails.
+    }
+    const format = recordingFormatForMime(request.mimeType);
+    const finalName = `${record.id}.${recordingExtension(format)}`;
+    const finalPath = join(appPaths().recordings, finalName);
+    try {
+      if (record.filePath !== finalPath) renameSync(record.filePath, finalPath);
+      record.filePath = finalPath;
+      record.fileName = finalName;
+    } catch (error) {
+      log.warn('Could not rename the temporary recording', { error: String(error) });
+    }
+
+    record.phase = 'finished';
+    record.format = format;
+    record.mimeType = request.mimeType;
+    record.width = Math.max(2, Math.round(Number(request.width) || record.region.width));
+    record.height = Math.max(2, Math.round(Number(request.height) || record.region.height));
+    record.durationMs = Math.max(0, Math.round(Number(request.durationMs) || 0));
+    record.fps = request.fps === 60 ? 60 : 30;
+    record.hasAudio = Boolean(request.hasAudio);
+    record.audioActive = Boolean(request.audioActive);
+    record.bytes = bytes;
+    record.finishing = false;
+
+    const current = this.deps.settings.get();
+    if (!current.recording.screenPermissionGranted) {
+      this.deps.settings.update({
+        ...current,
+        recording: { ...current.recording, screenPermissionGranted: true }
+      });
+    }
+    log.info('Recording finished', {
+      id: record.id,
+      bytes,
+      width: record.width,
+      height: record.height,
+      durationMs: record.durationMs,
+      format: record.format,
+      audio: record.hasAudio
+    });
+    return this.toResult(record);
+  }
+
+  async save(senderId: number): Promise<{ canceled: boolean; path?: string }> {
+    const record = this.session;
+    if (!record || record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (record.phase !== 'finished') throw new Error('There is no finished recording to save');
+    const settings = this.deps.settings.get();
+    const directory = settings.recording.directory || appPaths().defaultRecordingDir;
+    mkdirSync(directory, { recursive: true });
+    const base = formatFilename(settings.save.filenamePattern);
+    const ext = recordingExtension(record.format);
+    let candidate = join(directory, `${base}.${ext}`);
+    let counter = 2;
+    while (existsSync(candidate) && counter < 10000) {
+      candidate = join(directory, `${base} (${counter}).${ext}`);
+      counter += 1;
+    }
+    const contents = electronWebContents.fromId(record.ownerWebContentsId);
+    const owner = contents ? BrowserWindow.fromWebContents(contents) : null;
+    const options = {
+      title: 'Save recording',
+      defaultPath: record.savedPath ?? candidate,
+      filters:
+        record.format === 'mp4'
+          ? [{ name: 'MP4 video', extensions: ['mp4'] }]
+          : [{ name: 'WebM video', extensions: ['webm'] }]
+    };
+    const result = owner
+      ? await dialog.showSaveDialog(owner, options)
+      : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return { canceled: true };
+    copyFileSync(record.filePath, result.filePath);
+    record.savedPath = result.filePath;
+    log.info('Recording saved', { path: result.filePath, bytes: record.bytes });
+    return { canceled: false, path: result.filePath };
+  }
+
+  async discard(senderId?: number): Promise<void> {
+    const record = this.session;
+    if (senderId !== undefined && record && record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (!record) return;
+    await this.endStream(record);
+    if (existsSync(record.filePath)) {
+      try {
+        unlinkSync(record.filePath);
+      } catch (error) {
+        log.warn('Could not remove temporary recording', { error: String(error) });
+      }
+    }
+    this.session = null;
+    log.info('Recording discarded');
+  }
+
+  dispose(): void {
+    const record = this.session;
+    if (!record) return;
+    try {
+      record.stream.end();
+      if (existsSync(record.filePath)) unlinkSync(record.filePath);
+    } catch {
+      // Best effort during quit.
+    }
+    this.session = null;
+  }
+
+  private async endStream(record: ActiveRecording): Promise<void> {
+    if (!record.stream.writableEnded && !record.stream.destroyed) {
+      record.stream.end();
+      try {
+        await once(record.stream, 'finish');
+      } catch (error) {
+        log.warn('Recording stream did not finish cleanly', { error: String(error) });
+      }
+    }
+  }
+
+  private toResult(record: ActiveRecording): RecordingResult {
+    return {
+      id: record.id,
+      format: record.format,
+      mimeType: record.mimeType,
+      fileName: record.fileName,
+      bytes: record.bytes,
+      width: record.width,
+      height: record.height,
+      fps: record.fps,
+      durationMs: record.durationMs,
+      hasAudio: record.hasAudio,
+      audioActive: record.audioActive,
+      audioSource: record.audioSource,
+      savedPath: record.savedPath
+    };
+  }
+
+  private installPermissionHandlers(): void {
+    const ses = session.defaultSession;
+    const allowedAudio = (contentsId: number | null | undefined) =>
+      Boolean(
+        contentsId &&
+          (contentsId === this.session?.ownerWebContentsId ||
+            this.mediaPermissionIds.has(contentsId))
+      );
+    const allowedCapture = (contentsId: number | null | undefined) =>
+      Boolean(this.session && contentsId === this.session.ownerWebContentsId);
+
+    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (permission === 'display-capture') return callback(allowedCapture(contents?.id));
+      if (permission === 'media') {
+        if (!allowedAudio(contents?.id)) return callback(false);
+        const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+        return callback(mediaTypes.length > 0 && mediaTypes.every((type) => type === 'audio'));
+      }
+      callback(false);
+    });
+    ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
+      if (permission === 'display-capture') return allowedCapture(contents?.id);
+      if (permission === 'media') return details.mediaType === 'audio' && allowedAudio(contents?.id);
+      return false;
+    });
+    ses.setDisplayMediaRequestHandler(
+      (request, callback) => {
+        void this.handleDisplayMediaRequest(request)
+          .then((streams) => callback(streams))
+          .catch((error) => {
+            log.warn('Display media request failed', { error: String(error) });
+            callback(null);
+          });
+      },
+      { useSystemPicker: false }
+    );
+  }
+
+  private async handleDisplayMediaRequest(
+    request: Electron.DisplayMediaRequestHandlerHandlerRequest
+  ): Promise<Electron.Streams | null> {
+    const record = this.session;
+    if (!record) return null;
+    const frameMatches =
+      request.frame &&
+      request.frame.frameTreeNodeId ===
+        electronWebContents.fromId(record.ownerWebContentsId)?.mainFrame.frameTreeNodeId;
+    if (!frameMatches) return null;
+    const display =
+      screen.getAllDisplays().find((item) => item.id === record.region.displayId) ??
+      screen.getPrimaryDisplay();
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1, height: 1 },
+      fetchWindowIcons: false
+    });
+    const source =
+      sources.find((item) => item.display_id === String(display.id)) ??
+      sources.find((item) => item.name === display.label) ??
+      sources[0];
+    if (!source) return null;
+    const loopback = request.audioRequested && systemAudioSupport() !== 'unsupported';
+    return {
+      video: source,
+      ...(loopback ? { audio: 'loopback' as const } : {})
+    };
+  }
+}

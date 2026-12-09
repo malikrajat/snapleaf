@@ -17,6 +17,7 @@ import { UpdateService } from './updates';
 import { registerIpc } from './ipc';
 import { registerPrivilegedSchemes, registerSnapleafProtocol } from './protocol';
 import { log } from './logger';
+import type { RecordingService } from './recording';
 
 app.setName('Snapleaf');
 // Keep dev/preview shortcuts from claiming the installed app's identity. A stray
@@ -37,6 +38,8 @@ if (!gotLock) {
   let laser: LaserService | null = null;
   let systemHotkeys: SystemHotkeyManager | null = null;
   let tray: TrayManager | null = null;
+  let recording: RecordingService | null = null;
+  let loadingRecording: Promise<RecordingService> | null = null;
   let quitting = false;
 
   const iconPath = app.isPackaged
@@ -116,6 +119,32 @@ if (!gotLock) {
     libraryStore.on('changed', () => broadcast(IPC.libraryChanged, {}));
     const captureService = new CaptureService(windowManager, settingsStore, libraryStore, iconPath);
     capture = captureService;
+    // Region recording is code-split and instantiated on demand. Starting the
+    // app, taking a screenshot or opening Settings never loads this module and
+    // never asks for the microphone or screen.
+    const loadRecording = async (): Promise<RecordingService> => {
+      if (recording) return recording;
+      if (!loadingRecording) {
+        loadingRecording = import('./recording')
+          .then(({ RecordingService }) => {
+            recording = new RecordingService({ settings: settingsStore });
+            return recording;
+          })
+          .catch((error) => {
+            loadingRecording = null;
+            throw error;
+          });
+      }
+      return loadingRecording;
+    };
+    const recordingActive = () => recording?.isActive() ?? false;
+    const guardRecording = (action: () => void) => {
+      if (recordingActive()) {
+        log.info('Ignored screenshot shortcut while recording');
+        return;
+      }
+      action();
+    };
     const systemHotkeyManager = new SystemHotkeyManager();
     systemHotkeys = systemHotkeyManager;
     const updateService = new UpdateService({
@@ -129,8 +158,8 @@ if (!gotLock) {
       settingsStore,
       {
         capture: () => void captureService.startRegion(),
-        fullscreenSave: () => void captureService.startFullscreen('save'),
-        quickCopy: () => void captureService.startFullscreen('copy')
+        fullscreenSave: () => guardRecording(() => void captureService.startFullscreen('save')),
+        quickCopy: () => guardRecording(() => void captureService.startFullscreen('copy'))
       },
       (statuses) => {
         tray?.refresh(statuses);
@@ -154,6 +183,8 @@ if (!gotLock) {
         laserService.suspend();
         hotkeyManager.suspend();
       },
+      getRecording: loadRecording,
+      isRecordingActive: recordingActive,
       resumeHotkeys: () => {
         laserService.resume();
         const state = systemHotkeyManager.sync(settingsStore.get());
@@ -170,7 +201,7 @@ if (!gotLock) {
 
     const trayManager = new TrayManager(windowIconPath, windowManager, settingsStore, {
       startRegion: () => void captureService.startRegion(),
-      startFullscreen: (action) => void captureService.startFullscreen(action),
+      startFullscreen: (action) => guardRecording(() => void captureService.startFullscreen(action)),
       openGallery: () => windowManager.showGallery(),
       openSettings: () => windowManager.showSettings(),
       quit: () => app.quit()
@@ -272,6 +303,7 @@ if (!gotLock) {
     if (quitting) return;
     quitting = true;
     try {
+      recording?.dispose();
       capture?.dispose();
       hotkeys?.dispose();
       laser?.dispose();

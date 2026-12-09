@@ -14,6 +14,15 @@ import type {
   UpdateProgress,
 } from '../shared/types';
 import type { Settings } from '../shared/settings';
+import type {
+  MediaPermissionState,
+  RecordingFinishRequest,
+  RecordingPermissionKind,
+  RecordingPermissionReport,
+  RecordingResult,
+  RecordingStartRequest,
+  RecordingStarted
+} from '../shared/recording';
 import { IPC } from '../shared/types';
 
 function on<T>(channel: string, callback: (payload: T) => void): () => void {
@@ -60,7 +69,9 @@ const api: SnapleafApi = {
     overlayReady: () => ipcRenderer.invoke(IPC.captureOverlayReady),
     confirm: (payload: OverlayConfirm) => ipcRenderer.invoke(IPC.captureConfirm, payload),
     cancel: () => ipcRenderer.invoke(IPC.captureCancel),
-    focus: () => void ipcRenderer.invoke(IPC.captureFocus)
+    focus: () => void ipcRenderer.invoke(IPC.captureFocus),
+    setInteractive: (interactive: boolean) => void ipcRenderer.invoke(IPC.captureInteractive, interactive),
+    setRecordingMode: (active: boolean) => void ipcRenderer.invoke(IPC.captureRecordingMode, active)
   },
   editor: {
     getCapture: (id: string) => ipcRenderer.invoke(IPC.editorGetCapture, id),
@@ -106,6 +117,21 @@ const api: SnapleafApi = {
   },
   laser: {
     onEvent: (callback: (event: LaserEvent) => void) => on(IPC.laserEvent, callback)
+  },
+  recording: {
+    permissions: () => ipcRenderer.invoke(IPC.recordingPermissions),
+    requestMicrophoneAccess: () => ipcRenderer.invoke(IPC.recordingRequestMicrophone),
+    markPermission: (kind: 'microphone' | 'screen', granted: boolean) =>
+      ipcRenderer.invoke(IPC.recordingMarkPermission, kind, granted),
+    openPrivacySettings: (kind: RecordingPermissionKind) =>
+      ipcRenderer.invoke(IPC.recordingOpenSettings, kind),
+    begin: (request: RecordingStartRequest): Promise<RecordingStarted> =>
+      ipcRenderer.invoke(IPC.recordingBegin, request),
+    appendChunk: (chunk: ArrayBuffer) => ipcRenderer.invoke(IPC.recordingChunk, chunk),
+    finish: (request: RecordingFinishRequest): Promise<RecordingResult> =>
+      ipcRenderer.invoke(IPC.recordingFinish, request),
+    save: () => ipcRenderer.invoke(IPC.recordingSave),
+    discard: () => ipcRenderer.invoke(IPC.recordingDiscard)
   },
   debug: {
     captureWindow: (path: string) => ipcRenderer.invoke(IPC.debugCaptureWindow, path)

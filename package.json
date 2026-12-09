@@ -1,7 +1,7 @@
 {
   "name": "snapleaf",
   "version": "3.0.0",
-  "description": "Fast, local-first screenshot capture, annotation, and sharing.",
+  "description": "Fast, local-first screenshot and screen recording with annotation and sharing.",
   "main": "./out/main/index.js",
   "author": {
     "name": "Rajat Malik",
@@ -81,6 +81,11 @@
       "mergeASARs": true,
       "x64ArchFiles": "**/uiohook-napi/prebuilds/**/*.node",
       "artifactName": "Snapleaf-${version}-${arch}.${ext}",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Snapleaf uses the microphone only for the screen recording you start.",
+        "NSAudioCaptureUsageDescription": "Snapleaf can include system audio in the screen recording you start.",
+        "NSScreenCaptureUsageDescription": "Snapleaf records only the region you select on screen."
+      },
       "files": [
         "!**/node_modules/node-screenshots/**",
         "!**/node_modules/node-screenshots-*/**"
@@ -136,6 +141,7 @@
   "keywords": [
     "screenshot",
     "snipping",
+    "screen-recording",
     "annotation",
     "electron",
     "windows",

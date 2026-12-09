@@ -2,9 +2,11 @@
 
 **Capture. Mark it. Keep it.**
 
-Snapleaf is a local-first screenshot studio for Windows. It recreates the workflow people
-know from classic screenshot tools — press a hotkey, drag a region, annotate, then copy,
-save — with a clearer editor, a built-in gallery, and no account requirement.
+Snapleaf is a local-first screenshot and screen-recording studio for Windows. It recreates
+the workflow people know from classic screenshot tools — press a hotkey, drag a region,
+annotate, then copy, save — with a clearer editor, a built-in gallery, and no account
+requirement. It also records a screen region with microphone/system audio, live drawing,
+and MP4 or WebM download.
 
 ![Snapleaf icon](resources/icon.png)
 
@@ -22,6 +24,10 @@ save — with a clearer editor, a built-in gallery, and no account requirement.
    or pixelate — right on the capture.
 3. Click **Copy**, **Save**, or **Print** when you are done, or **Edit** to open the full
    editor for crop, zoom, and more markup.
+4. Need a walkthrough instead? Drag a region, then click **Record** in the same action bar.
+   The area stays live while the existing annotation tools remain available; the Hand tool
+   lets you operate the app underneath. Press **Stop** and use the **Download** button that
+   appears in the same overlay. No extra recorder window or preview page opens.
 
 ## Two ways to edit
 
@@ -46,6 +52,13 @@ Neither workflow requires saving first. Both write the same final image.
 ## Features
 
 - **Capture** a region, a full display, an existing image, or import from disk.
+- **Record a screen region inside the existing capture overlay**: draw a box, press Record
+  in the same action bar, keep using the existing pen/line/arrow/box/text/eraser tools,
+  switch the Hand tool to operate the app underneath, and Stop to reveal Download in the
+  same overlay. MP4 by default (WebM fallback), microphone/system audio, conference-device
+  switching and mute. No separate recorder window or preview screen. The recorder and audio
+  mixer are lazy-loaded, and microphone access is requested only when you press Record or open
+  the audio menu. See [docs/RECORDING.md](docs/RECORDING.md).
 - **Annotate inline**, while the selector is still on screen: pen, line, arrow, rectangle,
   ellipse, marker, text, auto-numbered steps, pixelate, an individual-annotation eraser,
   color, size, undo/redo, resize handles, and
@@ -363,7 +376,7 @@ installed copy.
 | ------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **deepwork**  | Cross-platform productivity application for focus sessions and deep work tracking | [![Website](https://img.shields.io/badge/Website-deepwork.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://deepwork.rajatmalik.dev/) [![Web App](https://img.shields.io/badge/Web_App-app.deepwork.rajatmalik.dev-success?logo=googlechrome&logoColor=white)](https://app.deepwork.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/deepwork/releases) |
 | **JsSandbox** | Free, open-source desktop JavaScript playground that runs your code as you type. Node.js, sandboxed browser and hybrid runtimes, TypeScript/JSX, in-app npm and optional bring-your-own-key AI. No account, no telemetry. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows-success?logo=windows&logoColor=white)](https://jsandbox.rajatmalik.dev/download.html) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/JsSandbox) |
-| **Snapleaf** | Local-first screenshot studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, then copy, save or share via a local QR link. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
+| **Snapleaf** | Local-first screenshot and screen-recording studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, record the selected area with live speech and drawing from the same overlay, then copy, save, download MP4/WebM or share via a local QR link. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
 | **HabitPilot** | Local-first health and habit tracking with consent-gated AI — Tauri v2 desktop app + React/PWA, on-device webcam chew counting, deterministic analytics, and a Fastify AI gateway | [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/HabitPilot-main/releases) |
 ---
 
@@ -422,7 +435,7 @@ installed copy.
 | **canvas.rajatmalik.dev** | **Canvas Studio** — "Your words, art-directed." | [![Website](https://img.shields.io/badge/Website-canvas.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://canvas.rajatmalik.dev/) |
 | **checkrolefit.rajatmalik.dev** | **Role Fit Analyzer** — privacy-first, frontend-only web app that scores a resume against one job posting (0–100, with matched, partial and missing requirements) and builds a truthful, job-specific LaTeX PDF in the browser. No account, no upload server. | [![Website](https://img.shields.io/badge/Website-checkrolefit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://checkrolefit.rajatmalik.dev/) |
 | **jsandbox.rajatmalik.dev** | **JsSandbox** — free, open-source desktop JavaScript playground that runs your code as you type, with a download page for the Windows installer. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) |
-| **snapleaf.rajatmalik.dev** | **Snapleaf** — free, local-first screenshot studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction and QR sharing. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
+| **snapleaf.rajatmalik.dev** | **Snapleaf** - free, local-first screenshot and screen-recording studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction, in-overlay regional recording with audio and QR sharing. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
 
 ---
 

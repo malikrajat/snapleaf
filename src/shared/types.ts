@@ -1,4 +1,13 @@
 import type { Settings } from './settings';
+import type {
+  MediaPermissionState,
+  RecordingFinishRequest,
+  RecordingPermissionKind,
+  RecordingPermissionReport,
+  RecordingResult,
+  RecordingStartRequest,
+  RecordingStarted
+} from './recording';
 
 export interface DisplayInfo {
   id: number;
@@ -259,6 +268,10 @@ export interface SnapleafApi {
     confirm(payload: OverlayConfirm): Promise<void>;
     cancel(): Promise<void>;
     focus(): void;
+    /** Toggle native click-through while recording inside the live overlay. */
+    setInteractive(interactive: boolean): void;
+    /** Hide the frozen overlays on other displays while recording one of them. */
+    setRecordingMode(active: boolean): void;
   };
   editor: {
     getCapture(id: string): Promise<CaptureRecord | null>;
@@ -305,6 +318,21 @@ export interface SnapleafApi {
   laser: {
     onEvent(callback: (event: LaserEvent) => void): () => void;
   };
+  /**
+   * Recording runs inside the capture overlay. The main-process module is still
+   * loaded on demand, so screenshots and app startup never pull it in.
+   */
+  recording: {
+    permissions(): Promise<RecordingPermissionReport>;
+    requestMicrophoneAccess(): Promise<MediaPermissionState>;
+    markPermission(kind: 'microphone' | 'screen', granted: boolean): Promise<void>;
+    openPrivacySettings(kind: RecordingPermissionKind): Promise<boolean>;
+    begin(request: RecordingStartRequest): Promise<RecordingStarted>;
+    appendChunk(chunk: ArrayBuffer): Promise<void>;
+    finish(request: RecordingFinishRequest): Promise<RecordingResult>;
+    save(): Promise<SaveResult>;
+    discard(): Promise<void>;
+  };
   debug?: {
     captureWindow(path: string): Promise<void>;
   };
@@ -346,6 +374,8 @@ export const IPC = {
   captureConfirm: 'capture:confirm',
   captureCancel: 'capture:cancel',
   captureFocus: 'capture:focus',
+  captureInteractive: 'capture:interactive',
+  captureRecordingMode: 'capture:recording-mode',
 
   editorGetCapture: 'editor:get-capture',
   editorGetImage: 'editor:get-image',
@@ -378,6 +408,16 @@ export const IPC = {
   updateChanged: 'updates:changed',
 
   laserEvent: 'laser:event',
+
+  recordingPermissions: 'recording:permissions',
+  recordingRequestMicrophone: 'recording:request-microphone',
+  recordingMarkPermission: 'recording:mark-permission',
+  recordingOpenSettings: 'recording:open-settings',
+  recordingBegin: 'recording:begin',
+  recordingChunk: 'recording:chunk',
+  recordingFinish: 'recording:finish',
+  recordingSave: 'recording:save',
+  recordingDiscard: 'recording:discard',
 
   debugCaptureWindow: 'debug:capture-window',
   debugOpenFixtureEditor: 'debug:open-fixture-editor'

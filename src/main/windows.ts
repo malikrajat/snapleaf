@@ -223,7 +223,10 @@ export class WindowManager {
       width: display.bounds.width,
       height: display.bounds.height,
       frame: false,
-      transparent: false,
+      // Transparent so region recording can open a live desktop hole inside
+      // the frozen screenshot while keeping the same overlay and controls.
+      transparent: true,
+      backgroundColor: '#00000000',
       resizable: false,
       movable: false,
       minimizable: false,
@@ -260,6 +263,9 @@ export class WindowManager {
     for (const win of this.overlays.values()) {
       if (win.isDestroyed()) continue;
       win.webContents.send(IPC.captureOverlayPush, null);
+      // A recording leaves overlays click-through; reset before the window is
+      // reused for the next screenshot.
+      win.setIgnoreMouseEvents(false);
       win.hide();
     }
   }

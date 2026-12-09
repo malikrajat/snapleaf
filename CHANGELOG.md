@@ -5,6 +5,28 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Regional screen recording in the existing capture overlay.** Drag a rectangle, press
+  Record in the same inline action bar, and record only that area. The selected area stays
+  live, the existing annotation tools remain available, and the Hand tool makes the area
+  click-through so the app underneath can be used normally. Stop reveals Download in the
+  same overlay; no recorder window or preview page opens.
+- **Live annotation capture.** Pen, line, arrow, box, circle, text, step, pixelate, eraser,
+  colours, undo/redo and clear stay in the existing rail while the recording runs.
+- **Lazy recording runtime.** The recorder, audio mixer and device enumeration are
+  separate chunks loaded only when Record or the audio menu is used. Taking a screenshot
+  or launching Snapleaf never asks for microphone/screen access.
+- **MP4 by default, WebM fallback**, with quality (source/1080p/720p), frame rate (30/60),
+  microphone/system audio, in-recording mute and microphone switching, and an in-place
+  Download dock. Recordings are written to a temp file in one-second chunks so long
+  sessions do not sit in renderer memory.
+- Recording options now live in **Settings → Capture**: format, quality, fps, audio source,
+  download folder, and read-only OS permission status with shortcuts to the platform
+  privacy panes.
+
 ## [3.0.0] - 2026-12-08
 
 ### Added
