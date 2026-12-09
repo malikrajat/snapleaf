@@ -14,6 +14,7 @@ import { LaserService } from './laser';
 import { SystemHotkeyManager } from './system-hotkeys';
 import { TrayManager } from './tray';
 import { UpdateService } from './updates';
+import { OcrService } from './ocr';
 import { registerIpc } from './ipc';
 import { registerPrivilegedSchemes, registerSnapleafProtocol } from './protocol';
 import { log } from './logger';
@@ -153,6 +154,7 @@ if (!gotLock) {
       iconPath,
       broadcast
     });
+    const ocrService = new OcrService(settingsStore);
 
     const hotkeyManager = new HotkeyManager(
       settingsStore,
@@ -176,6 +178,7 @@ if (!gotLock) {
       capture: captureService,
       library: libraryStore,
       updates: updateService,
+      ocr: ocrService,
       iconPath,
       applySettings,
       getHotkeyStatuses: () => hotkeyManager.getStatuses(),

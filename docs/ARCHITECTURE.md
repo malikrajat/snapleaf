@@ -9,9 +9,10 @@ tray / shortcuts                  contextBridge           Home
 settings store                    typed IPC API           Overlay picker
 capture service  ───────────────►                         Editor canvas
 recording service (lazy chunk)                            Gallery
-library (captures + uploads)                              Settings
-local HTTP server                                         Share page
-custom snapleaf:// protocol                               Recording runs inside
+ocr service (Windows Media.Ocr / Tesseract)               Settings
+library (captures + uploads)                              Share page
+local HTTP server                                         Recording runs inside
+custom snapleaf:// protocol                               the capture overlay
 print / save / clipboard                                  the capture overlay
 ```
 
@@ -53,6 +54,19 @@ See [RECORDING.md](RECORDING.md).
    resolution and sends one PNG data URL to main. Ellipse/lasso selections clip the bitmap,
    leaving transparent pixels outside the shape. Redraw starts a fresh selection.
    Selecting **Edit** opens the full editor with the flattened result.
+
+## Text extraction flow
+
+The **Extract text** button in the inline action bar renders a clean crop from the
+original screenshot (annotations and the cursor are excluded), sends the PNG once
+through IPC, and leaves the overlay in place. `OcrService` writes the crop to a
+temporary folder, invokes the local OCR engine, and deletes the file. On Windows
+the engine is `Windows.Media.Ocr` reached through a small PowerShell/WinRT bridge
+shipped in `resources/ocr-windows.ps1`; on macOS/Linux it is a local `tesseract`
+CLI. Languages come from the installed Windows OCR packs or Tesseract data. The
+result is returned to the same overlay in an editable panel with **Copy text**
+and **Download .txt** actions. No OCR request opens a network connection. See
+[OCR.md](OCR.md).
 
 ## Global shortcuts
 

@@ -7,8 +7,15 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-09
+
 ### Added
 
+- **Offline text extraction in the capture overlay.** Select an area and press
+  **Extract text** in the inline action bar. The editable result appears in the same
+  overlay so spelling and line breaks can be corrected before copying or saving a
+  UTF-8 `.txt` file. Uses the OCR engine built into Windows and its installed language
+  packs, with a local Tesseract fallback on macOS/Linux; no image or text is uploaded.
 - **Regional screen recording in the existing capture overlay.** Drag a rectangle, press
   Record in the same inline action bar, and record only that area. The selected area stays
   live, the existing annotation tools remain available, and the Hand tool makes the area
@@ -272,6 +279,7 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[4.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v4.0.0
 [3.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0
 [2.1.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.1.0
 [2.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.0.0
