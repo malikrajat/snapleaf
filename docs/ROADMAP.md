@@ -20,6 +20,15 @@ These are the deliberate follow-ups after the verified 1.0.0 core.
 - Full-screen quick actions with the real system cursor (region captures already draw one).
 - Freeze-frame animation for selecting menus and transient UI.
 
+## Recording
+
+- Post-recording trim and a timeline annotation pass (live annotation ships first).
+- Camera bubble, cursor emphasis, and click highlights.
+- Optional captions/transcription with an explicit language choice; the core recorder
+  stays language-agnostic and never sends audio to a model.
+- Recordings tab in the gallery and a first-class recordings library.
+- Linux system-audio capture when the desktop exposes a PipeWire monitor source.
+
 ## Sharing
 
 - Link expiration and one-time links.

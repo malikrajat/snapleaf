@@ -208,6 +208,34 @@ export class CaptureService {
   }
 
   /**
+   * While a recording is live the overlay becomes click-through inside the
+   * selected area so the user can operate the app being recorded, while its
+   * inline controls remain interactive.
+   */
+  setInteractive(senderId: number, interactive: boolean): void {
+    if (!this.pendingInits.has(senderId)) return;
+    const win = windowFromSender(senderId);
+    if (win) win.setIgnoreMouseEvents(!interactive, { forward: true });
+  }
+
+  /**
+   * While one display is being recorded, the frozen screenshot overlays on the
+   * other displays must not block them. Restore them if recording fails before
+   * it starts.
+   */
+  setRecordingMode(senderId: number, active: boolean): void {
+    const session = this.session;
+    if (!session || !this.pendingInits.has(senderId)) return;
+    const source = windowFromSender(senderId);
+    if (!source) return;
+    for (const win of session.overlays.values()) {
+      if (win === source || win.isDestroyed()) continue;
+      if (active) win.hide();
+      else if (!win.isVisible()) win.showInactive();
+    }
+  }
+
+  /**
    * Focus another display's overlay and, by default, preselect its full screen.
    * Every overlay is told which display won so only one selection stays active.
    */
@@ -230,6 +258,7 @@ export class CaptureService {
     }
 
     if (!target.isDestroyed()) {
+      target.setIgnoreMouseEvents(false);
       target.show();
       target.focus();
       target.webContents.focus();
@@ -339,6 +368,7 @@ export class CaptureService {
 
     const active = session.overlays.get(session.activeDisplayId) ?? [...session.overlays.values()][0];
     if (active && !active.isDestroyed()) {
+      active.setIgnoreMouseEvents(false);
       active.show();
       active.focus();
       active.webContents.focus();

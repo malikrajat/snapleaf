@@ -23,6 +23,7 @@ export class SettingsStore extends EventEmitter {
     }
     const settings = normalizeSettings(raw);
     if (!settings.save.directory) settings.save.directory = appPaths().defaultSaveDir;
+    if (!settings.recording.directory) settings.recording.directory = appPaths().defaultRecordingDir;
     if (raw === null) this.persist(settings);
     return settings;
   }
@@ -34,6 +35,7 @@ export class SettingsStore extends EventEmitter {
   update(raw: unknown): Settings {
     const next = normalizeSettings(raw);
     if (!next.save.directory) next.save.directory = appPaths().defaultSaveDir;
+    if (!next.recording.directory) next.recording.directory = appPaths().defaultRecordingDir;
     this.settings = next;
     this.persist(next);
     this.emit('changed', this.get());
@@ -43,6 +45,7 @@ export class SettingsStore extends EventEmitter {
   reset(): Settings {
     const next = normalizeSettings(null);
     next.save.directory = appPaths().defaultSaveDir;
+    next.recording.directory = appPaths().defaultRecordingDir;
     this.settings = next;
     this.persist(next);
     this.emit('changed', this.get());

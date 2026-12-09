@@ -36,6 +36,12 @@ import type {
   UpdateCheckResult,
   UpdateProgress
 } from '@shared/types';
+import type {
+  RecordingAudioSource,
+  RecordingPermissionKind,
+  RecordingPermissionReport,
+  RecordingQuality
+} from '@shared/recording';
 import type { Settings, ToolId } from '@shared/settings';
 import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
 import { formatBytes, formatReleaseDate } from '@shared/release';
@@ -184,6 +190,9 @@ export function SettingsPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [currentNotes, setCurrentNotes] = useState<ReleaseNotesInfo | null>(null);
+  const [recordingReport, setRecordingReport] = useState<RecordingPermissionReport | null>(null);
+  const [recordingReportError, setRecordingReportError] = useState<string | null>(null);
+  const [recordingReportNonce, setRecordingReportNonce] = useState(0);
 
   useEffect(() => {
     if (settings && !dirty) setDraft(settings);
@@ -201,6 +210,23 @@ export function SettingsPage() {
       alive = false;
     };
   }, [updateResult?.release?.version]);
+
+  useEffect(() => {
+    if (section !== 'capture') return;
+    let alive = true;
+    setRecordingReportError(null);
+    api.recording
+      .permissions()
+      .then((report) => {
+        if (alive) setRecordingReport(report);
+      })
+      .catch((reason) => {
+        if (alive) setRecordingReportError(errorMessage(reason));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [section, recordingReportNonce]);
 
   useEffect(() => {
     if (!draft || !dirty) return;
@@ -223,7 +249,16 @@ export function SettingsPage() {
   }, [draft, dirty, setSettings]);
 
   const patch = <
-    K extends 'general' | 'capture' | 'editor' | 'save' | 'hotkeys' | 'proxy' | 'laser' | 'updates'
+    K extends
+      | 'general'
+      | 'capture'
+      | 'editor'
+      | 'save'
+      | 'hotkeys'
+      | 'proxy'
+      | 'laser'
+      | 'recording'
+      | 'updates'
   >(
     key: K,
     value: Partial<Settings[K]>
@@ -312,6 +347,33 @@ export function SettingsPage() {
   const browse = async () => {
     const directory = await api.app.chooseDirectory();
     if (directory) patch('save', { directory });
+  };
+
+  const browseRecording = async () => {
+    const directory = await api.app.chooseDirectory();
+    if (directory) patch('recording', { directory });
+  };
+
+  const openRecordingPrivacy = async (kind: RecordingPermissionKind) => {
+    const opened = await api.recording.openPrivacySettings(kind).catch(() => false);
+    if (!opened) {
+      toast('Open your system sound and privacy settings manually to allow Snapleaf.', 'info');
+    }
+  };
+
+  const checkMicrophoneAccess = async () => {
+    try {
+      const state = await api.recording.requestMicrophoneAccess();
+      setRecordingReportNonce((value) => value + 1);
+      if (state === 'granted') toast('Microphone access is allowed', 'success');
+      else if (state === 'denied' || state === 'restricted') {
+        toast('Microphone access is blocked by the operating system.', 'error');
+      } else {
+        toast('The operating system will ask the first time you record audio.', 'info');
+      }
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
   };
 
   if (!draft) {
@@ -455,49 +517,248 @@ export function SettingsPage() {
           ) : null}
 
           {section === 'capture' ? (
-            <div className="settings-card">
-              <h3>Selection & cursor</h3>
-              <Switch
-                checked={draft.capture.keepSelection}
-                onChange={(value) => patch('capture', { keepSelection: value })}
-                label="Remember the last selected area"
-                description="Prefill the previous selection on the same display."
-              />
-              <Switch
-                checked={draft.capture.includeCursor}
-                onChange={(value) => patch('capture', { includeCursor: value })}
-                label="Include the mouse cursor"
-                description="Draws the pointer into region captures. Full-screen quick actions may omit it."
-              />
-              <Switch
-                checked={draft.capture.copyImageAfterCapture}
-                onChange={(value) => patch('capture', { copyImageAfterCapture: value })}
-                label="Copy every edited capture to the clipboard"
-                description="Useful when you almost always paste the result next."
-              />
-              <Switch
-                checked={draft.capture.playSound}
-                onChange={(value) => patch('capture', { playSound: value })}
-                label="Play a sound with notifications"
-                description="Uses the Windows notification sound."
-              />
-              <div className="field-row">
-                <div>
-                  <span className="field-label">Dim outside the selection</span>
-                  <span className="field-help">Darken the rest of the screen while selecting.</span>
+            <>
+              <div className="settings-card">
+                <h3>Selection & cursor</h3>
+                <Switch
+                  checked={draft.capture.keepSelection}
+                  onChange={(value) => patch('capture', { keepSelection: value })}
+                  label="Remember the last selected area"
+                  description="Prefill the previous selection on the same display."
+                />
+                <Switch
+                  checked={draft.capture.includeCursor}
+                  onChange={(value) => patch('capture', { includeCursor: value })}
+                  label="Include the mouse cursor"
+                  description="Draws the pointer into region captures. Full-screen quick actions may omit it."
+                />
+                <Switch
+                  checked={draft.capture.copyImageAfterCapture}
+                  onChange={(value) => patch('capture', { copyImageAfterCapture: value })}
+                  label="Copy every edited capture to the clipboard"
+                  description="Useful when you almost always paste the result next."
+                />
+                <Switch
+                  checked={draft.capture.playSound}
+                  onChange={(value) => patch('capture', { playSound: value })}
+                  label="Play a sound with notifications"
+                  description="Uses the Windows notification sound."
+                />
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Dim outside the selection</span>
+                    <span className="field-help">Darken the rest of the screen while selecting.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={15}
+                      max={90}
+                      value={Math.round(draft.capture.dimOpacity * 100)}
+                      onChange={(event) => patch('capture', { dimOpacity: Number(event.target.value) / 100 })}
+                    />
+                    <b>{Math.round(draft.capture.dimOpacity * 100)}%</b>
+                  </label>
                 </div>
-                <label className="range-control wide">
-                  <input
-                    type="range"
-                    min={15}
-                    max={90}
-                    value={Math.round(draft.capture.dimOpacity * 100)}
-                    onChange={(event) => patch('capture', { dimOpacity: Number(event.target.value) / 100 })}
-                  />
-                  <b>{Math.round(draft.capture.dimOpacity * 100)}%</b>
-                </label>
               </div>
-            </div>
+
+              <div className="settings-card">
+                <h3>Recording video</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  Recording starts from the same capture overlay: draw a box, then press Record in the
+                  inline action bar. The selected area stays live while the existing annotation tools
+                  remain available.
+                </p>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Default format</span>
+                    <span className="field-help">
+                      MP4 is the default. If the platform has no MP4 encoder, the recorder falls back to WebM and says so in the overlay.
+                    </span>
+                  </div>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={draft.recording.format === 'mp4' ? 'active' : ''}
+                      onClick={() => patch('recording', { format: 'mp4' })}
+                    >
+                      MP4
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.recording.format === 'webm' ? 'active' : ''}
+                      onClick={() => patch('recording', { format: 'webm' })}
+                    >
+                      WebM
+                    </button>
+                  </div>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Quality</span>
+                    <span className="field-help">Screen text stays crisp at 1080p; source keeps the full panel resolution.</span>
+                  </div>
+                  <select
+                    value={draft.recording.quality}
+                    onChange={(event) => patch('recording', { quality: event.target.value as RecordingQuality })}
+                  >
+                    <option value="source">Source resolution</option>
+                    <option value="1080p">Up to 1080p</option>
+                    <option value="720p">Up to 720p</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Frame rate</span>
+                    <span className="field-help">30 fps is smoother for laptops; 60 fps suits fast UI demos.</span>
+                  </div>
+                  <select
+                    value={draft.recording.fps}
+                    onChange={(event) => patch('recording', { fps: Number(event.target.value) === 60 ? 60 : 30 })}
+                  >
+                    <option value={30}>30 fps</option>
+                    <option value={60}>60 fps</option>
+                  </select>
+                </div>
+                <div className="preview-line">
+                  Example: <code>{formatFilename(draft.save.filenamePattern)}.{draft.recording.format}</code>
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Recording audio</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Default audio source</span>
+                    <span className="field-help">
+                      Start with this source. You can change it from the audio menu in the capture overlay without leaving the screen.
+                    </span>
+                  </div>
+                  <select
+                    value={draft.recording.audioSource}
+                    onChange={(event) => patch('recording', { audioSource: event.target.value as RecordingAudioSource })}
+                  >
+                    <option value="none">No audio</option>
+                    <option value="microphone">Microphone</option>
+                    <option value="system" disabled={recordingReport?.systemAudio === 'unsupported'}>System audio</option>
+                    <option value="both" disabled={recordingReport?.systemAudio === 'unsupported'}>
+                      Microphone + system audio
+                    </option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Microphone</span>
+                    <span className="field-help">
+                      {draft.recording.micDeviceLabel
+                        ? `Last used: ${draft.recording.micDeviceLabel}. `
+                        : 'System default. '}
+                      Choose a different device from the capture overlay audio menu.
+                    </span>
+                  </div>
+                  <span className="recording-source-pill">{draft.recording.micDeviceLabel || 'System default'}</span>
+                </div>
+                <div className="settings-note">
+                  <Info size={14} />
+                  Recording captures full-band speech with echo cancellation and automatic gain. It does not run speech
+                  recognition, so Indian English, Hindi, mixed-language speech and other accents need no prompt or
+                  language switch.
+                </div>
+
+                <div className="permission-block">
+                  <div className="permission-row">
+                    <div>
+                      <span className="field-label">Microphone permission</span>
+                      <span className="field-help">{recordingReport?.microphoneNote ?? 'Checking your operating system…'}</span>
+                    </div>
+                    <span className={`permission-status ${recordingReport?.microphone ?? 'unknown'}`}>
+                      {recordingReport?.microphone ?? 'unknown'}
+                    </span>
+                    <div className="permission-actions">
+                      <button type="button" className="mini-button" onClick={() => void checkMicrophoneAccess()}>
+                        Check access
+                      </button>
+                      <button type="button" className="mini-button" onClick={() => void openRecordingPrivacy('microphone')}>
+                        Open settings
+                      </button>
+                    </div>
+                  </div>
+                  <div className="permission-row">
+                    <div>
+                      <span className="field-label">Screen recording permission</span>
+                      <span className="field-help">{recordingReport?.screenNote ?? 'Checking your operating system…'}</span>
+                    </div>
+                    <span className={`permission-status ${recordingReport?.screen ?? 'unknown'}`}>
+                      {recordingReport?.screen ?? 'unknown'}
+                    </span>
+                    <div className="permission-actions">
+                      <button
+                        type="button"
+                        className="mini-button"
+                        onClick={() => setRecordingReportNonce((value) => value + 1)}
+                      >
+                        Refresh
+                      </button>
+                      <button type="button" className="mini-button" onClick={() => void openRecordingPrivacy('screen')}>
+                        Open settings
+                      </button>
+                    </div>
+                  </div>
+                  <div className="permission-row">
+                    <div>
+                      <span className="field-label">System audio</span>
+                      <span className="field-help">{recordingReport?.systemAudioNote ?? 'Checking your operating system…'}</span>
+                    </div>
+                    <span className={`permission-status ${recordingReport?.systemAudio === 'supported' ? 'granted' : 'unknown'}`}>
+                      {recordingReport?.systemAudio ?? 'unknown'}
+                    </span>
+                    <div className="permission-actions">
+                      <button type="button" className="mini-button" onClick={() => void openRecordingPrivacy('system-audio')}>
+                        Sound settings
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                {recordingReportError ? (
+                  <div className="settings-note">
+                    <AlertCircle size={14} /> {recordingReportError}
+                  </div>
+                ) : null}
+                <div className="settings-note">
+                  <Info size={14} />
+                  Microphone access is requested only when you press Record, open the capture audio menu, or tap Check
+                  access - never at install or app launch. Screen consent is tied to the capture you start. A successful
+                  grant is remembered here, while the operating system remains the source of truth.
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Recording files</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Download folder</span>
+                    <span className="field-help">Default folder for the Download button in the capture overlay.</span>
+                  </div>
+                  <div className="path-field">
+                    <code title={draft.recording.directory}>{draft.recording.directory}</code>
+                    <button type="button" className="mini-button" onClick={() => void browseRecording()}>Browse</button>
+                  </div>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Filename pattern</span>
+                    <span className="field-help">Shared with screenshots. Tokens: {'{yyyy} {MM} {dd} {HH} {mm} {ss} {counter}'}</span>
+                  </div>
+                  <code className="recording-pattern">{draft.save.filenamePattern}</code>
+                </div>
+                <div className="settings-note">
+                  <Info size={14} />
+                  Chunks are written to a temporary file while you record. Closing the capture overlay without downloading
+                  deletes the unsaved recording. Nothing leaves this computer.
+                </div>
+              </div>
+            </>
           ) : null}
 
           {section === 'editor' ? (
@@ -1264,7 +1525,7 @@ function LaserHotkeyPicker({
 function sectionDescription(section: Section): string {
   switch (section) {
     case 'general': return 'Startup, appearance, and day-to-day behavior.';
-    case 'capture': return 'How the screen is captured and remembered.';
+    case 'capture': return 'Screenshot and screen-recording behavior, audio, permissions, and files.';
     case 'editor': return 'Defaults for new annotations.';
     case 'saving': return 'Where and how screenshots are written to disk.';
     case 'shortcuts': return 'System-wide capture shortcuts.';

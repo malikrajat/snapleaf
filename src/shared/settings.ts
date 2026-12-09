@@ -1,5 +1,6 @@
 import { DEFAULT_UPDATE_FEED, migrateUpdateFeed } from './update';
 import { DEFAULT_LASER_HOTKEY, normalizeLaserHotkey } from './laser';
+import { DEFAULT_RECORDING_SETTINGS, normalizeRecordingSettings, type RecordingSettings } from './recording';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 /** off: not started with Windows; tray: started hidden in the notification area; window: started with the home window open. */
@@ -84,6 +85,7 @@ export interface Settings {
     /** Seconds before each stroke has fully faded out. */
     fadeSeconds: number;
   };
+  recording: RecordingSettings;
   updates: {
     checkOnLaunch: boolean;
     feedUrl: string;
@@ -179,6 +181,7 @@ export function createDefaultSettings(): Settings {
       width: 4,
       fadeSeconds: 1.5
     },
+    recording: { ...DEFAULT_RECORDING_SETTINGS },
     updates: {
       checkOnLaunch: true,
       feedUrl: DEFAULT_UPDATE_FEED,
@@ -272,6 +275,7 @@ export function normalizeSettings(input: unknown): Settings {
   const hotkeys = asRecord(raw.hotkeys);
   const proxy = asRecord(raw.proxy);
   const laser = asRecord(raw.laser);
+  const recording = asRecord(raw.recording);
   const updates = asRecord(raw.updates);
   // Older settings stored a single hold key; accept it so upgrades keep working.
   const storedLaserHotkey = laser.hotkey !== undefined ? laser.hotkey : laser.holdKey;
@@ -325,6 +329,7 @@ export function normalizeSettings(input: unknown): Settings {
       width: asNumber(laser.width, defaults.laser.width, 1, 30),
       fadeSeconds: asNumber(laser.fadeSeconds, defaults.laser.fadeSeconds, 0.2, 10)
     },
+    recording: normalizeRecordingSettings(recording),
     updates: {
       checkOnLaunch: asBoolean(updates.checkOnLaunch, defaults.updates.checkOnLaunch),
       feedUrl: asFeedUrl(updates.feedUrl, defaults.updates.feedUrl),

@@ -88,11 +88,12 @@ export function HomePage() {
       <main className="home-main">
         <section className="hero">
           <div className="hero-copy">
-            <div className="eyebrow"><Sparkles size={14} /> The screenshot tool that stays out of your way</div>
+            <div className="eyebrow"><Sparkles size={14} /> Screenshots and recordings that stay out of your way</div>
             <h1>Capture it. Mark it. Keep it.</h1>
             <p>
-              Select any part of your screen, add clear annotations in seconds, then copy or save it.
-              Everything stays on this computer — no account, no upload.
+              Select any part of your screen, add clear annotations in seconds, then copy, save, or
+              record it with voice and live drawing. Everything stays on this computer — no account,
+              no upload.
             </p>
             <div className="hero-actions">
               <button type="button" className="button primary large" onClick={() => void startRegion()} disabled={starting}>

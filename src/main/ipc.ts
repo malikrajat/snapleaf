@@ -19,6 +19,11 @@ import type {
   OverlayConfirm,
   SaveRequest
 } from '../shared/types';
+import type {
+  RecordingFinishRequest,
+  RecordingPermissionKind,
+  RecordingStartRequest
+} from '../shared/recording';
 import { IPC } from '../shared/types';
 import { APP_VERSION } from '../shared/version';
 import type { SettingsStore } from './settings-store';
@@ -26,6 +31,7 @@ import type { WindowManager } from './windows';
 import type { CaptureService } from './capture';
 import type { Library } from './library';
 import type { UpdateService } from './updates';
+import type { RecordingService } from './recording';
 import { appPaths } from './paths';
 import { log } from './logger';
 
@@ -41,6 +47,9 @@ interface IpcDependencies {
   suspendHotkeys: () => void;
   resumeHotkeys: () => HotkeyStatus[];
   broadcast: (channel: string, payload: unknown) => void;
+  /** Loads the recording module on first use; it is not part of startup. */
+  getRecording: () => Promise<RecordingService>;
+  isRecordingActive: () => boolean;
 }
 
 function handle(channel: string, fn: (...args: any[]) => unknown): void {
@@ -58,6 +67,8 @@ function handle(channel: string, fn: (...args: any[]) => unknown): void {
 function summarizeArgs(args: unknown[]): unknown {
   return args.map((arg) => {
     if (typeof arg === 'string') return arg.length > 200 ? `${arg.slice(0, 60)}…(${arg.length})` : arg;
+    if (arg instanceof ArrayBuffer) return `[ArrayBuffer ${arg.byteLength} bytes]`;
+    if (ArrayBuffer.isView(arg)) return `[${arg.constructor.name} ${arg.byteLength} bytes]`;
     if (arg && typeof arg === 'object') {
       const record = arg as Record<string, unknown>;
       if (typeof record.dataUrl === 'string') {
@@ -198,8 +209,13 @@ export function registerIpc(deps: IpcDependencies): void {
     return next;
   });
 
-  handle(IPC.captureStartRegion, () => capture.startRegion());
+  handle(IPC.captureStartRegion, () => {
+    // If a capture overlay is already recording, startRegion focuses that same
+    // overlay instead of opening a second one.
+    return capture.startRegion();
+  });
   handle(IPC.captureStartFullscreen, (_event, action: unknown) => {
+    if (deps.isRecordingActive()) throw new Error('Finish the recording first.');
     if (!['edit', 'copy', 'save', 'print'].includes(String(action))) throw new Error('Invalid capture action');
     return capture.startFullscreen(action as CaptureAction);
   });
@@ -217,6 +233,12 @@ export function registerIpc(deps: IpcDependencies): void {
   });
   handle(IPC.captureCancel, (event) => capture.cancel(event.sender.id));
   handle(IPC.captureFocus, (event) => capture.focusOverlay(event.sender.id));
+  handle(IPC.captureInteractive, (event, interactive: unknown) => {
+    capture.setInteractive(event.sender.id, Boolean(interactive));
+  });
+  handle(IPC.captureRecordingMode, (event, active: unknown) => {
+    capture.setRecordingMode(event.sender.id, Boolean(active));
+  });
   handle(IPC.captureSelectDisplay, (event, displayId: unknown, fullscreen: unknown) => {
     if (!Number.isFinite(displayId)) throw new Error('Invalid display');
     return capture.selectDisplay(event.sender.id, Number(displayId), fullscreen !== false);
@@ -298,6 +320,50 @@ export function registerIpc(deps: IpcDependencies): void {
       icon: iconPath
     });
     notification.show();
+  });
+
+  handle(IPC.recordingPermissions, async () => {
+    const recording = await deps.getRecording();
+    return recording.permissions();
+  });
+  handle(IPC.recordingRequestMicrophone, async (event) => {
+    const recording = await deps.getRecording();
+    return recording.requestMicrophoneAccess(event.sender.id);
+  });
+  handle(IPC.recordingMarkPermission, async (_event, kind: unknown, granted: unknown) => {
+    if (kind !== 'microphone' && kind !== 'screen') throw new Error('Invalid permission');
+    const recording = await deps.getRecording();
+    recording.markPermission(kind, Boolean(granted));
+  });
+  handle(IPC.recordingOpenSettings, async (_event, kind: unknown) => {
+    if (kind !== 'microphone' && kind !== 'screen' && kind !== 'system-audio') {
+      throw new Error('Invalid permission target');
+    }
+    const recording = await deps.getRecording();
+    return recording.openPrivacySettings(kind as RecordingPermissionKind);
+  });
+  handle(IPC.recordingBegin, async (event, request: RecordingStartRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid recording request');
+    const recording = await deps.getRecording();
+    return recording.begin(event.sender.id, request);
+  });
+  handle(IPC.recordingChunk, async (event, chunk: unknown) => {
+    const recording = await deps.getRecording();
+    return recording.appendChunk(event.sender.id, chunk);
+  });
+  handle(IPC.recordingFinish, async (event, request: RecordingFinishRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid recording result');
+    const recording = await deps.getRecording();
+    return recording.finish(event.sender.id, request);
+  });
+  handle(IPC.recordingSave, async (event) => {
+    const recording = await deps.getRecording();
+    if (!recording.isActive()) throw new Error('No recording to save');
+    return recording.save(event.sender.id);
+  });
+  handle(IPC.recordingDiscard, async (event) => {
+    const recording = await deps.getRecording();
+    return recording.discard(event.sender.id);
   });
 
   handle(IPC.debugCaptureWindow, async (event, path: unknown) => {
