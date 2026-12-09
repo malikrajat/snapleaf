@@ -4,6 +4,8 @@ import type {
   HotkeyStatus,
   LaserEvent,
   NavigateMessage,
+  OcrRecognizeRequest,
+  OcrSaveRequest,
   OverlayConfirm,
   OverlayDisplayTarget,
   OverlayInit,
@@ -80,6 +82,13 @@ const api: SnapleafApi = {
     copy: (dataUrl: string) => ipcRenderer.invoke(IPC.editorCopy, dataUrl),
     print: (dataUrl: string) => ipcRenderer.invoke(IPC.editorPrint, dataUrl),
     close: () => void ipcRenderer.invoke(IPC.editorClose)
+  },
+  ocr: {
+    languages: () => ipcRenderer.invoke(IPC.ocrLanguages),
+    recognize: (request: OcrRecognizeRequest) => ipcRenderer.invoke(IPC.ocrRecognize, request),
+    copyText: (text: string) => ipcRenderer.invoke(IPC.ocrCopyText, text),
+    saveText: (request: OcrSaveRequest) => ipcRenderer.invoke(IPC.ocrSaveText, request),
+    openLanguageSettings: () => ipcRenderer.invoke(IPC.ocrLanguageSettings)
   },
   library: {
     list: () => ipcRenderer.invoke(IPC.libraryList),

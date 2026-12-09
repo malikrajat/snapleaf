@@ -27,6 +27,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  ScanText,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -36,7 +37,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { CaptureAction, DisplayInfo, OverlayInit, SelectionRect } from '@shared/types';
+import type { CaptureAction, DisplayInfo, OcrLanguageReport, OverlayInit, SelectionRect } from '@shared/types';
 import { COLOR_SWATCHES } from '@shared/settings';
 import type {
   RecordingAudioSource,
@@ -75,6 +76,7 @@ type SelectionShape = 'rect' | 'ellipse' | 'lasso';
 type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 'e' | 's' | 'w';
 type Panel = 'color' | 'size' | null;
 type RecordingPhase = 'idle' | 'starting' | 'recording' | 'stopping' | 'ready';
+type OcrPhase = 'recognizing' | 'ready' | 'error';
 
 interface RecordingIssue {
   message: string;
@@ -370,6 +372,17 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [recordMuted, setRecordMuted] = useState(false);
   const [recordSaving, setRecordSaving] = useState(false);
   const [recordSavedPath, setRecordSavedPath] = useState<string | null>(null);
+  const [ocrOpen, setOcrOpen] = useState(false);
+  const [ocrPhase, setOcrPhase] = useState<OcrPhase>('recognizing');
+  const [ocrText, setOcrText] = useState('');
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrNotice, setOcrNotice] = useState<string | null>(null);
+  const [ocrLanguage, setOcrLanguage] = useState('');
+  const [ocrLanguages, setOcrLanguages] = useState<OcrLanguageReport | null>(null);
+  const [ocrActualLanguage, setOcrActualLanguage] = useState<{ tag: string; name: string } | null>(null);
+  const [ocrSaving, setOcrSaving] = useState(false);
+  const [ocrSavedPath, setOcrSavedPath] = useState<string | null>(null);
+  const [ocrCopied, setOcrCopied] = useState(false);
   const [audioPanelOpen, setAudioPanelOpen] = useState(false);
   const [audioSource, setAudioSource] = useState<RecordingAudioSource>(
     initial.settings.recording.audioSource
@@ -388,6 +401,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const recordPhaseRef = useRef<RecordingPhase>('idle');
   const recordResultRef = useRef<RecordingResult | null>(null);
   const stopRecordingRef = useRef<(reason?: string) => void>(() => undefined);
+  const ocrRunRef = useRef(0);
   const nativeInteractiveRef = useRef(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const marchCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -401,6 +415,42 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   recordPhaseRef.current = recordPhase;
   recordResultRef.current = recordResult;
+
+  const closeOcr = useCallback(() => {
+    ocrRunRef.current += 1;
+    setOcrOpen(false);
+    setOcrPhase('recognizing');
+    setOcrError(null);
+    setOcrNotice(null);
+    setOcrSaving(false);
+    setOcrSavedPath(null);
+    setOcrCopied(false);
+    setOcrActualLanguage(null);
+  }, []);
+
+  const loadOcrLanguages = useCallback(async () => {
+    try {
+      const report = await api.ocr.languages();
+      setOcrLanguages(report);
+    } catch (error) {
+      setOcrLanguages({
+        platform: '',
+        supported: false,
+        languages: [],
+        defaultTag: null,
+        note: errorMessage(error)
+      });
+    }
+  }, []);
+
+  // Returning from Windows language settings should refresh the installed
+  // OCR language list without closing the extracted text.
+  useEffect(() => {
+    if (!ocrOpen) return;
+    const onFocus = () => void loadOcrLanguages();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [loadOcrLanguages, ocrOpen]);
 
   useEffect(() => {
     let alive = true;
@@ -694,6 +744,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setPanel(null);
     setScreensOpen(false);
     setAudioPanelOpen(false);
+    if (ocrOpen) closeOcr();
     if (recordPhase !== 'idle') {
       // The selection is locked while recording. The hand tool is click-through
       // and never reaches this handler; drawing tools only affect annotations.
@@ -1073,7 +1124,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   };
 
   const renderAnnotatedCrop = useCallback(
-    (extra?: Annotation): { dataUrl: string; width: number; height: number } => {
+    (extra?: Annotation, options?: { clean?: boolean }): { dataUrl: string; width: number; height: number } => {
       if (!image || !selection) throw new Error('Select an area first');
       const scaleXRatio = image.naturalWidth / viewport.width;
       const scaleYRatio = image.naturalHeight / viewport.height;
@@ -1085,6 +1136,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Could not prepare the image');
       ctx.imageSmoothingEnabled = true;
+      if (options?.clean) {
+        // OCR reads the original pixels. A white base keeps transparent
+        // ellipse/lasso crops from confusing the recognizer.
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outputWidth, outputHeight);
+      }
       ctx.save();
       if (selectionShape === 'ellipse') {
         ctx.beginPath();
@@ -1116,10 +1173,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       );
       ctx.scale(outputWidth / selection.width, outputHeight / selection.height);
       ctx.translate(-selection.x, -selection.y);
-      for (const annotation of annotations) drawAnnotation(ctx, annotation);
-      if (extra) drawAnnotation(ctx, extra);
+      if (!options?.clean) {
+        for (const annotation of annotations) drawAnnotation(ctx, annotation);
+        if (extra) drawAnnotation(ctx, extra);
+      }
       ctx.restore();
-      if (init?.settings.capture.includeCursor) {
+      if (!options?.clean && init?.settings.capture.includeCursor) {
         const localX = (cursor.x - selection.x) * (outputWidth / selection.width);
         const localY = (cursor.y - selection.y) * (outputHeight / selection.height);
         if (localX >= 0 && localY >= 0 && localX < outputWidth && localY < outputHeight) {
@@ -1130,6 +1189,85 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     },
     [annotations, cursor.x, cursor.y, image, init, lassoPoints, selection, selectionShape, viewport]
   );
+
+  const runOcr = useCallback(
+    async (language: string) => {
+      if (!image || !selection || submitting) return;
+      const runId = ocrRunRef.current + 1;
+      ocrRunRef.current = runId;
+      setOcrOpen(true);
+      setOcrPhase('recognizing');
+      setOcrError(null);
+      setOcrNotice(null);
+      setOcrSavedPath(null);
+      setOcrCopied(false);
+      try {
+        const rendered = renderAnnotatedCrop(undefined, { clean: true });
+        const result = await api.ocr.recognize({
+          dataUrl: rendered.dataUrl,
+          language: language || undefined
+        });
+        if (ocrRunRef.current !== runId) return;
+        setOcrText(result.text);
+        setOcrActualLanguage({ tag: result.language, name: result.languageName });
+        setOcrPhase('ready');
+        if (!result.text.trim()) {
+          setOcrNotice('No text found in this area. Try a larger or sharper selection, or pick another language.');
+        }
+      } catch (error) {
+        if (ocrRunRef.current !== runId) return;
+        setOcrPhase('error');
+        setOcrError(errorMessage(error));
+      }
+    },
+    [image, renderAnnotatedCrop, selection, submitting]
+  );
+
+  const openOcr = useCallback(() => {
+    if (!selection) return;
+    cancelTextRef.current = true;
+    setTextEditor(null);
+    setPanel(null);
+    setAudioPanelOpen(false);
+    setScreensOpen(false);
+    setTool('move');
+    setLassoPending(false);
+    void loadOcrLanguages();
+    void runOcr(ocrLanguage);
+  }, [loadOcrLanguages, ocrLanguage, runOcr, selection]);
+
+  const copyOcrText = useCallback(async () => {
+    if (!ocrText.trim()) return;
+    try {
+      await api.ocr.copyText(ocrText);
+      setOcrCopied(true);
+      setOcrNotice(null);
+      window.setTimeout(() => setOcrCopied(false), 1800);
+    } catch (error) {
+      setOcrNotice(errorMessage(error));
+    }
+  }, [ocrText]);
+
+  const saveOcrText = useCallback(async () => {
+    if (!ocrText.trim() || ocrSaving) return;
+    setOcrSaving(true);
+    setOcrNotice(null);
+    try {
+      const result = await api.ocr.saveText({ text: ocrText });
+      if (!result.canceled && result.path) setOcrSavedPath(result.path);
+    } catch (error) {
+      setOcrNotice(errorMessage(error));
+    } finally {
+      setOcrSaving(false);
+    }
+  }, [ocrSaving, ocrText]);
+
+  const openOcrLanguageSettings = useCallback(async () => {
+    const opened = await api.ocr.openLanguageSettings().catch(() => false);
+    if (!opened) {
+      setOcrNotice('Open Windows Settings > Time & language > Language & region to add an OCR language.');
+    }
+  }, []);
 
   const confirmInline = useCallback(
     async (action: CaptureAction) => {
@@ -1269,6 +1407,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setAudioPanelOpen(false);
     setPanel(null);
     setScreensOpen(false);
+    closeOcr();
     // Video tracks are rectangular; record the selection's bounding rectangle
     // even if the screenshot selection was an ellipse or lasso.
     setSelectionShape('rect');
@@ -1362,6 +1501,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   }, [
     addRecordWarning,
     audioSource,
+    closeOcr,
     initial.display,
     initial.settings.recording,
     init?.display,
@@ -1446,6 +1586,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   }, [setNativeInteractive, updateRecordPhase]);
 
   const cancel = useCallback(() => {
+    closeOcr();
     if (recordPhaseRef.current === 'recording') {
       stopRecordingRef.current();
       return;
@@ -1457,9 +1598,10 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       void api.recording.discard().catch(() => undefined);
     }
     void api.capture.cancel();
-  }, []);
+  }, [closeOcr]);
 
   const redraw = () => {
+    closeOcr();
     setSelection(null);
     setSelectionDrag(null);
     setResize(null);
@@ -1477,6 +1619,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   };
 
   const applyFullSelection = useCallback(() => {
+    closeOcr();
     setSelection({ x: 0, y: 0, width: viewport.width, height: viewport.height });
     setSelectionShape('rect');
     setTool('move');
@@ -1486,7 +1629,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setPanel(null);
     setScreensOpen(false);
     setTextEditor(null);
-  }, [viewport.height, viewport.width]);
+  }, [closeOcr, viewport.height, viewport.width]);
 
   const selectFull = useCallback(() => {
     applyFullSelection();
@@ -1506,6 +1649,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       if (!target.fullscreen) return;
       // Another display is the full-screen target now, so this overlay must
       // not keep a second active selection or hidden markup around.
+      closeOcr();
       setSelection(null);
       setSelectionDrag(null);
       setResize(null);
@@ -1525,9 +1669,10 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       eraseSnapshot.current = null;
     });
     return off;
-  }, [applyFullSelection, init?.display.id]);
+  }, [applyFullSelection, closeOcr, init?.display.id]);
 
   const chooseSelectionShape = (shape: SelectionShape) => {
+    closeOcr();
     setPanel(null);
     if (shape === 'lasso') {
       setSelectionMode('lasso');
@@ -1555,8 +1700,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       if (typing) {
         if (event.key === 'Escape' && target?.tagName === 'TEXTAREA') {
           event.preventDefault();
-          cancelTextRef.current = true;
-          setTextEditor(null);
+          if (target.classList.contains('ocr-text')) {
+            closeOcr();
+          } else {
+            cancelTextRef.current = true;
+            setTextEditor(null);
+          }
         } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
           event.preventDefault();
           commitText();
@@ -1594,6 +1743,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         } else if (lassoPending) {
           setLassoPending(false);
         } else if (panel) setPanel(null);
+        else if (ocrOpen) closeOcr();
         else if (moveDrag) {
           setSelection(moveDrag.initial);
           setMoveDrag(null);
@@ -1669,7 +1819,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotations, discardFinishedRecording, draft, lassoPending, moveDrag, panel, past, future, recordPhase, screensOpen, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
+  }, [annotations, closeOcr, discardFinishedRecording, draft, lassoPending, moveDrag, ocrOpen, panel, past, future, recordPhase, screensOpen, submitting, textEditor, selection, tool, color, stroke, fontSize, viewport]);
 
   useEffect(() => {
     const media = navigator.mediaDevices;
@@ -1775,9 +1925,11 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   // Leave the animated recording border (drawn 6px outside the crop) visible
   // between the selection and the tool rail while recording.
   const RAIL_GAP = recordPhase === 'idle' ? 4 : 12;
-  const BAR_W = 182;
+  const BAR_W = 202;
   const BAR_H = 20;
   const BAR_GAP = 4;
+  const OCR_DOCK_W = Math.min(460, Math.max(320, viewport.width - 24));
+  const OCR_DOCK_H = 248;
   const RECORDING_DOCK_W = Math.min(430, Math.max(320, viewport.width - 24));
   const RECORDING_DOCK_H = 52;
   const AUDIO_PANEL_W = 248;
@@ -1796,6 +1948,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   let actionTop = 0;
   let recordingDockLeft = 8;
   let recordingDockTop = 8;
+  let ocrDockLeft = 8;
+  let ocrDockTop = 8;
   let audioPanelLeft = 8;
   let audioPanelTop = 8;
   let shapeBarLeft = 12;
@@ -1848,6 +2002,23 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       );
     }
 
+    ocrDockLeft = clamp(
+      selectionRight - OCR_DOCK_W,
+      8,
+      Math.max(8, viewport.width - OCR_DOCK_W - 8)
+    );
+    ocrDockTop = selectionBottom + 8;
+    if (ocrDockTop + OCR_DOCK_H > viewport.height - 8) {
+      ocrDockTop = selection.y - OCR_DOCK_H - 8;
+    }
+    if (ocrDockTop < 8) {
+      ocrDockTop = clamp(
+        selectionBottom - OCR_DOCK_H - 8,
+        8,
+        Math.max(8, viewport.height - OCR_DOCK_H - 8)
+      );
+    }
+
     audioPanelLeft = clamp(
       recordingDockLeft - AUDIO_PANEL_W + 34,
       8,
@@ -1873,6 +2044,25 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const currentDisplayName = displayName(init.display, currentDisplayIndex);
   const hasFullscreenTarget = fullscreenTargetId !== null;
   const isFullscreenTarget = fullscreenTargetId === init.display.id;
+  const ocrLanguageControl = (
+    <label className="ocr-language">
+      <span>Language</span>
+      <select
+        value={ocrLanguage}
+        onChange={(event) => setOcrLanguage(event.target.value)}
+        title="The language the offline OCR engine should read"
+      >
+        <option value="">
+          System default{ocrLanguages?.defaultTag ? ` (${ocrLanguages.defaultTag})` : ''}
+        </option>
+        {(ocrLanguages?.languages ?? []).map((language) => (
+          <option key={language.tag} value={language.tag}>
+            {language.name} ({language.tag})
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 
   return (
     <div
@@ -1880,7 +2070,11 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       onMouseEnter={() => {
         if (recordPhase === 'idle') api.capture.focus();
       }}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('textarea, input, select')) return;
+        event.preventDefault();
+      }}
     >
       <canvas
         ref={canvasRef}
@@ -2145,7 +2339,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           </div>
           ) : null}
 
-          {recordPhase === 'idle' && !recordIssue ? (
+          {recordPhase === 'idle' && !recordIssue && !ocrOpen ? (
             <div className="inline-actionbar" style={{ left: actionLeft, top: actionTop }} data-overlay-control>
               <button
                 type="button"
@@ -2170,6 +2364,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
               <button type="button" className="inline-action" onClick={() => void confirmInline('edit')} disabled={submitting} title="Open the full editor with this crop" aria-label="Edit">
                 <ExternalLink size={16} />
               </button>
+              <button type="button" className="inline-action" onClick={openOcr} disabled={submitting} title="Extract text from this area (OCR, offline)" aria-label="Extract text">
+                <ScanText size={16} />
+              </button>
               <button type="button" className="inline-action" onClick={() => void confirmInline('copy')} disabled={submitting} title="Copy annotated image" aria-label="Copy">
                 <Copy size={16} />
               </button>
@@ -2189,6 +2386,168 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
               <button type="button" className="inline-action" title="Cancel capture" aria-label="Close" onClick={cancel}>
                 <X size={17} />
               </button>
+            </div>
+          ) : null}
+
+          {ocrOpen && recordPhase === 'idle' && selection ? (
+            <div
+              className={`ocr-dock ${ocrPhase === 'error' ? 'is-error' : ''}`}
+              style={{
+                left: ocrDockLeft,
+                top: ocrDockTop,
+                width: OCR_DOCK_W,
+                maxHeight: Math.max(120, viewport.height - ocrDockTop - 8)
+              }}
+              data-overlay-control
+            >
+              <div className="ocr-dock-head">
+                <span className="ocr-dock-icon"><ScanText size={15} /></span>
+                <div className="ocr-dock-title">
+                  <strong>Extract text</strong>
+                  <span
+                    title={
+                      ocrPhase === 'recognizing'
+                        ? 'Reading the original pixels in the selected area'
+                        : ocrActualLanguage
+                          ? `${ocrActualLanguage.name} (${ocrActualLanguage.tag})`
+                          : 'Offline OCR'
+                    }
+                  >
+                    {ocrPhase === 'recognizing'
+                      ? 'Reading the selected area…'
+                      : ocrActualLanguage
+                        ? `${ocrActualLanguage.name} · on this computer`
+                        : 'Offline OCR'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="recording-dock-icon-button"
+                  title="Close text extraction"
+                  onClick={closeOcr}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              {ocrPhase === 'recognizing' ? (
+                <div className="ocr-dock-progress">
+                  <Loader2 size={18} className="spin" />
+                  <div>
+                    <strong>Reading text…</strong>
+                    <span>The text engine is part of this computer. Nothing leaves it.</span>
+                  </div>
+                </div>
+              ) : ocrPhase === 'error' ? (
+                <>
+                  <div className="ocr-dock-error">
+                    <AlertTriangle size={17} />
+                    <div>
+                      <strong>Text could not be extracted</strong>
+                      <span>{ocrError || 'The OCR engine did not return a result.'}</span>
+                    </div>
+                  </div>
+                  <div className="ocr-dock-tools">
+                    {ocrLanguageControl}
+                    <button
+                      type="button"
+                      className="recording-dock-button"
+                      onClick={() => void runOcr(ocrLanguage)}
+                    >
+                      Try again
+                    </button>
+                    {ocrLanguages?.platform === 'win32' ? (
+                      <button
+                        type="button"
+                        className="ocr-link"
+                        onClick={() => void openOcrLanguageSettings()}
+                        title="Add more OCR languages in Windows settings"
+                      >
+                        More languages
+                      </button>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <textarea
+                    className="ocr-text"
+                    value={ocrText}
+                    onChange={(event) => {
+                      setOcrText(event.target.value);
+                      setOcrNotice(null);
+                      setOcrSavedPath(null);
+                      setOcrCopied(false);
+                    }}
+                    placeholder="The extracted text appears here. Edit it before copying or saving."
+                    lang={ocrLanguage || undefined}
+                    aria-label="Extracted text"
+                  />
+                  {ocrNotice ? <span className="ocr-dock-note">{ocrNotice}</span> : null}
+                  <div className="ocr-dock-tools">
+                    {ocrLanguageControl}
+                    <button
+                      type="button"
+                      className="ocr-tool-button"
+                      onClick={() => void runOcr(ocrLanguage)}
+                      title="Extract again with the chosen language"
+                      aria-label="Extract again"
+                    >
+                      <RotateCcw size={13} />
+                    </button>
+                    {ocrLanguages?.platform === 'win32' ? (
+                      <button
+                        type="button"
+                        className="ocr-link"
+                        onClick={() => void openOcrLanguageSettings()}
+                        title="Add more OCR languages in Windows settings"
+                      >
+                        More languages
+                      </button>
+                    ) : null}
+                    <span className="ocr-count">
+                      {ocrText
+                        ? `${ocrText.length.toLocaleString()} chars · ${ocrText.split('\n').length} lines`
+                        : 'No text'}
+                    </span>
+                  </div>
+                  {!ocrLanguages?.supported && ocrLanguages?.note ? (
+                    <span className="ocr-dock-note">{ocrLanguages.note}</span>
+                  ) : null}
+                  <div className="ocr-dock-actions">
+                    {ocrSavedPath ? (
+                      <button
+                        type="button"
+                        className="recording-dock-icon-button"
+                        title="Show saved text file"
+                        onClick={() => void api.app.showItemInFolder(ocrSavedPath)}
+                      >
+                        <FolderOpen size={14} />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="recording-dock-button"
+                      onClick={() => void saveOcrText()}
+                      disabled={!ocrText.trim() || ocrSaving}
+                    >
+                      {ocrSaving ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+                      Download .txt
+                    </button>
+                    <button
+                      type="button"
+                      className="recording-dock-button primary"
+                      onClick={() => void copyOcrText()}
+                      disabled={!ocrText.trim()}
+                      title="Copy text to the clipboard"
+                    >
+                      {ocrCopied ? <Check size={14} /> : <Copy size={14} />}
+                      {ocrCopied ? 'Copied' : 'Copy text'}
+                    </button>
+                  </div>
+                  {ocrSavedPath ? <span className="ocr-saved-path" title={ocrSavedPath}>{ocrSavedPath}</span> : null}
+                </>
+              )}
             </div>
           ) : null}
 

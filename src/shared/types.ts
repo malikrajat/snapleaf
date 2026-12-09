@@ -93,6 +93,42 @@ export interface SaveResult {
   path?: string;
 }
 
+export interface OcrLanguage {
+  /** BCP-47 tag on Windows, ISO 639-2 code for a Tesseract install. */
+  tag: string;
+  name: string;
+}
+
+/**
+ * The OCR engine available on this machine. Windows uses the built-in,
+ * offline Media.Ocr engine; other platforms use a local Tesseract install.
+ */
+export interface OcrLanguageReport {
+  platform: string;
+  supported: boolean;
+  languages: OcrLanguage[];
+  defaultTag: string | null;
+  note?: string;
+}
+
+export interface OcrRecognizeRequest {
+  dataUrl: string;
+  /** Omit to let the platform pick the user's default OCR language. */
+  language?: string;
+}
+
+export interface OcrRecognizeResult {
+  text: string;
+  lines: string[];
+  language: string;
+  languageName: string;
+}
+
+export interface OcrSaveRequest {
+  text: string;
+  suggestedName?: string;
+}
+
 export interface HotkeyStatus {
   id: keyof Settings['hotkeys'];
   accelerator: string;
@@ -281,6 +317,17 @@ export interface SnapleafApi {
     print(dataUrl: string): Promise<void>;
     close(): void;
   };
+  /** Offline text extraction from the selected capture area. */
+  ocr: {
+    languages(): Promise<OcrLanguageReport>;
+    recognize(request: OcrRecognizeRequest): Promise<OcrRecognizeResult>;
+    /** Copies edited text as plain text. */
+    copyText(text: string): Promise<void>;
+    /** Opens a Save dialog and writes a UTF-8 .txt file. */
+    saveText(request: OcrSaveRequest): Promise<SaveResult>;
+    /** Opens the OS language and OCR settings where supported. */
+    openLanguageSettings(): Promise<boolean>;
+  };
   library: {
     list(): Promise<GalleryData>;
     deleteCapture(id: string): Promise<void>;
@@ -383,6 +430,12 @@ export const IPC = {
   editorCopy: 'editor:copy',
   editorPrint: 'editor:print',
   editorClose: 'editor:close',
+
+  ocrLanguages: 'ocr:languages',
+  ocrRecognize: 'ocr:recognize',
+  ocrCopyText: 'ocr:copy-text',
+  ocrSaveText: 'ocr:save-text',
+  ocrLanguageSettings: 'ocr:language-settings',
 
   libraryList: 'library:list',
   libraryDeleteCapture: 'library:delete-capture',

@@ -31,36 +31,36 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 
 ```json
 {
-  "version": "3.0.0",
-  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0",
-  "notes": "In-app updates, a What's New card, and a shortcut sheet.",
-  "publishedAt": "2026-12-08T10:00:00Z",
+  "version": "4.0.0",
+  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v4.0.0",
+  "notes": "Offline text extraction and regional screen recording in the capture overlay.",
+  "publishedAt": "2026-12-09T10:00:00Z",
   "assets": [
     {
-      "name": "Snapleaf-3.0.0-Setup.exe",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-Setup.exe",
+      "name": "Snapleaf-4.0.0-Setup.exe",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v4.0.0/Snapleaf-4.0.0-Setup.exe",
       "size": 87000000,
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "platform": "windows",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-3.0.0-universal.dmg",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-universal.dmg",
+      "name": "Snapleaf-4.0.0-universal.dmg",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v4.0.0/Snapleaf-4.0.0-universal.dmg",
       "size": 120000000,
       "platform": "macos",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-3.0.0-x86_64.AppImage",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-x86_64.AppImage",
+      "name": "Snapleaf-4.0.0-x86_64.AppImage",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v4.0.0/Snapleaf-4.0.0-x86_64.AppImage",
       "size": 98000000,
       "platform": "linux",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-3.0.0-win-x64.zip",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v3.0.0/Snapleaf-3.0.0-win-x64.zip",
+      "name": "Snapleaf-4.0.0-win-x64.zip",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v4.0.0/Snapleaf-4.0.0-win-x64.zip",
       "size": 93000000,
       "platform": "windows",
       "kind": "portable"

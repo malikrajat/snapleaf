@@ -36,7 +36,7 @@ function readChangelog(): string {
 /**
  * The section for `version`, or null when the changelog has no such heading.
  *
- * Headings follow Keep a Changelog: `## [3.0.0] - 2026-12-08`, with the date
+ * Headings follow Keep a Changelog: `## [4.0.0] - 2026-12-09`, with the date
  * optional. The body keeps its Markdown so the renderer can show Added /
  * Changed / Fixed as real sections.
  */

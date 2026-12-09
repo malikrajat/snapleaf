@@ -3981,6 +3981,196 @@ body[data-route="laser"] #root {
   animation: spin 900ms linear infinite;
 }
 
+/* Offline text extraction inside the capture overlay --------------------- */
+.ocr-dock {
+  position: fixed;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid rgba(15, 23, 36, 0.22);
+  border-radius: 0;
+  background: #eef1f4;
+  color: #1f2937;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  overflow: auto;
+}
+.ocr-dock.is-error {
+  border-color: rgba(217, 45, 32, 0.45);
+}
+.ocr-dock-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ocr-dock-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  background: rgba(30, 144, 255, 0.13);
+  color: #1878d4;
+}
+.ocr-dock-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.ocr-dock-title strong {
+  font-size: 11px;
+  font-weight: 700;
+}
+.ocr-dock-title span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: #667085;
+}
+.ocr-dock-head .recording-dock-icon-button {
+  margin-left: auto;
+}
+.ocr-dock-progress,
+.ocr-dock-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px;
+  background: rgba(15, 23, 36, 0.04);
+  font-size: 10px;
+  line-height: 1.4;
+  color: #475467;
+}
+.ocr-dock-progress strong,
+.ocr-dock-error strong {
+  display: block;
+  font-size: 11px;
+}
+.ocr-dock-progress span {
+  display: block;
+  color: #667085;
+}
+.ocr-dock-error {
+  align-items: flex-start;
+  background: rgba(217, 45, 32, 0.07);
+  color: #b42318;
+}
+.ocr-dock-error span {
+  display: block;
+  color: #667085;
+}
+.ocr-text {
+  width: 100%;
+  min-height: 112px;
+  max-height: 190px;
+  resize: vertical;
+  padding: 7px 8px;
+  border: 1px solid rgba(15, 23, 36, 0.22);
+  border-radius: 0;
+  background: #fff;
+  color: #111827;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  user-select: text;
+}
+.ocr-text:focus {
+  border-color: #1e90ff;
+  box-shadow: 0 0 0 1px #1e90ff;
+}
+.ocr-dock-note {
+  font-size: 9px;
+  line-height: 1.4;
+  color: #b42318;
+}
+.ocr-dock-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ocr-language {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 170px;
+  font-size: 9px;
+  color: #667085;
+}
+.ocr-language select {
+  min-width: 0;
+  flex: 1;
+  height: 24px;
+  border: 1px solid rgba(15, 23, 36, 0.2);
+  border-radius: 0;
+  background: #fff;
+  color: #1f2937;
+  font-size: 10px;
+}
+.ocr-tool-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid rgba(15, 23, 36, 0.18);
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.6);
+  color: #1f2937;
+  cursor: pointer;
+}
+.ocr-tool-button:hover {
+  background: rgba(15, 23, 36, 0.08);
+}
+.ocr-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #1878d4;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ocr-link:hover {
+  text-decoration: underline;
+}
+.ocr-count {
+  margin-left: auto;
+  font-size: 9px;
+  color: #667085;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ocr-dock-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.ocr-saved-path {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: #667085;
+}
+.ocr-dock .spin {
+  animation: spin 900ms linear infinite;
+}
+
 .recording-audio-panel {
   position: fixed;
   z-index: 21;

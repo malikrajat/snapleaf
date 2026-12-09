@@ -16,6 +16,8 @@ import type {
   AppInfo,
   CaptureAction,
   HotkeyStatus,
+  OcrRecognizeRequest,
+  OcrSaveRequest,
   OverlayConfirm,
   SaveRequest
 } from '../shared/types';
@@ -32,6 +34,7 @@ import type { CaptureService } from './capture';
 import type { Library } from './library';
 import type { UpdateService } from './updates';
 import type { RecordingService } from './recording';
+import type { OcrService } from './ocr';
 import { appPaths } from './paths';
 import { log } from './logger';
 
@@ -41,6 +44,7 @@ interface IpcDependencies {
   capture: CaptureService;
   library: Library;
   updates: UpdateService;
+  ocr: OcrService;
   iconPath: string;
   applySettings: (next: Settings, previous: Settings) => Promise<HotkeyStatus[]>;
   getHotkeyStatuses: () => HotkeyStatus[];
@@ -271,6 +275,36 @@ export function registerIpc(deps: IpcDependencies): void {
     await printImage(validateDataUrl(dataUrl));
   });
   handle(IPC.editorClose, (event) => BrowserWindow.fromWebContents(event.sender)?.close());
+
+  handle(IPC.ocrLanguages, () => deps.ocr.languages());
+  handle(IPC.ocrRecognize, (_event, request: OcrRecognizeRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid OCR request');
+    const dataUrl = validateDataUrl(request.dataUrl);
+    const language = request.language;
+    if (language !== undefined && typeof language !== 'string') throw new Error('Invalid OCR language');
+    if (typeof language === 'string' && language.length > 32) throw new Error('Invalid OCR language');
+    return deps.ocr.recognize({ dataUrl, language: language || undefined });
+  });
+  handle(IPC.ocrCopyText, (_event, text: unknown) => {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('No text to copy');
+    if (text.length > 4_000_000) throw new Error('The extracted text is too large to copy');
+    deps.ocr.copyText(text);
+  });
+  handle(IPC.ocrSaveText, (event, request: OcrSaveRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid text save request');
+    if (typeof request.text !== 'string' || !request.text.trim()) throw new Error('No text to save');
+    if (request.suggestedName !== undefined && typeof request.suggestedName !== 'string') {
+      throw new Error('Invalid file name');
+    }
+    return deps.ocr.saveText(
+      {
+        text: request.text,
+        suggestedName: request.suggestedName?.slice(0, 160)
+      },
+      BrowserWindow.fromWebContents(event.sender)
+    );
+  });
+  handle(IPC.ocrLanguageSettings, () => deps.ocr.openLanguageSettings());
 
   handle(IPC.libraryList, () => library.list());
   handle(IPC.libraryDeleteCapture, (_event, id: unknown) => library.deleteCapture(validateId(id)));

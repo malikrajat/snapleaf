@@ -63,6 +63,12 @@ Neither workflow requires saving first. Both write the same final image.
   ellipse, marker, text, auto-numbered steps, pixelate, an individual-annotation eraser,
   color, size, undo/redo, resize handles, and
   Edit/Copy/Save/Print/Redraw/Full/Close — exactly where you selected.
+- **Extract text offline.** Select an area and press **Extract text** in the same inline
+  action bar. The OCR engine built into Windows (or a local Tesseract install on
+  macOS/Linux) reads the original pixels, and the editable result appears in the same
+  overlay. Fix any misread characters, then copy the text or download it as a UTF-8
+  `.txt` file. Installed OCR languages are listed in the panel; nothing is uploaded or
+  downloaded. See [docs/OCR.md](docs/OCR.md).
 - **Erase one item at a time.** The eraser removes only the stroke, shape, text, or numbered
   step you click; undo restores that one removal instead of rolling back the whole mosaic.
 - **Or open the full editor** when you want more room, crop, zoom, and a larger canvas.
