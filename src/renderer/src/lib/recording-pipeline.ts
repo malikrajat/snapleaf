@@ -1,8 +1,8 @@
 import type {
   RecordingAudioSource,
+  RecordingContainer,
   RecordingDisplayInfo,
   RecordingFinishRequest,
-  RecordingFormat,
   RecordingFrameRate,
   RecordingQuality,
   RecordingRegion,
@@ -35,7 +35,7 @@ export class RecordingPipelineError extends Error {
 export interface RecordingPipelineOptions {
   region: RecordingRegion;
   display: RecordingDisplayInfo;
-  format: RecordingFormat;
+  format: RecordingContainer;
   quality: RecordingQuality;
   fps: RecordingFrameRate;
   audioSource: RecordingAudioSource;
@@ -52,7 +52,7 @@ export interface RecordingPipelineOptions {
 }
 
 export interface PreparedRecording {
-  actualFormat: RecordingFormat;
+  actualFormat: RecordingContainer;
   mimeType: string;
   hasAudio: boolean;
   microphoneCaptured: boolean;
@@ -137,7 +137,7 @@ export class RecordingPipeline {
   private stopping = false;
   private failureSent = false;
   private mimeType = '';
-  private actualFormat: RecordingFormat = 'webm';
+  private actualFormat: RecordingContainer = 'webm';
   private width = 2;
   private height = 2;
   private hasAudio = false;
@@ -298,7 +298,7 @@ export class RecordingPipeline {
         MediaRecorder.isTypeSupported(type)
       );
       if (!mimeType) {
-        const alternative: RecordingFormat = actualFormat === 'mp4' ? 'webm' : 'mp4';
+        const alternative: RecordingContainer = actualFormat === 'mp4' ? 'webm' : 'mp4';
         const fallback = pickRecordingMime(alternative, this.hasAudio, (type) =>
           MediaRecorder.isTypeSupported(type)
         );
@@ -374,19 +374,27 @@ export class RecordingPipeline {
     }, 250);
   }
 
-  pause(): void {
-    if (!this.recorder || this.state !== 'recording') return;
+  /**
+   * Pause every track (video and audio) at once. MediaRecorder stops pulling
+   * frames from the cropped canvas and the WebAudio mix, so a source that is
+   * disabled or muted stays that way on resume. Returns false when the encoder
+   * does not support pausing, letting the dock keep its real state.
+   */
+  pause(): boolean {
+    if (!this.recorder || this.state !== 'recording') return false;
     try {
       this.recorder.pause();
       this.pauseStartedAt = performance.now();
       this.state = 'paused';
+      this.level = 0;
+      return true;
     } catch {
-      // Pausing is best effort; some encoders do not support it.
+      return false;
     }
   }
 
-  resume(): void {
-    if (!this.recorder || this.state !== 'paused') return;
+  resume(): boolean {
+    if (!this.recorder || this.state !== 'paused') return false;
     try {
       this.recorder.resume();
       if (this.pauseStartedAt !== null) {
@@ -394,11 +402,17 @@ export class RecordingPipeline {
         this.pauseStartedAt = null;
       }
       this.state = 'recording';
+      return true;
     } catch {
-      // Ignore unsupported resume.
+      return false;
     }
   }
 
+  /**
+   * Mute the finished mix. The audio track and its timestamps stay in the
+   * file, but every source is ramped to zero, so the saved recording contains
+   * real silence rather than a missing track.
+   */
   setMuted(muted: boolean): void {
     if (!this.audioContext || !this.masterGain) return;
     this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.audioContext.currentTime, 0.015);
@@ -788,7 +802,7 @@ export class RecordingPipeline {
   }
 
   private readLevel(): void {
-    if (!this.analyser || !this.meterData) {
+    if (this.state === 'paused' || !this.analyser || !this.meterData) {
       this.level = 0;
       return;
     }

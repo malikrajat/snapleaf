@@ -20,6 +20,169 @@ export type ToolId =
   | 'eraser'
   | 'crop';
 
+/** Tools available in the transparent live-annotation layer. */
+export type LiveAnnotateTool =
+  | 'pointer'
+  | 'select'
+  | 'magnifier'
+  | 'laser'
+  | 'pen'
+  | 'highlighter'
+  | 'pixelEraser'
+  | 'eraser'
+  | 'line'
+  | 'curve'
+  | 'curvedArrow'
+  | 'arrow'
+  | 'rect'
+  | 'ellipse'
+  | 'triangle'
+  | 'diamond'
+  | 'text'
+  | 'note'
+  | 'step'
+  | 'emoji'
+  | 'reaction'
+  | 'eyedropper';
+
+export const LIVE_ANNOTATE_TOOLS: readonly LiveAnnotateTool[] = [
+  'pointer',
+  'select',
+  'magnifier',
+  'laser',
+  'pen',
+  'highlighter',
+  'pixelEraser',
+  'eraser',
+  'line',
+  'curve',
+  'curvedArrow',
+  'arrow',
+  'rect',
+  'ellipse',
+  'triangle',
+  'diamond',
+  'text',
+  'note',
+  'step',
+  'emoji',
+  'reaction',
+  'eyedropper'
+];
+
+export const LIVE_ANNOTATE_TOOL_LABELS: Record<LiveAnnotateTool, string> = {
+  pointer: 'Pointer',
+  select: 'Select and move',
+  magnifier: 'Magnifier',
+  laser: 'Laser pointer',
+  pen: 'Pen',
+  highlighter: 'Highlighter',
+  pixelEraser: 'Pixel eraser',
+  eraser: 'Object eraser',
+  line: 'Line',
+  curve: 'Curved line',
+  curvedArrow: 'Curved arrow',
+  arrow: 'Arrow',
+  rect: 'Rectangle',
+  ellipse: 'Ellipse',
+  triangle: 'Triangle',
+  diamond: 'Diamond',
+  text: 'Text',
+  note: 'Sticky note / callout',
+  step: 'Numbered step',
+  emoji: 'Emoji stamp',
+  reaction: 'Emoji reaction',
+  eyedropper: 'Eyedropper'
+};
+
+/** DOM KeyboardEvent.code defaults; every one can be changed in Settings. */
+export const DEFAULT_LIVE_ANNOTATE_TOOL_SHORTCUTS: Record<LiveAnnotateTool, string> = {
+  pointer: 'KeyV',
+  select: 'KeyS',
+  magnifier: 'KeyG',
+  laser: 'KeyK',
+  pen: 'KeyP',
+  highlighter: 'KeyH',
+  pixelEraser: 'KeyQ',
+  eraser: 'KeyE',
+  line: 'KeyL',
+  curve: 'KeyU',
+  curvedArrow: 'KeyC',
+  arrow: 'KeyA',
+  rect: 'KeyR',
+  ellipse: 'KeyO',
+  triangle: 'KeyT',
+  diamond: 'KeyD',
+  text: 'KeyX',
+  note: 'KeyN',
+  step: 'Digit1',
+  emoji: 'KeyM',
+  reaction: 'KeyJ',
+  eyedropper: 'KeyI'
+};
+
+export type LiveAnnotateHoldTool = 'pointer' | 'laser' | 'eraser';
+
+export interface LiveAnnotateHoldKeys {
+  pointer: string;
+  laser: string;
+  eraser: string;
+}
+
+export const DEFAULT_LIVE_ANNOTATE_HOLD_KEYS: LiveAnnotateHoldKeys = {
+  pointer: 'Space',
+  laser: 'Backquote',
+  eraser: 'KeyZ'
+};
+
+export type LiveAnnotateToolbarPosition = 'top' | 'bottom' | 'left' | 'right';
+export type LiveAnnotateLaserMode = 'line' | 'dot' | 'comet';
+export type LiveAnnotateSnapshotDestination = 'gallery' | 'folder' | 'file' | 'both';
+export type LiveAnnotateSnapshotFormat = 'png' | 'jpeg';
+/** clear: drawings are discarded; hide: drawings come back next time; ask: show a choice. */
+export type LiveAnnotateCloseBehavior = 'clear' | 'hide' | 'ask';
+
+export interface LiveAnnotateSettings {
+  enabled: boolean;
+  defaultTool: LiveAnnotateTool;
+  toolShortcuts: Record<LiveAnnotateTool, string>;
+  holdKeys: LiveAnnotateHoldKeys;
+  /** Pen, line, arrow, rectangle, ellipse, text and click-ring colour. */
+  color: string;
+  width: number;
+  highlighterColor: string;
+  /** Rendered width of a highlighter stroke. */
+  highlighterWidth: number;
+  textSize: number;
+  textBold: boolean;
+  textBackground: boolean;
+  textOutline: boolean;
+  noteColor: string;
+  shapeFill: boolean;
+  shapeDashed: boolean;
+  emoji: string;
+  toolbarPosition: LiveAnnotateToolbarPosition;
+  /** 0.8–1.5 scale for the floating toolbar, its pill and popovers. */
+  toolbarScale: number;
+  /** 0.35–1 opacity of the toolbar, pill and popovers. */
+  toolbarOpacity: number;
+  /** Collapse to the pill after this many idle seconds; 0 never auto-hides. */
+  autoHideToolbarSeconds: number;
+  compactToolbar: boolean;
+  startCollapsed: boolean;
+  showSystemCursor: boolean;
+  highContrastToolbar: boolean;
+  showClicks: boolean;
+  /** 0 is fully transparent; 0.6 is a strong dim. */
+  dimOpacity: number;
+  laserMode: LiveAnnotateLaserMode;
+  magnifierSize: number;
+  magnifierZoom: number;
+  snapshotDestination: LiveAnnotateSnapshotDestination;
+  snapshotFormat: LiveAnnotateSnapshotFormat;
+  closeBehavior: LiveAnnotateCloseBehavior;
+}
+
 export interface HotkeyBinding {
   enabled: boolean;
   accelerator: string;
@@ -71,6 +234,7 @@ export interface Settings {
     capture: HotkeyBinding;
     fullscreenSave: HotkeyBinding;
     quickCopy: HotkeyBinding;
+    annotate: HotkeyBinding;
   };
   proxy: {
     mode: 'system' | 'none' | 'manual';
@@ -85,6 +249,7 @@ export interface Settings {
     /** Seconds before each stroke has fully faded out. */
     fadeSeconds: number;
   };
+  annotate: LiveAnnotateSettings;
   recording: RecordingSettings;
   updates: {
     checkOnLaunch: boolean;
@@ -168,7 +333,8 @@ export function createDefaultSettings(): Settings {
     hotkeys: {
       capture: { enabled: true, accelerator: 'PrintScreen' },
       fullscreenSave: { enabled: false, accelerator: 'Alt+Shift+PrintScreen' },
-      quickCopy: { enabled: false, accelerator: 'Alt+Shift+C' }
+      quickCopy: { enabled: false, accelerator: 'Alt+Shift+C' },
+      annotate: { enabled: true, accelerator: 'Alt+Shift+A' }
     },
     proxy: {
       mode: 'system',
@@ -180,6 +346,40 @@ export function createDefaultSettings(): Settings {
       color: '#ff3b30',
       width: 4,
       fadeSeconds: 1.5
+    },
+    annotate: {
+      enabled: true,
+      defaultTool: 'pen',
+      toolShortcuts: { ...DEFAULT_LIVE_ANNOTATE_TOOL_SHORTCUTS },
+      holdKeys: { ...DEFAULT_LIVE_ANNOTATE_HOLD_KEYS },
+      color: '#ff3b30',
+      width: 4,
+      highlighterColor: '#ffd60a',
+      highlighterWidth: 18,
+      textSize: 28,
+      textBold: false,
+      textBackground: false,
+      textOutline: false,
+      noteColor: '#ffe680',
+      shapeFill: false,
+      shapeDashed: false,
+      emoji: '👍',
+      toolbarPosition: 'top',
+      toolbarScale: 1,
+      toolbarOpacity: 0.93,
+      autoHideToolbarSeconds: 0,
+      compactToolbar: false,
+      startCollapsed: false,
+      showSystemCursor: true,
+      highContrastToolbar: false,
+      showClicks: true,
+      dimOpacity: 0,
+      laserMode: 'line',
+      magnifierSize: 120,
+      magnifierZoom: 2.4,
+      snapshotDestination: 'folder',
+      snapshotFormat: 'png',
+      closeBehavior: 'hide'
     },
     recording: { ...DEFAULT_RECORDING_SETTINGS },
     updates: {
@@ -222,6 +422,48 @@ function asEnum<T extends string>(value: unknown, allowed: readonly T[], fallbac
 
 function asHexColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
+}
+
+function asEmoji(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 16
+    ? value.trim()
+    : fallback;
+}
+
+function asKeyCode(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  return /^[A-Za-z0-9]{1,32}$/.test(trimmed) ? trimmed : fallback;
+}
+
+function asToolShortcuts(value: unknown): Record<LiveAnnotateTool, string> {
+  const raw = asRecord(value);
+  const used = new Set<string>();
+  const shortcuts = {} as Record<LiveAnnotateTool, string>;
+  const fallbackPool = [
+    'KeyY', 'KeyU', 'KeyF', 'KeyW', 'KeyB', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
+    'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0', 'F13', 'F14', 'F15', 'F16'
+  ];
+  for (const tool of LIVE_ANNOTATE_TOOLS) {
+    let code = asKeyCode(raw[tool], DEFAULT_LIVE_ANNOTATE_TOOL_SHORTCUTS[tool]);
+    if (used.has(code)) code = DEFAULT_LIVE_ANNOTATE_TOOL_SHORTCUTS[tool];
+    if (used.has(code)) {
+      code = fallbackPool.find((candidate) => !used.has(candidate)) ?? code;
+    }
+    used.add(code);
+    shortcuts[tool] = code;
+  }
+  return shortcuts;
+}
+
+function asHoldKeys(value: unknown): LiveAnnotateHoldKeys {
+  const raw = asRecord(value);
+  const pointer = asKeyCode(raw.pointer, DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.pointer);
+  let laser = asKeyCode(raw.laser, DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.laser);
+  let eraser = asKeyCode(raw.eraser, DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.eraser);
+  if (laser === pointer) laser = DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.laser;
+  if (eraser === pointer || eraser === laser) eraser = DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.eraser;
+  return { pointer, laser, eraser };
 }
 
 function asNullableVersion(value: unknown): string | null {
@@ -275,6 +517,7 @@ export function normalizeSettings(input: unknown): Settings {
   const hotkeys = asRecord(raw.hotkeys);
   const proxy = asRecord(raw.proxy);
   const laser = asRecord(raw.laser);
+  const annotate = asRecord(raw.annotate);
   const recording = asRecord(raw.recording);
   const updates = asRecord(raw.updates);
   // Older settings stored a single hold key; accept it so upgrades keep working.
@@ -316,7 +559,8 @@ export function normalizeSettings(input: unknown): Settings {
     hotkeys: {
       capture: asHotkey(hotkeys.capture, defaults.hotkeys.capture),
       fullscreenSave: asHotkey(hotkeys.fullscreenSave, defaults.hotkeys.fullscreenSave),
-      quickCopy: asHotkey(hotkeys.quickCopy, defaults.hotkeys.quickCopy)
+      quickCopy: asHotkey(hotkeys.quickCopy, defaults.hotkeys.quickCopy),
+      annotate: asHotkey(hotkeys.annotate, defaults.hotkeys.annotate)
     },
     proxy: {
       mode: asEnum(proxy.mode, ['system', 'none', 'manual'] as const, defaults.proxy.mode),
@@ -328,6 +572,68 @@ export function normalizeSettings(input: unknown): Settings {
       color: asHexColor(laser.color, defaults.laser.color),
       width: asNumber(laser.width, defaults.laser.width, 1, 30),
       fadeSeconds: asNumber(laser.fadeSeconds, defaults.laser.fadeSeconds, 0.2, 10)
+    },
+    annotate: {
+      enabled: asBoolean(annotate.enabled, defaults.annotate.enabled),
+      defaultTool: asEnum(annotate.defaultTool, LIVE_ANNOTATE_TOOLS, defaults.annotate.defaultTool),
+      toolShortcuts: asToolShortcuts(annotate.toolShortcuts),
+      holdKeys: asHoldKeys(annotate.holdKeys),
+      color: asHexColor(annotate.color, defaults.annotate.color),
+      width: asNumber(annotate.width, defaults.annotate.width, 1, 30),
+      highlighterColor: asHexColor(annotate.highlighterColor, defaults.annotate.highlighterColor),
+      highlighterWidth: asNumber(annotate.highlighterWidth, defaults.annotate.highlighterWidth, 4, 60),
+      textSize: asNumber(annotate.textSize, defaults.annotate.textSize, 10, 120),
+      textBold: asBoolean(annotate.textBold, defaults.annotate.textBold),
+      textBackground: asBoolean(annotate.textBackground, defaults.annotate.textBackground),
+      textOutline: asBoolean(annotate.textOutline, defaults.annotate.textOutline),
+      noteColor: asHexColor(annotate.noteColor, defaults.annotate.noteColor),
+      shapeFill: asBoolean(annotate.shapeFill, defaults.annotate.shapeFill),
+      shapeDashed: asBoolean(annotate.shapeDashed, defaults.annotate.shapeDashed),
+      emoji: asEmoji(annotate.emoji, defaults.annotate.emoji),
+      toolbarPosition: asEnum(
+        annotate.toolbarPosition,
+        ['top', 'bottom', 'left', 'right'] as const,
+        defaults.annotate.toolbarPosition
+      ),
+      toolbarScale: asNumber(annotate.toolbarScale, defaults.annotate.toolbarScale, 0.8, 1.5),
+      toolbarOpacity: asNumber(annotate.toolbarOpacity, defaults.annotate.toolbarOpacity, 0.35, 1),
+      autoHideToolbarSeconds: asNumber(
+        annotate.autoHideToolbarSeconds,
+        defaults.annotate.autoHideToolbarSeconds,
+        0,
+        30
+      ),
+      compactToolbar: asBoolean(annotate.compactToolbar, defaults.annotate.compactToolbar),
+      startCollapsed: asBoolean(annotate.startCollapsed, defaults.annotate.startCollapsed),
+      showSystemCursor: asBoolean(annotate.showSystemCursor, defaults.annotate.showSystemCursor),
+      highContrastToolbar: asBoolean(
+        annotate.highContrastToolbar,
+        defaults.annotate.highContrastToolbar
+      ),
+      showClicks: asBoolean(annotate.showClicks, defaults.annotate.showClicks),
+      dimOpacity: asNumber(annotate.dimOpacity, defaults.annotate.dimOpacity, 0, 0.6),
+      laserMode: asEnum(
+        annotate.laserMode,
+        ['line', 'dot', 'comet'] as const,
+        defaults.annotate.laserMode
+      ),
+      magnifierSize: asNumber(annotate.magnifierSize, defaults.annotate.magnifierSize, 80, 220),
+      magnifierZoom: asNumber(annotate.magnifierZoom, defaults.annotate.magnifierZoom, 1.5, 5),
+      snapshotDestination: asEnum(
+        annotate.snapshotDestination,
+        ['gallery', 'folder', 'file', 'both'] as const,
+        defaults.annotate.snapshotDestination
+      ),
+      snapshotFormat: asEnum(
+        annotate.snapshotFormat,
+        ['png', 'jpeg'] as const,
+        defaults.annotate.snapshotFormat
+      ),
+      closeBehavior: asEnum(
+        annotate.closeBehavior,
+        ['clear', 'hide', 'ask'] as const,
+        defaults.annotate.closeBehavior
+      )
     },
     recording: normalizeRecordingSettings(recording),
     updates: {

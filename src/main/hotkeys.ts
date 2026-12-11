@@ -17,7 +17,8 @@ export interface HotkeyApplyContext {
 const LABELS: Record<HotkeyId, string> = {
   capture: 'Capture region',
   fullscreenSave: 'Save full screen',
-  quickCopy: 'Copy full screen'
+  quickCopy: 'Copy full screen',
+  annotate: 'Live annotation'
 };
 
 export class HotkeyManager {

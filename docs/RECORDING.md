@@ -12,8 +12,8 @@ same capture overlay Snapleaf already opens for a screenshot:
    The Hand tool makes the inside click-through so the app being demonstrated
    can be used normally.
 5. Press **Stop** in the in-overlay recording dock. The same dock then shows
-   **Download MP4** (or WebM) and a Discard/Close control. There is no preview
-   window and no second screen.
+   **Download MP4** (or WebM), a **GIF** download, and a Discard/Close control.
+   There is no preview window and no second screen.
 
 Settings for recording live in **Settings → Capture** next to the existing
 capture options. They are not a separate settings section.
@@ -28,8 +28,11 @@ Recording still costs nothing during screenshots or app startup:
   `src/renderer/src/lib/recording-devices.ts` are dynamic imports triggered by
   Record / the audio menu.
 - Their build chunks are separate (`recording-*.js`,
-  `recording-pipeline-*.js`, `recording-devices-*.js`). Taking a screenshot,
-  opening the editor/gallery/settings or launching Snapleaf does not load them.
+  `recording-pipeline-*.js`, `recording-devices-*.js`, plus `gif-export-*.js`
+  only when a GIF is downloaded). Taking a screenshot, opening the
+  editor/gallery/settings or launching Snapleaf does not load them.
+- Full-page capture has its own lazy `scroll-capture-*.js` chunk and the pure
+  `shared/scroll-stitch` matcher.
 - No permission is touched at launch, install, editor or settings time. Starting
   a capture is itself the user-initiated screen read (on macOS this is where
   Screen Recording consent can appear); microphone consent is deferred until
@@ -73,7 +76,9 @@ renderer (OverlaySession)
 | `recording:begin` | Validate display/region, create the temp file and arm the display handler |
 | `recording:chunk` | Append one MediaRecorder blob to the temp file |
 | `recording:finish` | Close the stream, validate actual codec and finalize the file |
-| `recording:save` | Save dialog + copy to the download folder |
+| `recording:read` | Hand the finished temp video to the renderer for GIF conversion |
+| `recording:save` | Save dialog + copy the original MP4/WebM |
+| `recording:save-gif` | Validate and save GIF bytes produced by the renderer |
 | `recording:discard` | Delete the temp recording |
 
 All handlers validate that the sender owns the active recording session before
@@ -101,6 +106,22 @@ Permission rules:
 5. Success is remembered in the recording settings; the OS remains
    authoritative.
 
+## Pause and resume
+
+The live recording dock has a pause button beside Stop. It pauses the
+`MediaRecorder`, so both the cropped video track and the mixed audio track stop
+being sampled at the same instant. The elapsed timer freezes, the level meter
+stops, and the output file omits the paused period. Resume continues the same
+file and the same tracks:
+
+- If audio was disabled for this recording, there is no audio track to resume;
+  only video continues.
+- If the recording was muted, the mute gain is still in effect after resume.
+- Changing a microphone while paused reconnects it inside the same mix; it is
+  heard when recording resumes.
+- Pause is encoder-level, not a screenshot freeze: the desktop stays live, but
+  nothing between pause and resume is written. Stop works from either state.
+
 ## Audio
 
 ```
@@ -120,8 +141,13 @@ or Linux monitor input
   inside the same mix destination. MediaRecorder, the video track and the file
   are untouched. Unplugging a conference device falls back to the system
   default or silence with a warning.
-- Mute is a gain ramp to zero. Bluetooth/conference headsets, laptop arrays and
-  external mics are ordinary Chromium devices.
+- Mute is a gain ramp to zero on the finished mix. The audio track stays in the
+  file and records genuine silence rather than being removed. With Mic + system
+  selected, the button mutes both sources. The audio panel has a labelled
+  **Mute recording audio** control before and during recording; the live dock
+  shows **Mute / Muted**, and **Ctrl+M** toggles it while recording.
+  Bluetooth/conference headsets, laptop arrays and external mics are ordinary
+  Chromium devices.
 - Speech is full-band 48 kHz with echo cancellation, noise suppression, AGC,
   high-pass and gentle compression. There is no speech recognition, language
   model or prompt; Indian English, Hindi, mixed-language speech and other
@@ -140,6 +166,27 @@ or Linux monitor input
   configured folder (Videos/Snapleaf by default).
 - Closing the overlay or pressing Discard deletes the temp file. A saved copy
   remains on disk.
+
+## GIF export
+
+GIF is not a `MediaRecorder` container, so Snapleaf records the normal MP4 (or
+WebM fallback) video first and converts it on demand:
+
+- **Settings → Capture → Recording video → Default format** can be MP4, WebM or
+  GIF. Choosing GIF still records MP4 internally, then the green Download
+  button saves a `.gif`.
+- The ready dock always offers both: the primary Download follows the selected
+  format, and the secondary button downloads the other form (GIF from a video,
+  or the original video from a GIF recording).
+- Conversion runs locally in the renderer: the finished temp file is decoded,
+  sampled at 10 fps, reduced to a 256-colour palette and written with `gifenc`.
+  Audio is dropped because GIF has no audio track.
+- Limits: the first 60 seconds, at most 960 px wide. Identical frames extend the
+  previous frame's delay, so static screen content does not multiply the file.
+  The conversion has a progress bar and can be cancelled; converted bytes are
+  cached for Download again.
+- A recording over the source-size guard is rejected with a suggestion to
+  download the video instead.
 
 ## Live overlay and annotation capture
 
@@ -192,15 +239,21 @@ this is the known limitation of using one real overlay window.
 
 - **Settings → Capture** now contains the screenshot options plus recording
   video, audio, permission status and output-folder cards.
-- Format default is MP4; WebM is available. Quality, fps, audio source, download
-  folder and last microphone are stored there.
+- Format default is MP4; WebM and GIF are available. Quality, fps, audio source,
+  download folder and last microphone are stored there.
 - Permission rows show current OS state and open the matching privacy/sound
   pane. The Check access button is the only path that may prompt from Settings.
 
 ## Verification
 
 - Unit tests cover recording settings normalization, MIME preference/fallback,
-  container mapping, output sizing and bitrate bounds.
+  container mapping, output sizing, bitrate bounds, GIF sizing/sampling and
+  vertical-scroll overlap detection.
+- Pause/resume: record for a few seconds, pause, wait, resume, stop, and confirm
+  the saved duration excludes the paused period while audio and video resume
+  together. With audio set to No audio, resume continues video only.
+- Mute: record speech, mute for several seconds, unmute, then inspect the file
+  and confirm the muted section is silent but the audio track remains.
 - Electron smoke: existing capture overlay → drag selection → action bar has
   Record/Audio → Record starts with the dock in the same overlay → live
   annotation → Stop → ready dock → Download writes a playable MP4.

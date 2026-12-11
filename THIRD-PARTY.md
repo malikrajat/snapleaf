@@ -12,6 +12,7 @@ effect; this file does not replace them.
 | TypeScript | Types/build | Apache-2.0 |
 | lucide-react | Icons | ISC |
 | node-screenshots / xcap | Native screen capture | Apache-2.0 |
+| gifenc | Animated GIF encoding | MIT |
 | qrcode | QR rendering | MIT |
 | Vitest | Unit tests | MIT |
 | Playwright Core | Electron E2E | Apache-2.0 |

@@ -12,6 +12,34 @@ const PRELOAD = join(__dirname, '../preload/index.js');
 const RENDERER_HTML = join(__dirname, '../renderer/index.html');
 const DEV_URL = process.env['ELECTRON_RENDERER_URL'];
 
+const ANNOTATE_DRAG_HTML = `<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
+      body { display: flex; align-items: center; justify-content: center; pointer-events: none; }
+      .pill {
+        display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
+        color: #f4f7fb; font: 600 12px system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: rgba(18, 20, 24, 0.9); border: 1px dashed rgba(98, 183, 255, 0.9);
+        border-radius: 999px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+        backdrop-filter: blur(14px);
+      }
+      svg { flex: 0 0 auto; color: #9ed1ff; }
+    </style>
+  </head>
+  <body>
+    <div class="pill">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m9 11-6 6v3h9l3-3" />
+        <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4" />
+      </svg>
+      <span>Move annotation</span>
+    </div>
+  </body>
+</html>`;
+
 function rendererUrl(route: string): string {
   if (DEV_URL) return `${DEV_URL.replace(/\/$/, '')}/#${route}`;
   return `file://${RENDERER_HTML.replaceAll('\\', '/')}#${route}`;
@@ -69,6 +97,12 @@ export class WindowManager {
   private overlayKeys = new Map<number, string>();
   private overlayFailure: (() => void) | null = null;
   private laser: BrowserWindow | null = null;
+  private annotates = new Map<number, BrowserWindow>();
+  private annotateFailure: ((displayId: number) => void) | null = null;
+  private annotatePause: BrowserWindow | null = null;
+  private annotatePauseClosed: (() => void) | null = null;
+  private annotatePauseClosing = false;
+  private annotateDrag: BrowserWindow | null = null;
 
   constructor(private readonly icon: string) {}
 
@@ -93,6 +127,13 @@ export class WindowManager {
     });
     win.webContents.on('render-process-gone', (_event, details) => {
       log.error('Window renderer exited', { reason: details.reason, exitCode: details.exitCode });
+      for (const [displayId, annotate] of this.annotates) {
+        if (annotate === win) {
+          this.annotates.delete(displayId);
+          this.annotateFailure?.(displayId);
+          break;
+        }
+      }
     });
     if (autoShow) {
       win.once('ready-to-show', () => {
@@ -305,13 +346,173 @@ export class WindowManager {
     }
   }
 
+  /** Called when a live-annotation window's renderer exits unexpectedly. */
+  setAnnotateFailureHandler(handler: (displayId: number) => void): void {
+    this.annotateFailure = handler;
+  }
+
+  /** Called when the user closes the paused-annotation card directly. */
+  setAnnotatePauseCloseHandler(handler: () => void): void {
+    this.annotatePauseClosed = handler;
+  }
+
+  /**
+   * A small always-on-top card that makes a paused session visible and
+   * resumable. Pausing used to hide every layer with no remaining UI, which
+   * made the session look lost even though the drawings were still kept.
+   */
+  showAnnotatePause(displayId: number | null = null): void {
+    const displays = screen.getAllDisplays();
+    const target =
+      (displayId !== null ? displays.find((display) => display.id === displayId) : undefined) ??
+      screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const width = Math.min(460, Math.max(320, target.workArea.width - 24));
+    const height = 104;
+    const bounds = {
+      x: Math.round(target.workArea.x + (target.workArea.width - width) / 2),
+      y: Math.round(target.workArea.y + 24),
+      width,
+      height
+    };
+    const existing = this.annotatePause;
+    if (existing && !existing.isDestroyed()) {
+      existing.setBounds(bounds);
+      if (!existing.isVisible()) existing.show();
+      existing.focus();
+      return;
+    }
+    const win = this.create('/annotate-paused', {
+      ...bounds,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      thickFrame: false,
+      title: 'Snapleaf annotation paused',
+      focusable: true
+    }, 'overlay', false);
+    this.annotatePause = win;
+    let shown = false;
+    let fallback: ReturnType<typeof setTimeout> | null = null;
+    const reveal = () => {
+      if (shown || win.isDestroyed()) return;
+      shown = true;
+      if (fallback) clearTimeout(fallback);
+      win.show();
+      win.focus();
+    };
+    fallback = setTimeout(reveal, 1500);
+    win.once('ready-to-show', reveal);
+    win.webContents.once('did-finish-load', reveal);
+    win.on('closed', () => {
+      if (this.annotatePause === win) this.annotatePause = null;
+      const wasProgrammatic = this.annotatePauseClosing;
+      this.annotatePauseClosing = false;
+      if (!wasProgrammatic) this.annotatePauseClosed?.();
+    });
+  }
+
+  hideAnnotatePause(): void {
+    const win = this.annotatePause;
+    this.annotatePause = null;
+    if (!win || win.isDestroyed()) return;
+    this.annotatePauseClosing = true;
+    win.destroy();
+  }
+
+  /**
+   * A tiny click-through pill that follows the global pointer during a
+   * cross-display toolbar drag. The real toolbar is hidden until drop, so this
+   * is the only visible drag feedback while the cursor is on another monitor.
+   */
+  showAnnotateDrag(): void {
+    const existing = this.annotateDrag;
+    if (existing && !existing.isDestroyed()) {
+      existing.showInactive();
+      return;
+    }
+    const win = new BrowserWindow({
+      width: 188,
+      height: 42,
+      show: false,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      thickFrame: false,
+      focusable: false,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    });
+    this.annotateDrag = win;
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setIgnoreMouseEvents(true);
+    let shown = false;
+    const reveal = () => {
+      if (shown || win.isDestroyed()) return;
+      shown = true;
+      win.showInactive();
+    };
+    win.once('ready-to-show', reveal);
+    win.webContents.once('did-finish-load', reveal);
+    setTimeout(reveal, 400);
+    win.on('closed', () => {
+      if (this.annotateDrag === win) this.annotateDrag = null;
+    });
+    void win
+      .loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(ANNOTATE_DRAG_HTML)}`)
+      .catch((error) => log.warn('Annotation drag ghost failed to load', { error: String(error) }));
+  }
+
+  moveAnnotateDrag(point: { x: number; y: number }): void {
+    const win = this.annotateDrag;
+    if (!win || win.isDestroyed()) return;
+    const display = screen.getDisplayNearestPoint(point);
+    const work = display.workArea;
+    const bounds = win.getBounds();
+    const x = Math.min(
+      Math.max(point.x - Math.round(bounds.width / 2), work.x + 8),
+      Math.max(work.x + 8, work.x + work.width - bounds.width - 8)
+    );
+    const y = Math.min(
+      Math.max(point.y - Math.round(bounds.height / 2), work.y + 8),
+      Math.max(work.y + 8, work.y + work.height - bounds.height - 8)
+    );
+    if (bounds.x !== x || bounds.y !== y) {
+      win.setBounds({ x, y, width: bounds.width, height: bounds.height });
+    }
+  }
+
+  hideAnnotateDrag(): void {
+    const win = this.annotateDrag;
+    this.annotateDrag = null;
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+
   allWindows(): BrowserWindow[] {
     return [
       this.home,
       this.settings,
       this.gallery,
       ...this.editors.values(),
-      ...this.overlays.values()
+      ...this.overlays.values(),
+      ...this.annotates.values()
     ].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()));
   }
 
@@ -374,12 +575,98 @@ export class WindowManager {
     if (win) win.setIgnoreMouseEvents(!captured);
   }
 
+  /**
+   * Each display gets its own transparent live-annotation window. One window
+   * per display is what keeps pointer coordinates exact when monitors use
+   * different scale factors; a single window spanning mixed-DPI displays is
+   * scaled by the compositor and drifts on the secondary screens.
+   */
+  ensureAnnotateWindow(displayId: number, bounds: Electron.Rectangle): BrowserWindow {
+    const current = this.annotates.get(displayId);
+    if (current && !current.isDestroyed() && current.webContents.isDestroyed()) {
+      this.annotates.delete(displayId);
+      current.destroy();
+    }
+    const reusable = this.annotates.get(displayId);
+    if (reusable && !reusable.isDestroyed()) {
+      const existing = reusable.getBounds();
+      if (
+        existing.x !== bounds.x ||
+        existing.y !== bounds.y ||
+        existing.width !== bounds.width ||
+        existing.height !== bounds.height
+      ) {
+        reusable.setBounds(bounds);
+      }
+      return reusable;
+    }
+    const win = this.create('/annotate', {
+      x: bounds.x,
+      y: bounds.y,
+      width: bounds.width,
+      height: bounds.height,
+      frame: false,
+      transparent: true,
+      backgroundColor: '#00000000',
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      roundedCorners: false,
+      thickFrame: false,
+      title: 'Snapleaf live annotation',
+      focusable: true
+    }, 'overlay', false);
+    win.setBounds(bounds);
+    win.setIgnoreMouseEvents(true, { forward: true });
+    this.annotates.set(displayId, win);
+    win.on('closed', () => {
+      if (this.annotates.get(displayId) === win) this.annotates.delete(displayId);
+    });
+    return win;
+  }
+
+  getAnnotateWindow(displayId: number): BrowserWindow | null {
+    const win = this.annotates.get(displayId);
+    return win && !win.isDestroyed() ? win : null;
+  }
+
+  getAnnotateWindows(): BrowserWindow[] {
+    return [...this.annotates.values()].filter((win) => !win.isDestroyed());
+  }
+
+  destroyAnnotateWindow(displayId?: number): void {
+    if (displayId === undefined) {
+      this.destroyAnnotateWindows();
+      return;
+    }
+    const win = this.annotates.get(displayId);
+    this.annotates.delete(displayId);
+    if (win && !win.isDestroyed()) win.destroy();
+  }
+
+  destroyAnnotateWindows(): void {
+    for (const win of [...this.annotates.values()]) {
+      if (!win.isDestroyed()) win.destroy();
+    }
+    this.annotates.clear();
+  }
+
   closeAll(): void {
     for (const win of this.allWindows()) {
       if (!win.isDestroyed()) win.destroy();
     }
     if (this.laser && !this.laser.isDestroyed()) this.laser.destroy();
     this.laser = null;
+    this.annotatePauseClosing = true;
+    if (this.annotatePause && !this.annotatePause.isDestroyed()) this.annotatePause.destroy();
+    this.annotatePause = null;
+    if (this.annotateDrag && !this.annotateDrag.isDestroyed()) this.annotateDrag.destroy();
+    this.annotateDrag = null;
+    this.destroyAnnotateWindows();
     this.overlays.clear();
     this.editors.clear();
   }

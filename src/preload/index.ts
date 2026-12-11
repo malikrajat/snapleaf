@@ -1,8 +1,20 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  AutoScrollEnded,
+  AutoScrollRequest,
   CaptureAction,
+  CaptureFrameRequest,
   HotkeyStatus,
   LaserEvent,
+  LiveAnnotateCloseDecision,
+  LiveAnnotateInit,
+  LiveAnnotateMagnifierSource,
+  LiveAnnotateSnapshotRequest,
+  LiveAnnotateSnapshotResult,
+  LiveAnnotateSnapshotScreen,
+  LiveAnnotateState,
+  LiveAnnotateToolbarDrag,
+  LiveAnnotateToolbarDrop,
   NavigateMessage,
   OcrRecognizeRequest,
   OcrSaveRequest,
@@ -15,9 +27,10 @@ import type {
   UpdateDismissKind,
   UpdateProgress,
 } from '../shared/types';
-import type { Settings } from '../shared/settings';
+import type { LiveAnnotateTool, Settings } from '../shared/settings';
 import type {
   MediaPermissionState,
+  RecordingFileData,
   RecordingFinishRequest,
   RecordingPermissionKind,
   RecordingPermissionReport,
@@ -73,7 +86,13 @@ const api: SnapleafApi = {
     cancel: () => ipcRenderer.invoke(IPC.captureCancel),
     focus: () => void ipcRenderer.invoke(IPC.captureFocus),
     setInteractive: (interactive: boolean) => void ipcRenderer.invoke(IPC.captureInteractive, interactive),
-    setRecordingMode: (active: boolean) => void ipcRenderer.invoke(IPC.captureRecordingMode, active)
+    setRecordingMode: (active: boolean) => void ipcRenderer.invoke(IPC.captureRecordingMode, active),
+    frame: (request: CaptureFrameRequest) => ipcRenderer.invoke(IPC.captureFrame, request),
+    startAutoScroll: (request: AutoScrollRequest) =>
+      ipcRenderer.invoke(IPC.captureAutoScrollStart, request),
+    stopAutoScroll: () => ipcRenderer.invoke(IPC.captureAutoScrollStop),
+    onAutoScrollEnded: (callback: (event: AutoScrollEnded) => void) =>
+      on(IPC.captureAutoScrollEnded, callback)
   },
   editor: {
     getCapture: (id: string) => ipcRenderer.invoke(IPC.editorGetCapture, id),
@@ -127,6 +146,50 @@ const api: SnapleafApi = {
   laser: {
     onEvent: (callback: (event: LaserEvent) => void) => on(IPC.laserEvent, callback)
   },
+  annotate: {
+    toggle: () => ipcRenderer.invoke(IPC.annotateToggle),
+    stop: () => ipcRenderer.invoke(IPC.annotateStop),
+    getInit: () => ipcRenderer.invoke(IPC.annotateGetInit),
+    onInit: (callback: (init: LiveAnnotateInit | null) => void) => on(IPC.annotateInit, callback),
+    onState: (callback: (state: LiveAnnotateState) => void) => on(IPC.annotateState, callback),
+    selectTool: (tool: LiveAnnotateTool) => ipcRenderer.invoke(IPC.annotateSelectTool, tool),
+    moveToolbar: (displayId: number) => ipcRenderer.invoke(IPC.annotateMoveToolbar, displayId),
+    beginToolbarDrag: (drag: LiveAnnotateToolbarDrag): Promise<boolean> =>
+      ipcRenderer.invoke(IPC.annotateToolbarDragBegin, drag),
+    endToolbarDrag: (drag: { pointer: { x: number; y: number } }) =>
+      ipcRenderer.invoke(IPC.annotateToolbarDragEnd, drag),
+    onToolbarDrop: (callback: (drop: LiveAnnotateToolbarDrop) => void) =>
+      on(IPC.annotateToolbarDrop, callback),
+    resume: (): Promise<boolean> => ipcRenderer.invoke(IPC.annotateResume),
+    setToolbarHover: (hover: boolean) =>
+      void ipcRenderer.invoke(IPC.annotateToolbarHover, hover).catch(() => undefined),
+    holdTool: (tool: LiveAnnotateTool | null) =>
+      void ipcRenderer.invoke(IPC.annotateHoldTool, tool).catch(() => undefined),
+    setPaused: (paused: boolean) =>
+      void ipcRenderer.invoke(IPC.annotateSetPaused, paused).catch(() => undefined),
+    setLocked: (locked: boolean) =>
+      void ipcRenderer.invoke(IPC.annotateSetLocked, locked).catch(() => undefined),
+    setDocument: (displayId: number, annotations: unknown[]) =>
+      ipcRenderer.send(IPC.annotateDocument, displayId, annotations),
+    toggleSpotlight: (): Promise<boolean> => ipcRenderer.invoke(IPC.annotateToggleSpotlight),
+    onClosePrompt: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on(IPC.annotateClosePrompt, listener);
+      return () => ipcRenderer.removeListener(IPC.annotateClosePrompt, listener);
+    },
+    closeDecision: (decision: LiveAnnotateCloseDecision) =>
+      ipcRenderer.invoke(IPC.annotateCloseDecision, decision),
+    magnifierSource: (): Promise<LiveAnnotateMagnifierSource> =>
+      ipcRenderer.invoke(IPC.annotateMagnifierSource),
+    snapshotScreen: (point?: { x: number; y: number }): Promise<LiveAnnotateSnapshotScreen> =>
+      ipcRenderer.invoke(IPC.annotateSnapshotScreen, point),
+    saveSnapshot: (request: LiveAnnotateSnapshotRequest): Promise<LiveAnnotateSnapshotResult> =>
+      ipcRenderer.invoke(IPC.annotateSaveSnapshot, request),
+    sendToEditor: (request: LiveAnnotateSnapshotRequest) =>
+      ipcRenderer.invoke(IPC.annotateSendToEditor, request),
+    printSnapshot: (dataUrl: string) => ipcRenderer.invoke(IPC.annotatePrintSnapshot, dataUrl),
+    copySnapshot: (dataUrl: string) => ipcRenderer.invoke(IPC.annotateCopySnapshot, dataUrl)
+  },
   recording: {
     permissions: () => ipcRenderer.invoke(IPC.recordingPermissions),
     requestMicrophoneAccess: () => ipcRenderer.invoke(IPC.recordingRequestMicrophone),
@@ -139,7 +202,9 @@ const api: SnapleafApi = {
     appendChunk: (chunk: ArrayBuffer) => ipcRenderer.invoke(IPC.recordingChunk, chunk),
     finish: (request: RecordingFinishRequest): Promise<RecordingResult> =>
       ipcRenderer.invoke(IPC.recordingFinish, request),
+    read: (): Promise<RecordingFileData> => ipcRenderer.invoke(IPC.recordingRead),
     save: () => ipcRenderer.invoke(IPC.recordingSave),
+    saveGif: (data: ArrayBuffer) => ipcRenderer.invoke(IPC.recordingSaveGif, data),
     discard: () => ipcRenderer.invoke(IPC.recordingDiscard)
   },
   debug: {

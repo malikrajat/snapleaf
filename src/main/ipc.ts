@@ -14,8 +14,16 @@ import type { Settings } from '../shared/settings';
 import { printImage } from './print';
 import type {
   AppInfo,
+  AutoScrollRequest,
   CaptureAction,
+  CaptureFrameRequest,
   HotkeyStatus,
+  LiveAnnotateCloseDecision,
+  LiveAnnotateInit,
+  LiveAnnotateMagnifierSource,
+  LiveAnnotateSnapshotRequest,
+  LiveAnnotateSnapshotResult,
+  LiveAnnotateSnapshotScreen,
   OcrRecognizeRequest,
   OcrSaveRequest,
   OverlayConfirm,
@@ -54,6 +62,37 @@ interface IpcDependencies {
   /** Loads the recording module on first use; it is not part of startup. */
   getRecording: () => Promise<RecordingService>;
   isRecordingActive: () => boolean;
+  /** Lazily loaded live-annotation layer over the running desktop. */
+  liveAnnotate: {
+    toggle: () => Promise<boolean>;
+    stop: () => boolean;
+    closeDecision: (senderId: number, decision: LiveAnnotateCloseDecision) => void;
+    pause: () => boolean;
+    resume: () => boolean;
+    getInit: (senderId: number) => LiveAnnotateInit | null;
+    selectTool: (senderId: number, tool: unknown) => void;
+    moveToolbar: (senderId: number, displayId: unknown) => void;
+    beginToolbarDrag: (senderId: number, drag: unknown) => boolean;
+    endToolbarDrag: (senderId: number, drag: unknown) => void;
+    setToolbarHover: (senderId: number, hover: unknown) => void;
+    holdTool: (senderId: number, tool: unknown) => void;
+    setPaused: (senderId: number, paused: boolean) => void;
+    setLocked: (senderId: number, locked: boolean) => void;
+    setDocument: (senderId: number, displayId: unknown, annotations: unknown) => void;
+    toggleSpotlight: (senderId: number) => Promise<boolean>;
+    magnifierSource: (senderId: number) => Promise<LiveAnnotateMagnifierSource>;
+    snapshotScreen: (
+      senderId: number,
+      point?: { x: number; y: number }
+    ) => Promise<LiveAnnotateSnapshotScreen>;
+    saveSnapshot: (
+      senderId: number,
+      request: LiveAnnotateSnapshotRequest
+    ) => Promise<LiveAnnotateSnapshotResult>;
+    sendToEditor: (senderId: number, request: LiveAnnotateSnapshotRequest) => Promise<void>;
+    printSnapshot: (senderId: number, dataUrl: unknown) => Promise<void>;
+    copySnapshot: (senderId: number, dataUrl: unknown) => Promise<void>;
+  };
 }
 
 function handle(channel: string, fn: (...args: any[]) => unknown): void {
@@ -243,6 +282,18 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC.captureRecordingMode, (event, active: unknown) => {
     capture.setRecordingMode(event.sender.id, Boolean(active));
   });
+  handle(IPC.captureFrame, (event, request: CaptureFrameRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid frame request');
+    if (!Number.isFinite(request.displayId)) throw new Error('Invalid display');
+    if (!request.region || !Number.isFinite(request.region.width) || !Number.isFinite(request.region.height)) {
+      throw new Error('Invalid frame region');
+    }
+    return capture.captureRegionFrame(event.sender.id, request);
+  });
+  handle(IPC.captureAutoScrollStart, (event, request: AutoScrollRequest) =>
+    capture.startAutoScroll(event.sender.id, request)
+  );
+  handle(IPC.captureAutoScrollStop, (event) => capture.stopAutoScroll(event.sender.id));
   handle(IPC.captureSelectDisplay, (event, displayId: unknown, fullscreen: unknown) => {
     if (!Number.isFinite(displayId)) throw new Error('Invalid display');
     return capture.selectDisplay(event.sender.id, Number(displayId), fullscreen !== false);
@@ -356,6 +407,73 @@ export function registerIpc(deps: IpcDependencies): void {
     notification.show();
   });
 
+  handle(IPC.annotateToggle, () => deps.liveAnnotate.toggle());
+  handle(IPC.annotateStop, () => deps.liveAnnotate.stop());
+  handle(IPC.annotateCloseDecision, (event, decision: unknown) => {
+    if (decision !== 'clear' && decision !== 'keep' && decision !== 'cancel') {
+      throw new Error('Invalid close decision');
+    }
+    deps.liveAnnotate.closeDecision(event.sender.id, decision);
+  });
+  handle(IPC.annotateGetInit, (event) => deps.liveAnnotate.getInit(event.sender.id));
+  handle(IPC.annotateSelectTool, (event, tool: unknown) => {
+    deps.liveAnnotate.selectTool(event.sender.id, tool);
+  });
+  handle(IPC.annotateMoveToolbar, (event, displayId: unknown) => {
+    deps.liveAnnotate.moveToolbar(event.sender.id, displayId);
+  });
+  handle(IPC.annotateToolbarDragBegin, (event, drag: unknown) =>
+    deps.liveAnnotate.beginToolbarDrag(event.sender.id, drag)
+  );
+  handle(IPC.annotateToolbarDragEnd, (event, drag: unknown) => {
+    deps.liveAnnotate.endToolbarDrag(event.sender.id, drag);
+  });
+  handle(IPC.annotateResume, () => deps.liveAnnotate.resume());
+  handle(IPC.annotateToolbarHover, (event, hover: unknown) => {
+    deps.liveAnnotate.setToolbarHover(event.sender.id, hover);
+  });
+  handle(IPC.annotateHoldTool, (event, tool: unknown) => {
+    deps.liveAnnotate.holdTool(event.sender.id, tool);
+  });
+  handle(IPC.annotateSetPaused, (event, paused: unknown) => {
+    deps.liveAnnotate.setPaused(event.sender.id, Boolean(paused));
+  });
+  handle(IPC.annotateSetLocked, (event, locked: unknown) => {
+    deps.liveAnnotate.setLocked(event.sender.id, Boolean(locked));
+  });
+  handle(IPC.annotateToggleSpotlight, (event) => deps.liveAnnotate.toggleSpotlight(event.sender.id));
+  ipcMain.on(IPC.annotateDocument, (event, displayId: unknown, annotations: unknown) => {
+    deps.liveAnnotate.setDocument(event.sender.id, displayId, annotations);
+  });
+  handle(IPC.annotateMagnifierSource, (event) => deps.liveAnnotate.magnifierSource(event.sender.id));
+  handle(IPC.annotateSnapshotScreen, (event, point: unknown) => {
+    const target =
+      point &&
+      typeof point === 'object' &&
+      Number.isFinite((point as { x?: unknown }).x) &&
+      Number.isFinite((point as { y?: unknown }).y)
+        ? { x: Number((point as { x: number }).x), y: Number((point as { y: number }).y) }
+        : undefined;
+    return deps.liveAnnotate.snapshotScreen(event.sender.id, target);
+  });
+  handle(IPC.annotateSaveSnapshot, (event, request: LiveAnnotateSnapshotRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
+    validateDataUrl(request.dataUrl);
+    return deps.liveAnnotate.saveSnapshot(event.sender.id, request);
+  });
+  handle(IPC.annotateSendToEditor, (event, request: LiveAnnotateSnapshotRequest) => {
+    if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
+    validateDataUrl(request.dataUrl);
+    return deps.liveAnnotate.sendToEditor(event.sender.id, request);
+  });
+  handle(IPC.annotatePrintSnapshot, (event, dataUrl: unknown) => {
+    validateDataUrl(dataUrl);
+    return deps.liveAnnotate.printSnapshot(event.sender.id, dataUrl);
+  });
+  handle(IPC.annotateCopySnapshot, async (event, dataUrl: unknown) => {
+    await deps.liveAnnotate.copySnapshot(event.sender.id, dataUrl);
+  });
+
   handle(IPC.recordingPermissions, async () => {
     const recording = await deps.getRecording();
     return recording.permissions();
@@ -390,10 +508,19 @@ export function registerIpc(deps: IpcDependencies): void {
     const recording = await deps.getRecording();
     return recording.finish(event.sender.id, request);
   });
+  handle(IPC.recordingRead, async (event) => {
+    const recording = await deps.getRecording();
+    return recording.read(event.sender.id);
+  });
   handle(IPC.recordingSave, async (event) => {
     const recording = await deps.getRecording();
     if (!recording.isActive()) throw new Error('No recording to save');
     return recording.save(event.sender.id);
+  });
+  handle(IPC.recordingSaveGif, async (event, data: unknown) => {
+    const recording = await deps.getRecording();
+    if (!recording.isActive()) throw new Error('No recording to save');
+    return recording.saveGif(event.sender.id, data);
   });
   handle(IPC.recordingDiscard, async (event) => {
     const recording = await deps.getRecording();

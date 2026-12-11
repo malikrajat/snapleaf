@@ -1,6 +1,6 @@
 {
   "name": "snapleaf",
-  "version": "4.0.0",
+  "version": "5.0.0",
   "description": "Fast, local-first screenshot and screen recording with annotation and sharing.",
   "main": "./out/main/index.js",
   "author": {
@@ -34,6 +34,7 @@
     "test:e2e:packaged": "node scripts/e2e-packaged.mjs"
   },
   "dependencies": {
+    "gifenc": "^1.0.3",
     "lucide-react": "^1.78.0",
     "node-screenshots": "0.2.8",
     "qrcode": "^1.5.4",
