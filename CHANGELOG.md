@@ -5,7 +5,8 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+
+## [5.0.0] - 2026-12-10
 
 ### Added
 
@@ -22,19 +23,6 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   one-click moves.
 - **Curved line without an arrowhead.** A curved-line tool joins the straight
   line and curved arrow, so a smooth line no longer has to carry an arrow head.
-
-### Changed
-
-- The **pixel eraser** now uses a grid-with-X symbol instead of a slash, making
-  it distinct from the line tool. The object eraser keeps the eraser symbol.
-- Recording mute is now a labelled **Mute / Muted** control, available in the
-  audio panel before recording starts and in the live dock. **Ctrl+M** toggles
-  it while recording.
-
-## [5.0.0] - 2026-12-10
-
-### Added
-
 - **Pause and resume screen recording.** The live recording dock pauses video
   and audio together, freezes the timer and leaves the paused period out of the
   file. Resume continues the same recording; disabled audio stays disabled.
@@ -95,6 +83,15 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The live annotation main module and renderer page are dynamic chunks loaded only
   on first use, then kept warm for instant reopening. See
   [docs/LIVE-ANNOTATION.md](docs/LIVE-ANNOTATION.md).
+
+### Changed
+
+- The **pixel eraser** now uses a grid-with-X symbol instead of a slash, making
+  it distinct from the line tool. The object eraser keeps the eraser symbol.
+- Recording mute is now a labelled **Mute / Muted** control, available in the
+  audio panel before recording starts and in the live dock. **Ctrl+M** toggles
+  it while recording.
+
 
 ## [4.0.0] - 2026-12-09
 
