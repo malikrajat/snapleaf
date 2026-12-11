@@ -117,6 +117,101 @@ body[data-route="overlay"] #root {
   background: transparent;
 }
 
+body[data-route="annotate-paused"] {
+  background: transparent;
+  overflow: hidden;
+}
+body[data-route="annotate-paused"] #root {
+  background: transparent;
+}
+
+.annotate-paused-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 100%;
+  padding: 10px 12px;
+  color: #f2f4f7;
+  background: #10161d;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.42);
+  -webkit-app-region: drag;
+}
+.annotate-paused-card button {
+  -webkit-app-region: no-drag;
+}
+.annotate-paused-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  color: #9ed1ff;
+  background: rgba(30, 144, 255, 0.18);
+  border: 1px solid rgba(98, 183, 255, 0.35);
+  border-radius: 10px;
+}
+.annotate-paused-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.annotate-paused-copy strong {
+  font-size: 12.5px;
+}
+.annotate-paused-copy span {
+  color: #aeb9c7;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.annotate-paused-copy kbd {
+  padding: 1px 4px;
+  color: #eaf3ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 4px;
+}
+.annotate-paused-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+.annotate-paused-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  color: #eef3fa;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.annotate-paused-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+}
+.annotate-paused-button.primary {
+  color: #ffffff;
+  background: #1e90ff;
+  border-color: #1e90ff;
+}
+.annotate-paused-button.primary:hover:not(:disabled) {
+  background: #1878d4;
+}
+.annotate-paused-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 button,
 input,
 select,
@@ -3863,6 +3958,17 @@ body[data-route="laser"] #root {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+.recording-dock-dot.is-paused {
+  background: #ffcc00;
+  box-shadow: 0 0 0 4px rgba(255, 204, 0, 0.18);
+  animation: none;
+}
+.scroll-dock.is-live {
+  border-color: rgba(30, 144, 255, 0.42);
+}
+.scroll-dock .recording-dock-copy strong .recording-dock-format {
+  margin-left: auto;
+}
 .recording-dock-copy {
   min-width: 0;
   flex: 1;
@@ -3950,7 +4056,8 @@ body[data-route="laser"] #root {
 .recording-dock-icon-button:hover:not(:disabled) {
   background: rgba(15, 23, 36, 0.08);
 }
-.recording-dock-icon-button.is-on {
+.recording-dock-icon-button.is-on,
+.recording-dock-button.is-on {
   background: #1e90ff;
   border-color: #1e90ff;
   color: #fff;
@@ -4220,6 +4327,30 @@ body[data-route="laser"] #root {
 .recording-audio-field select:disabled {
   opacity: 0.5;
 }
+.recording-audio-mute {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  width: 100%;
+  color: #1f2937;
+  font-size: 10px;
+  font-weight: 700;
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 36, 0.2);
+  border-radius: 0;
+  cursor: pointer;
+}
+.recording-audio-mute.is-on {
+  color: #ffffff;
+  background: #1e90ff;
+  border-color: #1e90ff;
+}
+.recording-audio-mute:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .recording-audio-allow {
   display: inline-flex;
   align-items: center;
@@ -4328,4 +4459,916 @@ body[data-route="laser"] #root {
   .permission-actions {
     grid-column: 1 / -1;
   }
+}
+
+/* Live annotation ------------------------------------------------------- */
+body[data-route="annotate"] {
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+}
+body[data-route="annotate"] #root {
+  background: transparent;
+}
+.live-annotate-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+.live-annotate-root.is-cursor-hidden .live-annotate-canvas,
+.live-annotate-root.is-cursor-hidden .live-annotate-ui-canvas {
+  cursor: none !important;
+}
+.live-annotate-root[data-locked="true"] .live-annotate-canvas {
+  pointer-events: none;
+}
+.annotate-spotlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.annotate-spotlight-hole {
+  position: absolute;
+  border-radius: 18px;
+  box-shadow: 0 0 0 9999px rgba(4, 8, 12, 0.74);
+}
+.live-annotate-root.is-area-mode .live-annotate-canvas {
+  cursor: crosshair;
+}
+.annotate-area-selection {
+  position: absolute;
+  z-index: 46;
+  border: 2px dashed #ffffff;
+  outline: 1px solid #1e90ff;
+  background: rgba(30, 144, 255, 0.14);
+  box-shadow: 0 0 0 9999px rgba(4, 8, 12, 0.24);
+  pointer-events: none;
+}
+.live-annotate-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+  cursor: crosshair;
+}
+.live-annotate-root[data-tool="pointer"] .live-annotate-canvas {
+  pointer-events: none;
+  cursor: default;
+}
+.live-annotate-root[data-tool="text"] .live-annotate-canvas {
+  cursor: text;
+}
+.live-annotate-root[data-tool="eraser"] .live-annotate-canvas {
+  cursor: cell;
+}
+.annotate-toolbar-shell {
+  position: absolute;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 20px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.annotate-toolbar-shell[data-placement="bottom"] {
+  flex-direction: column-reverse;
+}
+.annotate-toolbar-shell[data-placement="left"],
+.annotate-toolbar-shell[data-placement="right"] {
+  align-items: center;
+}
+.annotate-toolbar-shell.is-dragging {
+  opacity: 0;
+}
+.annotate-toolbar-shell.is-dragging .annotate-drag-handle {
+  cursor: grabbing;
+}
+.annotate-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 20px);
+  padding: 7px 8px;
+  overflow-x: auto;
+  color: #f4f7fb;
+  background: rgba(18, 20, 24, var(--annotate-opacity, 0.93));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 16px;
+  box-shadow: 0 18px 55px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(20px);
+  zoom: var(--annotate-scale, 1);
+  pointer-events: auto;
+  scrollbar-width: none;
+}
+.annotate-toolbar-shell[data-placement="left"] .annotate-toolbar,
+.annotate-toolbar-shell[data-placement="right"] .annotate-toolbar {
+  flex-direction: column;
+  max-width: none;
+  max-height: calc(100vh - 36px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.annotate-toolbar-shell[data-placement="left"] .annotate-group,
+.annotate-toolbar-shell[data-placement="right"] .annotate-group {
+  flex-direction: column;
+}
+.annotate-toolbar-shell[data-placement="left"] .annotate-divider,
+.annotate-toolbar-shell[data-placement="right"] .annotate-divider {
+  width: 24px;
+  height: 1px;
+  margin: 5px 0;
+}
+.annotate-toolbar-shell[data-placement="left"] .annotate-popover,
+.annotate-toolbar-shell[data-placement="right"] .annotate-popover {
+  position: absolute;
+  top: 0;
+}
+.annotate-toolbar-shell[data-placement="left"] .annotate-popover {
+  left: calc(100% + 8px);
+}
+.annotate-toolbar-shell[data-placement="right"] .annotate-popover {
+  right: calc(100% + 8px);
+  left: auto;
+}
+.annotate-drag-handle {
+  color: #aeb9c7;
+  cursor: grab;
+}
+.annotate-toolbar-shell.is-compact .annotate-toolbar {
+  gap: 2px;
+  padding: 4px 5px;
+  border-radius: 12px;
+}
+.annotate-toolbar-shell.is-compact .annotate-tool {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+.annotate-toolbar-shell.is-compact .annotate-tool svg {
+  width: 15px;
+  height: 15px;
+}
+.annotate-toolbar-shell.is-compact .annotate-divider {
+  height: 18px;
+  margin: 0 2px;
+}
+.annotate-toolbar-shell.is-compact[data-placement="left"] .annotate-divider,
+.annotate-toolbar-shell.is-compact[data-placement="right"] .annotate-divider {
+  width: 18px;
+  height: 1px;
+  margin: 2px 0;
+}
+.annotate-toolbar-shell.is-compact .annotate-color-dot {
+  right: 2px;
+  bottom: 2px;
+  width: 6px;
+  height: 6px;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-toolbar,
+.annotate-toolbar-shell.is-high-contrast .annotate-popover,
+.annotate-toolbar-shell.is-high-contrast .annotate-pill {
+  color: #ffffff;
+  background: #000000;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #000000, 0 18px 55px rgba(0, 0, 0, 0.65);
+  backdrop-filter: none;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-tool {
+  color: #ffffff;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-tool:hover {
+  background: #2c2c2c;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-tool.is-active,
+.annotate-toolbar-shell.is-high-contrast .annotate-tool.is-on {
+  color: #000000;
+  background: #ffd60a;
+  box-shadow: inset 0 0 0 1px #ffffff;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-divider {
+  background: rgba(255, 255, 255, 0.78);
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-color-dot {
+  border-color: #000000;
+  box-shadow: 0 0 0 1px #ffffff;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-close {
+  color: #ff8b82;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-segmented {
+  background: #1a1a1a;
+}
+.annotate-toolbar-shell.is-high-contrast .annotate-segmented button.is-active {
+  color: #000000;
+  background: #ffd60a;
+}
+.annotate-toolbar::-webkit-scrollbar {
+  display: none;
+}
+.annotate-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.annotate-divider {
+  flex: none;
+  width: 1px;
+  height: 24px;
+  margin: 0 5px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.annotate-tool {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: #e7edf5;
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+.annotate-tool:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+.annotate-tool:active {
+  transform: scale(0.94);
+}
+.annotate-tool.is-active {
+  color: #ffffff;
+  background: #1e90ff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.annotate-tool.is-on {
+  color: #111111;
+  background: #ffd60a;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+.annotate-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.annotate-color-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.annotate-close {
+  color: #ffb4ad;
+}
+.annotate-close:hover {
+  background: rgba(255, 86, 72, 0.2);
+}
+.annotate-notice {
+  padding: 7px 12px;
+  color: #f4f7fb;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(12, 16, 22, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+.annotate-notice.error {
+  color: #ffd0cc;
+  border-color: rgba(255, 99, 88, 0.5);
+}
+.annotate-notice.success {
+  color: #c8f7d4;
+  border-color: rgba(74, 222, 128, 0.35);
+}
+.annotate-popover {
+  width: 330px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  color: #eef3fa;
+  background: rgba(18, 20, 24, var(--annotate-opacity, 0.93));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(20px);
+  zoom: var(--annotate-scale, 1);
+  pointer-events: auto;
+}
+.annotate-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 2px 0 8px;
+  color: #aeb9c7;
+  font-size: 12px;
+}
+.annotate-popover-head strong {
+  color: #ffffff;
+  font-size: 12.5px;
+}
+.annotate-popover-head:not(:first-child) {
+  margin-top: 16px;
+}
+.annotate-swatches {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.annotate-swatches button {
+  width: 100%;
+  padding: 0;
+  aspect-ratio: 1;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+.annotate-swatches button.is-active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #1e90ff;
+}
+.annotate-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: #b9c4d2;
+  font-size: 12px;
+}
+.annotate-range span {
+  flex: 0 0 auto;
+  min-width: 64px;
+}
+.annotate-range input {
+  flex: 1;
+  accent-color: #1e90ff;
+}
+.annotate-range b {
+  flex: 0 0 auto;
+  min-width: 38px;
+  color: #ffffff;
+  font-weight: 600;
+  text-align: right;
+}
+.annotate-emojis {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.annotate-emojis button {
+  padding: 8px 0;
+  font-size: 24px;
+  line-height: 1;
+  background: rgba(255, 255, 255, 0.06);
+  border: 2px solid transparent;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.annotate-emojis button:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.annotate-emojis button.is-active {
+  background: rgba(30, 144, 255, 0.2);
+  border-color: #1e90ff;
+}
+.annotate-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: #d8e0ea;
+  font-size: 12.5px;
+}
+.annotate-check input {
+  accent-color: #1e90ff;
+}
+.annotate-note {
+  margin-top: 10px;
+  color: #9aa7b5;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.annotate-option-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.annotate-displays {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.annotate-display-button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  color: #eef3fa;
+  font-size: 11.5px;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.annotate-display-button:hover {
+  background: rgba(30, 144, 255, 0.18);
+  border-color: rgba(98, 183, 255, 0.5);
+}
+.annotate-display-button.is-active {
+  background: rgba(30, 144, 255, 0.22);
+  border-color: rgba(98, 183, 255, 0.6);
+}
+.annotate-display-button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.annotate-display-button small {
+  color: #9fafc0;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.annotate-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.annotate-preset {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  color: #eef3fa;
+  text-align: left;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.annotate-preset:hover {
+  background: rgba(30, 144, 255, 0.18);
+  border-color: rgba(98, 183, 255, 0.5);
+}
+.annotate-preset strong {
+  font-size: 12px;
+}
+.annotate-preset span {
+  color: #9fafc0;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.annotate-small-button {
+  padding: 7px 10px;
+  color: #eef3fa;
+  font-size: 11.5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.annotate-small-button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+.annotate-text-input {
+  position: absolute;
+  z-index: 60;
+  min-width: 180px;
+  max-width: min(480px, 80vw);
+  padding: 4px 7px;
+  overflow: hidden;
+  line-height: 1.2;
+  background: rgba(8, 12, 18, 0.55);
+  border: 1.5px dashed;
+  border-radius: 7px;
+  outline: none;
+  resize: none;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(6px);
+}
+.annotate-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}
+.annotate-emoji-input {
+  max-width: 90px;
+  font-size: 20px;
+  text-align: center;
+}
+
+/* Live annotation enhancements ----------------------------------------- */
+.live-annotate-ui-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+}
+.annotate-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 13px;
+  color: #f4f7fb;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: rgba(18, 20, 24, var(--annotate-opacity, 0.93));
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  border-radius: 999px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(18px);
+  zoom: var(--annotate-scale, 1);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.annotate-pill:hover {
+  background: rgba(30, 144, 255, 0.24);
+  border-color: rgba(98, 183, 255, 0.65);
+}
+.annotate-pill-key {
+  padding: 2px 6px;
+  color: #aeb9c7;
+  font-size: 10.5px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 5px;
+}
+.annotate-selection-bar {
+  position: absolute;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 6px 5px 10px;
+  color: #eef3fa;
+  font-size: 11.5px;
+  background: rgba(18, 20, 24, 0.96);
+  border: 1px solid rgba(30, 144, 255, 0.5);
+  border-radius: 10px;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(16px);
+  pointer-events: auto;
+}
+.annotate-selection-bar > span {
+  color: #b9c7d8;
+  white-space: nowrap;
+}
+.annotate-selection-delete,
+.annotate-selection-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  color: #ffd2ce;
+  font-size: 11.5px;
+  background: rgba(255, 86, 72, 0.15);
+  border: 1px solid rgba(255, 86, 72, 0.28);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.annotate-selection-delete:hover {
+  background: rgba(255, 86, 72, 0.28);
+}
+.annotate-selection-done {
+  color: #d8e3ef;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.16);
+}
+.annotate-style-popover {
+  width: 360px;
+}
+.annotate-style-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 12px;
+  margin-top: 8px;
+}
+.annotate-style-grid .annotate-check {
+  margin-top: 0;
+  font-size: 11.5px;
+}
+.annotate-swatches.recent {
+  margin-bottom: 10px;
+}
+.annotate-custom-emoji {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+}
+.annotate-custom-emoji input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  color: #eef3fa;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  outline: none;
+}
+.annotate-custom-emoji input:focus {
+  border-color: #1e90ff;
+}
+.annotate-magnifier-video {
+  position: fixed;
+  top: -10px;
+  left: -10px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.annotate-text-input.is-note {
+  max-width: min(520px, 80vw);
+  padding: 12px;
+  border-style: solid;
+  border-width: 1.5px;
+  border-radius: 8px;
+  line-height: 1.25;
+  resize: both;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.36);
+}
+.annotate-text-input.is-note::placeholder {
+  color: rgba(10, 14, 20, 0.45);
+}
+.annotate-timer-widget {
+  position: absolute;
+  z-index: 48;
+  top: 18px;
+  left: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  color: #f4f7fb;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(18, 20, 24, var(--annotate-opacity, 0.93));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(16px);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.annotate-timer-widget small {
+  color: #9fafc0;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.annotate-timer-widget.is-finished {
+  color: #111111;
+  background: #ffd60a;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.annotate-countdown {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #ffffff;
+  text-align: center;
+  text-shadow: 0 8px 40px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.annotate-countdown > div {
+  font-size: clamp(64px, 14vw, 180px);
+  font-weight: 800;
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.annotate-countdown > span {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.annotate-countdown.is-finished > div {
+  color: #ffd60a;
+  font-size: clamp(54px, 10vw, 128px);
+}
+.annotate-timer-popover {
+  width: 330px;
+}
+.annotate-segmented {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 9px;
+}
+.annotate-segmented button {
+  flex: 1;
+  padding: 7px 8px;
+  color: #b9c7d8;
+  font-size: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.annotate-segmented button.is-active {
+  color: #ffffff;
+  background: #1e90ff;
+}
+.annotate-timer-readout {
+  margin: 14px 0 6px;
+  color: #ffffff;
+  font-size: 40px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  letter-spacing: -0.02em;
+}
+.annotate-timer-readout.is-finished {
+  color: #ffd60a;
+}
+.annotate-timer-inputs {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+.annotate-timer-inputs label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  color: #9fafc0;
+  font-size: 11px;
+}
+.annotate-timer-inputs input {
+  width: 100%;
+  padding: 7px 9px;
+  color: #eef3fa;
+  font-size: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  outline: none;
+}
+.annotate-timer-inputs input:focus {
+  border-color: #1e90ff;
+}
+.annotate-timer-presets,
+.annotate-timer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.annotate-small-button.primary {
+  color: #ffffff;
+  background: #1e90ff;
+  border-color: #1e90ff;
+}
+.annotate-small-button.primary:hover {
+  background: #3aa0ff;
+}
+.annotate-small-button svg {
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+.annotate-close-prompt {
+  position: absolute;
+  z-index: 80;
+  top: 50%;
+  left: 50%;
+  width: min(380px, calc(100vw - 32px));
+  padding: 20px;
+  color: #eef3fa;
+  background: rgba(18, 20, 24, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 16px;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.62);
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(22px);
+  pointer-events: auto;
+}
+.annotate-close-prompt strong {
+  font-size: 17px;
+}
+.annotate-close-prompt p {
+  margin: 8px 0 16px;
+  color: #aeb9c7;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.annotate-close-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.annotate-close-actions button {
+  padding: 9px 12px;
+  color: #eef3fa;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.annotate-close-actions button:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.annotate-close-actions .annotate-close-clear {
+  color: #ffd2ce;
+  background: rgba(255, 86, 72, 0.16);
+  border-color: rgba(255, 86, 72, 0.3);
+}
+.annotate-close-actions .annotate-close-clear:hover {
+  background: rgba(255, 86, 72, 0.28);
+}
+.annotate-close-actions .annotate-close-keep {
+  color: #c8f7d4;
+  background: rgba(74, 222, 128, 0.14);
+  border-color: rgba(74, 222, 128, 0.3);
+}
+.annotate-close-actions .annotate-close-keep:hover {
+  background: rgba(74, 222, 128, 0.24);
+}
+
+/* Settings — live annotation key pickers -------------------------------- */
+.tool-key-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 22px;
+  margin-top: 12px;
+}
+.tool-key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+.tool-key-row span {
+  color: var(--text-soft);
+  font-size: 12.5px;
+}
+.keycode-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+.keycode-picker .button {
+  min-width: 96px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+@media (max-width: 820px) {
+  .tool-key-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.annotate-popover {
+  max-height: min(70vh, 620px);
+  overflow-y: auto;
+}
+.annotate-popover::-webkit-scrollbar {
+  width: 8px;
+}
+.annotate-popover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
 }

@@ -52,13 +52,49 @@ Neither workflow requires saving first. Both write the same final image.
 ## Features
 
 - **Capture** a region, a full display, an existing image, or import from disk.
+- **Annotate the live screen.** Press **Alt+Shift+A** (changeable in Settings) to
+  open a transparent floating toolbar over the running desktop. The screen stays
+  live — nothing is frozen, recorded or captured when the layer starts. The
+  **Pointer** tool passes clicks to apps underneath, while **Select** lets you
+  move, resize and delete one drawing. Use pen, highlighter, laser, line, curved
+  line or curved arrow, rectangle, ellipse, triangle, diamond, numbered steps,
+  text, sticky notes/callouts, emoji stamps, reactions or the object/pixel
+  erasers. There is also a magnifier lens, an eyedropper, recent colors, filled/dashed shapes,
+  bold/background/outline text, and an explicit **Copy** and **Save** button.
+  Save writes to the Gallery, the configured save folder (Pictures/Snapleaf by
+  default), a PNG/JPEG file dialog, or file + Gallery, depending on Settings;
+  copy goes to the clipboard. Send a composite straight to the full editor,
+  print it, or drag a **Save area** rectangle to keep only part of the screen.
+  A high-contrast toolbar mode is available for bright projectors.
+  Drag the toolbar anywhere, choose top/bottom/left/right, resize it, make it
+  translucent, auto-hide it, or start collapsed. Drag the toolbar grip or the
+  collapsed pill to any position on any monitor and drop it exactly there; the
+  monitor button and options panel also move it between displays.
+  Presenter tools include a stopwatch/countdown, a spotlight around the active
+  window, lock drawings, pause without clearing (a visible pause card offers
+  Resume and End), and an optional hidden cursor.
+  If the overlay restarts or a monitor layout changes, committed drawings are
+  restored; each display gets its own DPI-correct transparent layer. Closing can
+  clear, keep the drawings hidden, or ask. Use **Tab** to collapse to a small
+  pill, hold keys for a temporary pointer/laser/eraser, and set every tool key in
+  **Settings → Live annotation**. The whole feature is lazy-loaded on first use.
+  The magnifier uses a live screen preview only while it is selected and is
+  never recorded. See [docs/LIVE-ANNOTATION.md](docs/LIVE-ANNOTATION.md).
 - **Record a screen region inside the existing capture overlay**: draw a box, press Record
   in the same action bar, keep using the existing pen/line/arrow/box/text/eraser tools,
   switch the Hand tool to operate the app underneath, and Stop to reveal Download in the
-  same overlay. MP4 by default (WebM fallback), microphone/system audio, conference-device
-  switching and mute. No separate recorder window or preview screen. The recorder and audio
-  mixer are lazy-loaded, and microphone access is requested only when you press Record or open
-  the audio menu. See [docs/RECORDING.md](docs/RECORDING.md).
+  same overlay. Pause and resume the video and audio together at any point. MP4 by default
+  (WebM fallback), microphone/system audio, conference-device switching and a labelled
+  Mute/Muted control before or during recording (Ctrl+M; the file records real silence).
+  GIF is available in Settings and from the ready dock; it is
+  converted locally at 10 fps for up to 60 seconds. No separate recorder window or preview
+  screen. The recorder and audio mixer are lazy-loaded, and microphone access is requested
+  only when you press Record or open the audio menu. See [docs/RECORDING.md](docs/RECORDING.md).
+- **Capture a whole scrolling page**: press the Full page button in the action bar, start at
+  the top of the page, and scroll down normally. Snapleaf stitches only the newly revealed
+  rows into one tall PNG. On Windows, an optional Auto-scroll helper scrolls while it
+  samples. The output opens in the editor. See
+  [docs/FULL-PAGE-CAPTURE.md](docs/FULL-PAGE-CAPTURE.md).
 - **Annotate inline**, while the selector is still on screen: pen, line, arrow, rectangle,
   ellipse, marker, text, auto-numbered steps, pixelate, an individual-annotation eraser,
   color, size, undo/redo, resize handles, and

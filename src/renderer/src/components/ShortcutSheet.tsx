@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Keyboard, MousePointer2, PenLine, X } from 'lucide-react';
+import { Highlighter, Keyboard, MousePointer2, PenLine, X } from 'lucide-react';
 import type { HotkeyBinding } from '@shared/settings';
 import { formatLaserHotkey } from '@shared/laser';
 import { api } from '../lib/api';
@@ -94,6 +94,10 @@ export function ShortcutSheet() {
           label: 'Full screen and copy'
         },
         {
+          keys: binding(settings?.hotkeys.annotate, 'Alt + Shift + A'),
+          label: 'Open or close live annotation'
+        },
+        {
           keys:
             settings && !settings.laser.enabled
               ? 'Off'
@@ -120,6 +124,35 @@ export function ShortcutSheet() {
         { keys: 'Ctrl + Z / Ctrl + Shift + Z', label: 'Undo, redo' },
         { keys: '[ / ]', label: 'Thinner or thicker stroke' },
         { keys: 'Esc', label: 'Cancel the current step' }
+      ]
+    },
+    {
+      title: 'Live annotation',
+      hint: 'The screen stays live behind the transparent toolbar.',
+      icon: <Highlighter size={15} />,
+      rows: [
+        { keys: 'Custom', label: 'Every tool key is set in Settings → Live annotation' },
+        {
+          keys: settings?.annotate.holdKeys
+            ? [
+                formatLaserHotkey([settings.annotate.holdKeys.pointer]),
+                formatLaserHotkey([settings.annotate.holdKeys.laser]),
+                formatLaserHotkey([settings.annotate.holdKeys.eraser])
+              ].join(' / ')
+            : 'Space / ` / Z',
+          label: 'Hold for pointer, laser or eraser'
+        },
+        { keys: 'Tab', label: 'Collapse or expand the toolbar' },
+        { keys: 'Ctrl + L', label: 'Lock or unlock drawings (click-through)' },
+        { keys: 'Ctrl + Shift + P', label: 'Pause without clearing' },
+        { keys: '[ / ]', label: 'Thinner or thicker stroke' },
+        { keys: 'Ctrl + Z / Ctrl + Shift + Z', label: 'Undo, redo' },
+        { keys: 'Ctrl + S', label: 'Save a snapshot' },
+        { keys: 'Ctrl + E', label: 'Send a snapshot to the full editor' },
+        { keys: 'Ctrl + P', label: 'Print a snapshot' },
+        { keys: 'Ctrl + Shift + C', label: 'Copy a snapshot to the clipboard' },
+        { keys: 'Delete', label: 'Delete the selected drawing' },
+        { keys: 'Esc', label: 'Deselect, cancel, or close the layer' }
       ]
     },
     {

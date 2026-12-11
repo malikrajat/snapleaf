@@ -4,6 +4,7 @@ import {
   Camera,
   CheckCircle2,
   FolderOpen,
+  Highlighter,
   Images,
   ImagePlus,
   Keyboard,
@@ -50,6 +51,7 @@ export function HomePage() {
 
   const captureStatus = statuses.find((status) => status.id === 'capture');
   const hotkey = settings ? formatAccelerator(settings.hotkeys.capture.accelerator) : 'PrtSc';
+  const annotateHotkey = settings ? formatAccelerator(settings.hotkeys.annotate.accelerator) : 'Alt + Shift + A';
   const hotkeyEnabled = settings?.hotkeys.capture.enabled;
   const hotkeyBroken = Boolean(settings?.hotkeys.capture.enabled && captureStatus && !captureStatus.registered);
   const recent = library?.captures.slice(0, 6) ?? [];
@@ -60,6 +62,14 @@ export function HomePage() {
       await api.capture.startRegion();
     } finally {
       setStarting(false);
+    }
+  };
+
+  const startAnnotate = async () => {
+    try {
+      await api.annotate.toggle();
+    } catch {
+      // Settings carries the detailed shortcut and feature state.
     }
   };
 
@@ -104,6 +114,16 @@ export function HomePage() {
               <button type="button" className="button large" onClick={() => void api.capture.startFullscreen('edit')}>
                 <Monitor size={18} />
                 Full screen
+              </button>
+              <button
+                type="button"
+                className="button large"
+                onClick={() => void startAnnotate()}
+                disabled={settings?.annotate.enabled === false}
+              >
+                <Highlighter size={18} />
+                Annotate live
+                <kbd>{annotateHotkey}</kbd>
               </button>
             </div>
             {hotkeyBroken ? (

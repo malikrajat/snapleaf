@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_RECORDING_SETTINGS,
+  fitGifOutput,
   fitRecordingOutput,
+  gifFrameCount,
   normalizeRecordingSettings,
   pickRecordingMime,
   recordingBitrate,
+  recordingContainerFor,
   recordingFormatForMime,
-  recordingMimeCandidates
+  recordingMimeCandidates,
+  recordingOutputFor
 } from './recording';
 
 describe('recording settings', () => {
@@ -34,8 +38,11 @@ describe('recording settings', () => {
     expect(settings.fps).toBe(60);
     expect(settings.audioSource).toBe('both');
 
+    const gif = normalizeRecordingSettings({ format: 'gif' });
+    expect(gif.format).toBe('gif');
+
     const repaired = normalizeRecordingSettings({
-      format: 'gif',
+      format: 'avi',
       quality: '4k',
       fps: 120,
       audioSource: 'camera'
@@ -44,6 +51,13 @@ describe('recording settings', () => {
     expect(repaired.quality).toBe('source');
     expect(repaired.fps).toBe(30);
     expect(repaired.audioSource).toBe('microphone');
+  });
+
+  it('records GIF through MP4 and marks it as a GIF output', () => {
+    expect(recordingContainerFor('gif')).toBe('mp4');
+    expect(recordingContainerFor('webm')).toBe('webm');
+    expect(recordingOutputFor('gif')).toBe('gif');
+    expect(recordingOutputFor('mp4')).toBe('video');
   });
 });
 
@@ -103,5 +117,20 @@ describe('recording geometry', () => {
   it('keeps bitrate inside a practical range', () => {
     expect(recordingBitrate(640, 360, 30)).toBeGreaterThanOrEqual(2_500_000);
     expect(recordingBitrate(7680, 4320, 60)).toBeLessThanOrEqual(40_000_000);
+  });
+
+  it('fits GIF output to 960 px wide and even dimensions', () => {
+    expect(fitGifOutput(1920, 1080)).toEqual({ width: 960, height: 540, scale: 0.5 });
+    expect(fitGifOutput(320, 240)).toEqual({ width: 320, height: 240, scale: 1 });
+    const tall = fitGifOutput(1080, 1920);
+    expect(tall.width).toBe(960);
+    expect(tall.width % 2).toBe(0);
+    expect(tall.height % 2).toBe(0);
+  });
+
+  it('caps GIF sampling at sixty seconds', () => {
+    expect(gifFrameCount(2_500)).toBe(25);
+    expect(gifFrameCount(120_000)).toBe(600);
+    expect(gifFrameCount(0)).toBe(1);
   });
 });

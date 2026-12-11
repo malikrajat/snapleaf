@@ -1,6 +1,7 @@
-import type { Settings } from './settings';
+import type { LiveAnnotateTool, Settings } from './settings';
 import type {
   MediaPermissionState,
+  RecordingFileData,
   RecordingFinishRequest,
   RecordingPermissionKind,
   RecordingPermissionReport,
@@ -26,7 +27,7 @@ export interface SelectionRect {
 }
 
 export type CaptureAction = 'edit' | 'copy' | 'save' | 'print';
-export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard';
+export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard' | 'annotation';
 
 export interface OverlayInit {
   sessionId: string;
@@ -42,6 +43,31 @@ export interface OverlayInit {
 export interface OverlayDisplayTarget {
   displayId: number;
   fullscreen: boolean;
+}
+
+export interface CaptureFrameRequest {
+  displayId: number;
+  region: SelectionRect;
+}
+
+export interface CaptureFrame {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+export interface AutoScrollRequest {
+  displayId: number;
+  region: SelectionRect;
+}
+
+export interface AutoScrollResult {
+  started: boolean;
+  message?: string;
+}
+
+export interface AutoScrollEnded {
+  reason: string;
 }
 
 export interface OverlayConfirm {
@@ -264,6 +290,93 @@ export type LaserEvent =
   | { type: 'up' }
   | { type: 'clear' };
 
+/**
+ * Everything a live-annotation surface needs to draw. The layer is transparent
+ * and sits over the running desktop; no screenshot is involved. Bounds are in
+ * device-independent pixels, matching DOM coordinates.
+ */
+export interface LiveAnnotateInit {
+  tool: LiveAnnotateTool;
+  settings: Settings;
+  /** Display owned by this transparent window; the toolbar anchors here. */
+  display: DisplayInfo;
+  /** Every connected display, so the toolbar can move between screens. */
+  displays: DisplayInfo[];
+  /** Bounds of this transparent window (one per display). */
+  windowBounds: SelectionRect;
+  /** True only for the display that hosts the floating toolbar. */
+  toolbar: boolean;
+  /** A new open, rather than a display refresh or crash recovery. */
+  fresh: boolean;
+  /** Drawings restored from the main process, in this display's local coordinates. */
+  document: unknown[];
+  /** Local size the document was authored at; the renderer rescales after a display change. */
+  documentBounds: SelectionRect | null;
+  locked: boolean;
+}
+
+/** Tool or settings changed while the layer is open. */
+export interface LiveAnnotateState {
+  active: boolean;
+  paused: boolean;
+  locked: boolean;
+  tool: LiveAnnotateTool;
+  settings: Settings;
+  /** Display that currently hosts the floating toolbar. */
+  toolbarDisplayId: number | null;
+  /** Spotlight hole in virtual-desktop DIPs, or null when it is off. */
+  spotlight: SelectionRect | null;
+  /** A close-behaviour prompt is waiting for an answer. */
+  promptOpen: boolean;
+}
+
+export type LiveAnnotateCloseDecision = 'clear' | 'keep' | 'cancel';
+
+/** Screen-space state captured when the user starts dragging the toolbar. */
+export interface LiveAnnotateToolbarDrag {
+  /** Pointer position on the virtual desktop, in DIPs. */
+  pointer: { x: number; y: number };
+  /** Where inside the toolbar the pointer grabbed it. */
+  grab: { x: number; y: number };
+  /** Current toolbar or pill footprint. */
+  size: { width: number; height: number };
+  /** Keep the pill collapsed after the drop. */
+  collapsed: boolean;
+}
+
+/** Final position for a toolbar dropped on a display, in window-local DIPs. */
+export interface LiveAnnotateToolbarDrop {
+  displayId: number;
+  left: number;
+  top: number;
+  collapsed: boolean;
+}
+
+/** A live screen read used only when the user presses Save. */
+export interface LiveAnnotateSnapshotScreen {
+  dataUrl: string;
+  display: DisplayInfo;
+  windowBounds: SelectionRect;
+}
+
+export interface LiveAnnotateSnapshotRequest {
+  dataUrl: string;
+  displayLabel?: string;
+}
+
+/** The capture source used by the live magnifier while it is switched on. */
+export interface LiveAnnotateMagnifierSource {
+  sourceId: string;
+  display: DisplayInfo;
+  windowBounds: SelectionRect;
+}
+
+export interface LiveAnnotateSnapshotResult {
+  canceled: boolean;
+  path?: string;
+  galleryRecordId?: string;
+}
+
 export interface SnapleafApi {
   app: {
     info(): Promise<AppInfo>;
@@ -308,6 +421,12 @@ export interface SnapleafApi {
     setInteractive(interactive: boolean): void;
     /** Hide the frozen overlays on other displays while recording one of them. */
     setRecordingMode(active: boolean): void;
+    /** Read just the selected rectangle for stitched full-page capture. */
+    frame(request: CaptureFrameRequest): Promise<CaptureFrame>;
+    /** Send wheel events to the window under the pointer (Windows only). */
+    startAutoScroll(request: AutoScrollRequest): Promise<AutoScrollResult>;
+    stopAutoScroll(): Promise<void>;
+    onAutoScrollEnded(callback: (event: AutoScrollEnded) => void): () => void;
   };
   editor: {
     getCapture(id: string): Promise<CaptureRecord | null>;
@@ -366,6 +485,55 @@ export interface SnapleafApi {
     onEvent(callback: (event: LaserEvent) => void): () => void;
   };
   /**
+   * A transparent layer over the live desktop. The module loads only when this
+   * is used; the screen is never frozen or recorded by starting it.
+   */
+  annotate: {
+    toggle(): Promise<boolean>;
+    stop(): Promise<boolean>;
+    getInit(): Promise<LiveAnnotateInit | null>;
+    onInit(callback: (init: LiveAnnotateInit | null) => void): () => void;
+    onState(callback: (state: LiveAnnotateState) => void): () => void;
+    selectTool(tool: LiveAnnotateTool): Promise<void>;
+    /** Move the floating toolbar to another connected display. */
+    moveToolbar(displayId: number): Promise<void>;
+    /** Start a drag that can cross display boundaries. */
+    beginToolbarDrag(drag: LiveAnnotateToolbarDrag): Promise<boolean>;
+    /** Finish the drag, placing the toolbar at the release point. */
+    endToolbarDrag(drag: { pointer: { x: number; y: number } }): Promise<void>;
+    /** The target window receives the final drop position. */
+    onToolbarDrop(callback: (drop: LiveAnnotateToolbarDrop) => void): () => void;
+    /** Resume a paused live-annotation session from the pause card. */
+    resume(): Promise<boolean>;
+    /** Keep input interactive while the Pointer tool is over the toolbar. */
+    setToolbarHover(hover: boolean): void;
+    /** Temporary hold-to-switch tool; null releases it. */
+    holdTool(tool: LiveAnnotateTool | null): void;
+    /** Hide every layer window without clearing the drawings. */
+    setPaused(paused: boolean): void;
+    /** Lock the ink layer so clicks pass through and drawings cannot change. */
+    setLocked(locked: boolean): void;
+    /** Persist this display's committed drawings for crash and display recovery. */
+    setDocument(displayId: number, annotations: unknown[]): void;
+    /** Toggle a spotlight around the active application window. */
+    toggleSpotlight(): Promise<boolean>;
+    /** The close-behaviour prompt is waiting for a decision. */
+    onClosePrompt(callback: () => void): () => void;
+    closeDecision(decision: LiveAnnotateCloseDecision): Promise<void>;
+    /** Source for the live magnifier preview (only while it is enabled). */
+    magnifierSource(): Promise<LiveAnnotateMagnifierSource>;
+    /** Hides the layer briefly and reads the active display for Save/Copy. */
+    snapshotScreen(point?: { x: number; y: number }): Promise<LiveAnnotateSnapshotScreen>;
+    /** Saves according to the destination and format in Settings. */
+    saveSnapshot(request: LiveAnnotateSnapshotRequest): Promise<LiveAnnotateSnapshotResult>;
+    /** Adds the snapshot to the Gallery and opens it in the full editor. */
+    sendToEditor(request: LiveAnnotateSnapshotRequest): Promise<void>;
+    /** Opens the system print dialog for the composed snapshot. */
+    printSnapshot(dataUrl: string): Promise<void>;
+    /** Copies a composed screen + drawings image to the clipboard. */
+    copySnapshot(dataUrl: string): Promise<void>;
+  };
+  /**
    * Recording runs inside the capture overlay. The main-process module is still
    * loaded on demand, so screenshots and app startup never pull it in.
    */
@@ -377,7 +545,10 @@ export interface SnapleafApi {
     begin(request: RecordingStartRequest): Promise<RecordingStarted>;
     appendChunk(chunk: ArrayBuffer): Promise<void>;
     finish(request: RecordingFinishRequest): Promise<RecordingResult>;
+    /** Read the finished temp video for a renderer-side GIF conversion. */
+    read(): Promise<RecordingFileData>;
     save(): Promise<SaveResult>;
+    saveGif(data: ArrayBuffer): Promise<SaveResult>;
     discard(): Promise<void>;
   };
   debug?: {
@@ -423,6 +594,10 @@ export const IPC = {
   captureFocus: 'capture:focus',
   captureInteractive: 'capture:interactive',
   captureRecordingMode: 'capture:recording-mode',
+  captureFrame: 'capture:frame',
+  captureAutoScrollStart: 'capture:auto-scroll-start',
+  captureAutoScrollStop: 'capture:auto-scroll-stop',
+  captureAutoScrollEnded: 'capture:auto-scroll-ended',
 
   editorGetCapture: 'editor:get-capture',
   editorGetImage: 'editor:get-image',
@@ -462,6 +637,32 @@ export const IPC = {
 
   laserEvent: 'laser:event',
 
+  annotateToggle: 'annotate:toggle',
+  annotateStop: 'annotate:stop',
+  annotateGetInit: 'annotate:get-init',
+  annotateInit: 'annotate:init',
+  annotateState: 'annotate:state',
+  annotateSelectTool: 'annotate:select-tool',
+  annotateMoveToolbar: 'annotate:move-toolbar',
+  annotateToolbarDragBegin: 'annotate:toolbar-drag-begin',
+  annotateToolbarDragEnd: 'annotate:toolbar-drag-end',
+  annotateToolbarDrop: 'annotate:toolbar-drop',
+  annotateResume: 'annotate:resume',
+  annotateToolbarHover: 'annotate:toolbar-hover',
+  annotateHoldTool: 'annotate:hold-tool',
+  annotateSetPaused: 'annotate:set-paused',
+  annotateSetLocked: 'annotate:set-locked',
+  annotateDocument: 'annotate:document',
+  annotateToggleSpotlight: 'annotate:toggle-spotlight',
+  annotateClosePrompt: 'annotate:close-prompt',
+  annotateCloseDecision: 'annotate:close-decision',
+  annotateMagnifierSource: 'annotate:magnifier-source',
+  annotateSnapshotScreen: 'annotate:snapshot-screen',
+  annotateSaveSnapshot: 'annotate:save-snapshot',
+  annotateSendToEditor: 'annotate:send-to-editor',
+  annotatePrintSnapshot: 'annotate:print-snapshot',
+  annotateCopySnapshot: 'annotate:copy-snapshot',
+
   recordingPermissions: 'recording:permissions',
   recordingRequestMicrophone: 'recording:request-microphone',
   recordingMarkPermission: 'recording:mark-permission',
@@ -469,7 +670,9 @@ export const IPC = {
   recordingBegin: 'recording:begin',
   recordingChunk: 'recording:chunk',
   recordingFinish: 'recording:finish',
+  recordingRead: 'recording:read',
   recordingSave: 'recording:save',
+  recordingSaveGif: 'recording:save-gif',
   recordingDiscard: 'recording:discard',
 
   debugCaptureWindow: 'debug:capture-window',

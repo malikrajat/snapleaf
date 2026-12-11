@@ -19,12 +19,15 @@ import {
   unlinkSync,
   type WriteStream
 } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import type {
   MediaPermissionState,
+  RecordingContainer,
+  RecordingFileData,
   RecordingFinishRequest,
-  RecordingFormat,
+  RecordingOutput,
   RecordingPermissionKind,
   RecordingPermissionReport,
   RecordingRegion,
@@ -34,6 +37,7 @@ import type {
   RecordingSystemAudioSupport
 } from '../shared/recording';
 import {
+  GIF_MAX_SOURCE_BYTES,
   isValidRecordingRegion,
   recordingExtension,
   recordingFormatForMime
@@ -42,6 +46,7 @@ import { formatFilename } from '../shared/format';
 import type { SettingsStore } from './settings-store';
 import { appPaths } from './paths';
 import { log } from './logger';
+import { isDisplayCaptureAllowed } from './media-access';
 
 type Platform = 'win32' | 'darwin' | 'linux' | 'other';
 
@@ -63,10 +68,11 @@ interface ActiveRecording {
   height: number;
   fps: 30 | 60;
   audioSource: RecordingStartRequest['audioSource'];
+  output: RecordingOutput;
   durationMs: number;
   hasAudio: boolean;
   audioActive: boolean;
-  format: RecordingFormat;
+  format: RecordingContainer;
   savedPath?: string;
   finishing: boolean;
 }
@@ -243,6 +249,9 @@ export class RecordingService {
     if (request.format !== 'mp4' && request.format !== 'webm') {
       throw new Error('Invalid recording format');
     }
+    if (request.output !== 'video' && request.output !== 'gif') {
+      throw new Error('Invalid recording output');
+    }
     if (request.fps !== 30 && request.fps !== 60) throw new Error('Invalid frame rate');
     if (!['none', 'microphone', 'system', 'both'].includes(request.audioSource)) {
       throw new Error('Invalid audio source');
@@ -290,6 +299,7 @@ export class RecordingService {
       height: 0,
       fps: request.fps,
       audioSource: request.audioSource,
+      output: request.output,
       durationMs: 0,
       hasAudio: false,
       audioActive: false,
@@ -336,6 +346,7 @@ export class RecordingService {
       id,
       region,
       format: request.format,
+      output: request.output,
       audio: request.audioSource
     });
     return { id };
@@ -428,28 +439,58 @@ export class RecordingService {
     return this.toResult(record);
   }
 
+  /** Read the finished video for the renderer-side GIF converter. */
+  async read(senderId: number): Promise<RecordingFileData> {
+    const record = this.session;
+    if (!record || record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (record.phase !== 'finished') throw new Error('There is no finished recording to convert');
+    const size = statSync(record.filePath).size;
+    if (size <= 0) throw new Error('The recording file is empty');
+    if (size > GIF_MAX_SOURCE_BYTES) {
+      throw new Error(
+        `This recording is too large for GIF conversion (${Math.round(size / 1024 / 1024)} MB). Download the video instead.`
+      );
+    }
+    const content = await readFile(record.filePath);
+    return {
+      data: content.buffer.slice(
+        content.byteOffset,
+        content.byteOffset + content.byteLength
+      ) as ArrayBuffer,
+      mimeType: record.mimeType,
+      fileName: record.fileName
+    };
+  }
+
+  private saveCandidate(record: ActiveRecording, extension: 'mp4' | 'webm' | 'gif'): string {
+    const settings = this.deps.settings.get();
+    const directory = settings.recording.directory || appPaths().defaultRecordingDir;
+    mkdirSync(directory, { recursive: true });
+    const base = formatFilename(settings.save.filenamePattern);
+    let candidate = join(directory, `${base}.${extension}`);
+    let counter = 2;
+    while (existsSync(candidate) && counter < 10000) {
+      candidate = join(directory, `${base} (${counter}).${extension}`);
+      counter += 1;
+    }
+    return candidate;
+  }
+
   async save(senderId: number): Promise<{ canceled: boolean; path?: string }> {
     const record = this.session;
     if (!record || record.ownerWebContentsId !== senderId) {
       throw new Error('Recording window mismatch');
     }
     if (record.phase !== 'finished') throw new Error('There is no finished recording to save');
-    const settings = this.deps.settings.get();
-    const directory = settings.recording.directory || appPaths().defaultRecordingDir;
-    mkdirSync(directory, { recursive: true });
-    const base = formatFilename(settings.save.filenamePattern);
     const ext = recordingExtension(record.format);
-    let candidate = join(directory, `${base}.${ext}`);
-    let counter = 2;
-    while (existsSync(candidate) && counter < 10000) {
-      candidate = join(directory, `${base} (${counter}).${ext}`);
-      counter += 1;
-    }
+    const candidate = this.saveCandidate(record, ext);
     const contents = electronWebContents.fromId(record.ownerWebContentsId);
     const owner = contents ? BrowserWindow.fromWebContents(contents) : null;
     const options = {
-      title: 'Save recording',
-      defaultPath: record.savedPath ?? candidate,
+      title: record.output === 'gif' ? 'Save original video' : 'Save recording',
+      defaultPath: candidate,
       filters:
         record.format === 'mp4'
           ? [{ name: 'MP4 video', extensions: ['mp4'] }]
@@ -463,6 +504,52 @@ export class RecordingService {
     record.savedPath = result.filePath;
     log.info('Recording saved', { path: result.filePath, bytes: record.bytes });
     return { canceled: false, path: result.filePath };
+  }
+
+  /** Save GIF bytes generated in the renderer from this session's video. */
+  async saveGif(senderId: number, payload: unknown): Promise<{ canceled: boolean; path?: string }> {
+    const record = this.session;
+    if (!record || record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (record.phase !== 'finished') throw new Error('There is no finished recording to export');
+    let bytes: Buffer | null = null;
+    if (payload instanceof ArrayBuffer) bytes = Buffer.from(payload);
+    else if (ArrayBuffer.isView(payload)) {
+      bytes = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+    }
+    if (!bytes || bytes.byteLength < 6) throw new Error('The GIF export is empty');
+    if (bytes.byteLength > GIF_MAX_SOURCE_BYTES) throw new Error('The GIF export is too large to save');
+    if (bytes.subarray(0, 6).toString('ascii') !== 'GIF89a' && bytes.subarray(0, 6).toString('ascii') !== 'GIF87a') {
+      throw new Error('The GIF export is not a valid GIF file');
+    }
+    const candidate = this.saveCandidate(record, 'gif');
+    const contents = electronWebContents.fromId(record.ownerWebContentsId);
+    const owner = contents ? BrowserWindow.fromWebContents(contents) : null;
+    const options = {
+      title: 'Save animated GIF',
+      defaultPath: candidate,
+      filters: [{ name: 'Animated GIF', extensions: ['gif'] }]
+    };
+    const result = owner
+      ? await dialog.showSaveDialog(owner, options)
+      : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return { canceled: true };
+    let filePath = result.filePath;
+    if (!filePath.toLowerCase().endsWith('.gif')) {
+      filePath = `${filePath}.gif`;
+      // The save dialog checked the extension-less name, not the .gif we are
+      // about to write. Do not silently replace an existing file.
+      let counter = 2;
+      while (existsSync(filePath) && counter < 10000) {
+        filePath = `${result.filePath} (${counter}).gif`;
+        counter += 1;
+      }
+    }
+    await writeFile(filePath, bytes);
+    record.savedPath = filePath;
+    log.info('GIF saved', { path: filePath, bytes: bytes.byteLength });
+    return { canceled: false, path: filePath };
   }
 
   async discard(senderId?: number): Promise<void> {
@@ -510,6 +597,7 @@ export class RecordingService {
     return {
       id: record.id,
       format: record.format,
+      output: record.output,
       mimeType: record.mimeType,
       fileName: record.fileName,
       bytes: record.bytes,
@@ -533,11 +621,18 @@ export class RecordingService {
             this.mediaPermissionIds.has(contentsId))
       );
     const allowedCapture = (contentsId: number | null | undefined) =>
-      Boolean(this.session && contentsId === this.session.ownerWebContentsId);
+      Boolean(
+        (this.session && contentsId === this.session.ownerWebContentsId) ||
+          isDisplayCaptureAllowed(contentsId)
+      );
 
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
       if (permission === 'display-capture') return callback(allowedCapture(contents?.id));
       if (permission === 'media') {
+        if (isDisplayCaptureAllowed(contents?.id)) {
+          const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+          if (mediaTypes.length > 0 && mediaTypes.every((type) => type === 'video')) return callback(true);
+        }
         if (!allowedAudio(contents?.id)) return callback(false);
         const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
         return callback(mediaTypes.length > 0 && mediaTypes.every((type) => type === 'audio'));
@@ -546,7 +641,10 @@ export class RecordingService {
     });
     ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
       if (permission === 'display-capture') return allowedCapture(contents?.id);
-      if (permission === 'media') return details.mediaType === 'audio' && allowedAudio(contents?.id);
+      if (permission === 'media') {
+        if (isDisplayCaptureAllowed(contents?.id) && details.mediaType === 'video') return true;
+        return details.mediaType === 'audio' && allowedAudio(contents?.id);
+      }
       return false;
     });
     ses.setDisplayMediaRequestHandler(

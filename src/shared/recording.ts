@@ -6,9 +6,28 @@
  * There is no separate recorder window, session picker or preview page.
  */
 
-export type RecordingFormat = 'mp4' | 'webm';
-export const RECORDING_FORMATS: readonly RecordingFormat[] = ['mp4', 'webm'];
+/**
+ * What the user chooses to download. GIF is an export of a normal video
+ * recording, so `RecordingContainer` is the actual encoder container.
+ */
+export type RecordingFormat = 'mp4' | 'webm' | 'gif';
+export const RECORDING_FORMATS: readonly RecordingFormat[] = ['mp4', 'webm', 'gif'];
 export const DEFAULT_RECORDING_FORMAT: RecordingFormat = 'mp4';
+
+export type RecordingContainer = 'mp4' | 'webm';
+export const RECORDING_CONTAINERS: readonly RecordingContainer[] = ['mp4', 'webm'];
+
+/** GIF records through MP4 first, then converts on download. */
+export function recordingContainerFor(format: RecordingFormat): RecordingContainer {
+  return format === 'webm' ? 'webm' : 'mp4';
+}
+
+export type RecordingOutput = 'video' | 'gif';
+export const RECORDING_OUTPUTS: readonly RecordingOutput[] = ['video', 'gif'];
+
+export function recordingOutputFor(format: RecordingFormat): RecordingOutput {
+  return format === 'gif' ? 'gif' : 'video';
+}
 
 export type RecordingAudioSource = 'none' | 'microphone' | 'system' | 'both';
 export const RECORDING_AUDIO_SOURCES: readonly RecordingAudioSource[] = [
@@ -106,7 +125,10 @@ export interface RecordAudioDevice {
 
 export interface RecordingStartRequest {
   region: RecordingRegion;
-  format: RecordingFormat;
+  /** The actual MediaRecorder container, never GIF. */
+  format: RecordingContainer;
+  /** What the ready dock offers first: the video or a converted GIF. */
+  output: RecordingOutput;
   fps: RecordingFrameRate;
   audioSource: RecordingAudioSource;
   microphoneId: string;
@@ -118,7 +140,7 @@ export interface RecordingStarted {
 }
 
 export interface RecordingFinishRequest {
-  format: RecordingFormat;
+  format: RecordingContainer;
   mimeType: string;
   width: number;
   height: number;
@@ -132,7 +154,8 @@ export interface RecordingFinishRequest {
 }
 
 export interface RecordingResult extends RecordingStarted {
-  format: RecordingFormat;
+  format: RecordingContainer;
+  output: RecordingOutput;
   mimeType: string;
   fileName: string;
   bytes: number;
@@ -146,6 +169,13 @@ export interface RecordingResult extends RecordingStarted {
   savedPath?: string;
 }
 
+/** The finished temp video, handed to the renderer only for GIF conversion. */
+export interface RecordingFileData {
+  data: ArrayBuffer;
+  mimeType: string;
+  fileName: string;
+}
+
 const MP4_VIDEO = ['avc1.640028', 'avc1.42E01E', 'avc1'];
 const WEBM_VIDEO = ['vp9', 'vp8'];
 const MP4_AUDIO = 'mp4a.40.2';
@@ -157,7 +187,7 @@ const WEBM_AUDIO = 'opus';
  * reject a video-only stream described with an audio codec.
  */
 export function recordingMimeCandidates(
-  format: RecordingFormat,
+  format: RecordingContainer,
   hasAudio: boolean
 ): string[] {
   if (format === 'mp4') {
@@ -176,18 +206,18 @@ export function recordingMimeCandidates(
 
 /** Pick the first MIME type the browser can actually record. */
 export function pickRecordingMime(
-  format: RecordingFormat,
+  format: RecordingContainer,
   hasAudio: boolean,
   isSupported: (mimeType: string) => boolean
 ): string | null {
   return recordingMimeCandidates(format, hasAudio).find((mimeType) => isSupported(mimeType)) ?? null;
 }
 
-export function recordingExtension(format: RecordingFormat): 'mp4' | 'webm' {
+export function recordingExtension(format: RecordingContainer): 'mp4' | 'webm' {
   return format;
 }
 
-export function recordingFormatForMime(mimeType: string): RecordingFormat {
+export function recordingFormatForMime(mimeType: string): RecordingContainer {
   return mimeType.toLowerCase().startsWith('video/mp4') ? 'mp4' : 'webm';
 }
 
@@ -218,6 +248,36 @@ export function fitRecordingOutput(
     width: Math.max(2, Math.round((physicalWidth * scale) / 2) * 2),
     height: Math.max(2, Math.round((physicalHeight * scale) / 2) * 2)
   };
+}
+
+/** GIF export defaults: silent, ten frames a second, at most one minute/960 px. */
+export const GIF_MAX_DURATION_MS = 60_000;
+export const GIF_FPS = 10;
+export const GIF_MAX_WIDTH = 960;
+/** Refuse absurd conversions before they exhaust renderer/main memory. */
+export const GIF_MAX_BYTES = 256 * 1024 * 1024;
+export const GIF_MAX_SOURCE_BYTES = 512 * 1024 * 1024;
+
+/** Even-sized output that keeps the recording's aspect ratio, never upscaled. */
+export function fitGifOutput(
+  width: number,
+  height: number,
+  maxWidth = GIF_MAX_WIDTH
+): { width: number; height: number; scale: number } {
+  const sourceWidth = Math.max(1, Math.round(width));
+  const sourceHeight = Math.max(1, Math.round(height));
+  const scale = Math.min(1, maxWidth / sourceWidth);
+  return {
+    width: Math.max(2, Math.round((sourceWidth * scale) / 2) * 2),
+    height: Math.max(2, Math.round((sourceHeight * scale) / 2) * 2),
+    scale
+  };
+}
+
+/** Number of 10 fps samples for a recording, capped at one minute. */
+export function gifFrameCount(durationMs: number, fps = GIF_FPS): number {
+  const bounded = Math.min(GIF_MAX_DURATION_MS, Math.max(0, durationMs));
+  return Math.max(1, Math.min(Math.ceil((bounded / 1000) * fps), fps * 60));
 }
 
 export function formatRecordingDuration(durationMs: number): string {

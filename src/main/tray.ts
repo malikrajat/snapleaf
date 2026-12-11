@@ -9,6 +9,9 @@ import { log } from './logger';
 export interface TrayActions {
   startRegion: () => void;
   startFullscreen: (action: CaptureAction) => void;
+  toggleAnnotate: () => void;
+  pauseAnnotate: () => void;
+  resumeAnnotate: () => void;
   openGallery: () => void;
   openSettings: () => void;
   quit: () => void;
@@ -64,6 +67,21 @@ export class TrayManager {
       {
         label: 'Save full screen now',
         click: () => this.actions.startFullscreen('save')
+      },
+      {
+        label: 'Annotate the live screen',
+        enabled: settings.annotate.enabled,
+        click: () => this.actions.toggleAnnotate()
+      },
+      {
+        label: 'Pause live annotation',
+        enabled: settings.annotate.enabled,
+        click: () => this.actions.pauseAnnotate()
+      },
+      {
+        label: 'Resume live annotation',
+        enabled: settings.annotate.enabled,
+        click: () => this.actions.resumeAnnotate()
       },
       { type: 'separator' },
       {

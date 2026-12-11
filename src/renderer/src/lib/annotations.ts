@@ -5,17 +5,21 @@ export interface PathAnnotation {
   points: Array<{ x: number; y: number }>;
   color: string;
   width: number;
+  dashed?: boolean;
 }
 
 export interface ShapeAnnotation {
   id: string;
   type: 'shape';
-  shape: 'line' | 'arrow' | 'rect' | 'ellipse';
+  shape: 'line' | 'curve' | 'arrow' | 'rect' | 'ellipse' | 'triangle' | 'diamond' | 'curvedArrow';
   start: { x: number; y: number };
   end: { x: number; y: number };
+  /** Quadratic control point for a curved line or arrow. */
+  control?: { x: number; y: number };
   color: string;
   width: number;
   dashed?: boolean;
+  fill?: boolean;
 }
 
 export interface TextAnnotation {
@@ -27,6 +31,27 @@ export interface TextAnnotation {
   color: string;
   fontSize: number;
   fontFamily: string;
+  bold?: boolean;
+  background?: boolean;
+  outline?: boolean;
+}
+
+export interface NoteAnnotation {
+  id: string;
+  type: 'note';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  /** Note background. */
+  color: string;
+  textColor: string;
+  fontSize: number;
+  fontFamily: string;
+  bold?: boolean;
+  /** Optional speech-bubble tail. */
+  tail?: { x: number; y: number };
 }
 
 export interface StepAnnotation {
@@ -50,7 +75,13 @@ export interface PatchAnnotation {
   dataUrl: string;
 }
 
-export type Annotation = PathAnnotation | ShapeAnnotation | TextAnnotation | StepAnnotation | PatchAnnotation;
+export type Annotation =
+  | PathAnnotation
+  | ShapeAnnotation
+  | TextAnnotation
+  | NoteAnnotation
+  | StepAnnotation
+  | PatchAnnotation;
 
 /** Numbered steps keep stable labels, so erasing step 1 leaves 2..10 untouched. */
 export function nextStepNumber(annotations: Annotation[]): number {
@@ -141,6 +172,54 @@ function paintPath(
   ctx.stroke();
 }
 
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number
+): void {
+  const r = Math.max(0, Math.min(radius, width / 2, height / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+export function wrapText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const output: string[] = [];
+  for (const rawLine of text.split('\n')) {
+    if (!rawLine) {
+      output.push('');
+      continue;
+    }
+    let line = '';
+    for (const word of rawLine.split(/\s+/)) {
+      const candidate = line ? `${line} ${word}` : word;
+      if (ctx.measureText(candidate).width <= maxWidth || !line) {
+        line = candidate;
+      } else {
+        output.push(line);
+        line = word;
+      }
+    }
+    if (line) output.push(line);
+  }
+  return output.length ? output : [''];
+}
+
 function paintShape(
   ctx: CanvasRenderingContext2D,
   annotation: ShapeAnnotation,
@@ -154,19 +233,48 @@ function paintShape(
   ctx.lineWidth = width;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+
   if (annotation.shape === 'line') {
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
     ctx.lineTo(end.x, end.y);
     ctx.stroke();
-  } else if (annotation.shape === 'arrow') {
-    const angle = Math.atan2(end.y - start.y, end.x - start.x);
+    return;
+  }
+
+  if (annotation.shape === 'curve') {
+    const control =
+      annotation.control ?? {
+        x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18,
+        y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18
+      };
+    ctx.beginPath();
+    ctx.moveTo(start.x, start.y);
+    ctx.quadraticCurveTo(control.x, control.y, end.x, end.y);
+    ctx.stroke();
+    return;
+  }
+
+  if (annotation.shape === 'arrow' || annotation.shape === 'curvedArrow') {
+    const curved = annotation.shape === 'curvedArrow';
+    const control =
+      annotation.control ??
+      (curved
+        ? {
+            x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18,
+            y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18
+          }
+        : null);
+    const angle = control
+      ? Math.atan2(end.y - control.y, end.x - control.x)
+      : Math.atan2(end.y - start.y, end.x - start.x);
     const head = Math.max(10, width * 4.5);
     const stemX = end.x - Math.cos(angle) * head * 0.55;
     const stemY = end.y - Math.sin(angle) * head * 0.55;
     ctx.beginPath();
     ctx.moveTo(start.x, start.y);
-    ctx.lineTo(stemX, stemY);
+    if (control) ctx.quadraticCurveTo(control.x, control.y, stemX, stemY);
+    else ctx.lineTo(stemX, stemY);
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(end.x, end.y);
@@ -174,13 +282,40 @@ function paintShape(
     ctx.lineTo(end.x - head * Math.cos(angle + 0.48), end.y - head * Math.sin(angle + 0.48));
     ctx.closePath();
     ctx.fill();
-  } else if (annotation.shape === 'rect') {
-    ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
-  } else {
-    ctx.beginPath();
-    ctx.ellipse(rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width / 2, rect.height / 2, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    return;
   }
+
+  ctx.beginPath();
+  if (annotation.shape === 'rect') {
+    ctx.rect(rect.x, rect.y, rect.width, rect.height);
+  } else if (annotation.shape === 'ellipse') {
+    ctx.ellipse(
+      rect.x + rect.width / 2,
+      rect.y + rect.height / 2,
+      Math.max(0.5, rect.width / 2),
+      Math.max(0.5, rect.height / 2),
+      0,
+      0,
+      Math.PI * 2
+    );
+  } else if (annotation.shape === 'triangle') {
+    ctx.moveTo(rect.x + rect.width / 2, rect.y);
+    ctx.lineTo(rect.x + rect.width, rect.y + rect.height);
+    ctx.lineTo(rect.x, rect.y + rect.height);
+    ctx.closePath();
+  } else if (annotation.shape === 'diamond') {
+    ctx.moveTo(rect.x + rect.width / 2, rect.y);
+    ctx.lineTo(rect.x + rect.width, rect.y + rect.height / 2);
+    ctx.lineTo(rect.x + rect.width / 2, rect.y + rect.height);
+    ctx.lineTo(rect.x, rect.y + rect.height / 2);
+    ctx.closePath();
+  }
+  if (annotation.fill) {
+    ctx.globalAlpha = 0.28;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  ctx.stroke();
 }
 
 function distanceToSegment(
@@ -218,6 +353,25 @@ export function annotationHit(
       return distanceToSegment(point, start, end) <= radius + 2;
     }
     const rect = normalizeRect(start, end);
+    if (annotation.shape === 'curve' || annotation.shape === 'curvedArrow') {
+      const control =
+        annotation.control ?? {
+          x: (start.x + end.x) / 2 - (end.y - start.y) * 0.18,
+          y: (start.y + end.y) / 2 + (end.x - start.x) * 0.18
+        };
+      let previous = start;
+      for (let index = 1; index <= 12; index += 1) {
+        const t = index / 12;
+        const mt = 1 - t;
+        const next = {
+          x: mt * mt * start.x + 2 * mt * t * control.x + t * t * end.x,
+          y: mt * mt * start.y + 2 * mt * t * control.y + t * t * end.y
+        };
+        if (distanceToSegment(point, previous, next) <= radius + annotation.width) return true;
+        previous = next;
+      }
+      return false;
+    }
     if (annotation.shape === 'rect') {
       const edges: Array<[{ x: number; y: number }, { x: number; y: number }]> = [
         [{ x: rect.x, y: rect.y }, { x: rect.x + rect.width, y: rect.y }],
@@ -227,14 +381,32 @@ export function annotationHit(
       ];
       return edges.some(([a, b]) => distanceToSegment(point, a, b) <= radius + 2);
     }
-    const cx = rect.x + rect.width / 2;
-    const cy = rect.y + rect.height / 2;
-    const rx = Math.max(1, rect.width / 2);
-    const ry = Math.max(1, rect.height / 2);
-    const nx = (point.x - cx) / rx;
-    const ny = (point.y - cy) / ry;
-    const radialDistance = Math.abs(Math.hypot(nx, ny) - 1) * Math.min(rx, ry);
-    return radialDistance <= radius + 2;
+    if (annotation.shape === 'ellipse') {
+      const cx = rect.x + rect.width / 2;
+      const cy = rect.y + rect.height / 2;
+      const rx = Math.max(1, rect.width / 2);
+      const ry = Math.max(1, rect.height / 2);
+      const nx = (point.x - cx) / rx;
+      const ny = (point.y - cy) / ry;
+      const radialDistance = Math.abs(Math.hypot(nx, ny) - 1) * Math.min(rx, ry);
+      return radialDistance <= radius + 2;
+    }
+    // Filled/outlined triangles and diamonds use their bounding box for the
+    // object eraser; it is quick and predictable.
+    return (
+      point.x >= rect.x - radius &&
+      point.x <= rect.x + rect.width + radius &&
+      point.y >= rect.y - radius &&
+      point.y <= rect.y + rect.height + radius
+    );
+  }
+  if (annotation.type === 'note') {
+    return (
+      point.x >= annotation.x - radius &&
+      point.x <= annotation.x + annotation.width + radius &&
+      point.y >= annotation.y - radius &&
+      point.y <= annotation.y + annotation.height + radius
+    );
   }
   if (annotation.type === 'step') {
     return Math.hypot(point.x - annotation.x, point.y - annotation.y) <= annotation.radius + radius;
@@ -265,6 +437,7 @@ export function drawAnnotation(ctx: CanvasRenderingContext2D, annotation: Annota
       ctx.restore();
       return;
     }
+    if (annotation.dashed) ctx.setLineDash([6, 4]);
     if (annotation.tool === 'marker') {
       paintPath(ctx, annotation.points, annotation.color, annotation.width * 3.2, 0.34);
       ctx.restore();
@@ -289,14 +462,71 @@ export function drawAnnotation(ctx: CanvasRenderingContext2D, annotation: Annota
     ctx.fillStyle = contrastColor(annotation.color);
     ctx.fillText(label, annotation.x, annotation.y + 0.5);
   } else if (annotation.type === 'text') {
-    ctx.font = `${annotation.fontSize}px ${annotation.fontFamily}`;
+    ctx.font = `${annotation.bold ? '700' : '400'} ${annotation.fontSize}px ${annotation.fontFamily}`;
     ctx.textBaseline = 'top';
-    ctx.fillStyle = annotation.color;
+    ctx.textAlign = 'left';
     const lines = annotation.text.split('\n');
     const lineHeight = annotation.fontSize * 1.2;
+    if (annotation.background) {
+      const padding = 6;
+      const maxWidth = Math.max(1, ...lines.map((line) => ctx.measureText(line).width));
+      roundedRectPath(
+        ctx,
+        annotation.x - padding,
+        annotation.y - padding,
+        maxWidth + padding * 2,
+        lines.length * lineHeight + padding * 2,
+        6
+      );
+      ctx.fillStyle = annotation.color;
+      ctx.fill();
+    }
+    if (annotation.outline && !annotation.background) {
+      ctx.strokeStyle = contrastColor(annotation.color);
+      ctx.lineWidth = 3;
+      ctx.lineJoin = 'round';
+      lines.forEach((line, index) => {
+        ctx.strokeText(line, annotation.x, annotation.y + index * lineHeight);
+      });
+    }
+    ctx.fillStyle = annotation.background ? contrastColor(annotation.color) : annotation.color;
     lines.forEach((line, index) => {
-      const y = annotation.y + index * lineHeight;
-      ctx.fillText(line, annotation.x, y);
+      ctx.fillText(line, annotation.x, annotation.y + index * lineHeight);
+    });
+  } else if (annotation.type === 'note') {
+    const padding = 12;
+    const radius = 8;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+    roundedRectPath(ctx, annotation.x, annotation.y, annotation.width, annotation.height, radius);
+    ctx.fillStyle = annotation.color;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    if (annotation.tail) {
+      ctx.beginPath();
+      ctx.moveTo(annotation.x + 22, annotation.y + annotation.height - 2);
+      ctx.lineTo(annotation.tail.x, annotation.tail.y);
+      ctx.lineTo(annotation.x + 50, annotation.y + annotation.height - 2);
+      ctx.closePath();
+      ctx.fillStyle = annotation.color;
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.2)';
+    ctx.lineWidth = 1;
+    roundedRectPath(ctx, annotation.x, annotation.y, annotation.width, annotation.height, radius);
+    ctx.stroke();
+    ctx.font = `${annotation.bold ? '700' : '400'} ${annotation.fontSize}px ${annotation.fontFamily}`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = annotation.textColor;
+    const lines = wrapText(ctx, annotation.text, Math.max(20, annotation.width - padding * 2));
+    const lineHeight = annotation.fontSize * 1.25;
+    const maxLines = Math.max(1, Math.floor((annotation.height - padding * 2) / lineHeight));
+    lines.slice(0, maxLines).forEach((line, index) => {
+      ctx.fillText(line, annotation.x + padding, annotation.y + padding + index * lineHeight);
     });
   } else if (annotation.image.complete) {
     ctx.drawImage(annotation.image, annotation.x, annotation.y, annotation.width, annotation.height);

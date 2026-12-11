@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Toaster } from './components/Toaster';
 import { UpdatePrompt } from './components/UpdatePrompt';
 import { WhatsNewDialog } from './components/WhatsNewDialog';
@@ -9,7 +9,14 @@ import { EditorPage } from './pages/Editor';
 import { SettingsPage } from './pages/Settings';
 import { GalleryPage } from './pages/Gallery';
 import { LaserPage } from './pages/Laser';
+import { AnnotatePausedPage } from './pages/AnnotatePaused';
 import { api } from './lib/api';
+
+// The live-annotation surface is code-split. Launching Snapleaf, taking a
+// screenshot or opening Settings never downloads this chunk.
+const LiveAnnotatePage = lazy(() =>
+  import('./pages/LiveAnnotate').then((module) => ({ default: module.LiveAnnotatePage }))
+);
 
 interface Route {
   path: string;
@@ -28,7 +35,9 @@ const titles: Record<string, string> = {
   '/editor': 'Edit screenshot — Snapleaf',
   '/settings': 'Settings — Snapleaf',
   '/gallery': 'Gallery — Snapleaf',
-  '/laser': 'Laser — Snapleaf'
+  '/laser': 'Laser — Snapleaf',
+  '/annotate': 'Live annotation — Snapleaf',
+  '/annotate-paused': 'Live annotation paused — Snapleaf'
 };
 
 export default function App() {
@@ -88,13 +97,27 @@ export default function App() {
     case '/laser':
       page = <LaserPage />;
       break;
+    case '/annotate':
+      page = (
+        <Suspense fallback={null}>
+          <LiveAnnotatePage />
+        </Suspense>
+      );
+      break;
+    case '/annotate-paused':
+      page = <AnnotatePausedPage />;
+      break;
     case '/home':
     default:
       page = <HomePage />;
       break;
   }
 
-  const captureSurface = route.path === '/overlay' || route.path === '/laser';
+  const captureSurface =
+    route.path === '/overlay' ||
+    route.path === '/laser' ||
+    route.path === '/annotate' ||
+    route.path === '/annotate-paused';
   const promptSurface =
     route.path === '/home' || route.path === '/gallery' || route.path === '/settings';
 

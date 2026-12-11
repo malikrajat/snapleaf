@@ -98,11 +98,56 @@ A dynamic `RecordingPipeline` in the overlay calls `getDisplayMedia` (served the
 chosen display by `setDisplayMediaRequestHandler`), crops the selection on a
 canvas at real DPI, and mixes microphone/loopback audio through WebAudio.
 MediaRecorder chunks are appended to a temp file once per second. The in-overlay
-dock changes from Record to the live timer/Stop controls; after Stop it shows
-Download, Discard and Close. There is no preview window and no `snapleaf://`
-recording route. Other displays' frozen overlays are hidden while one display
-records. Permissions are read lazily and requested only on Record. See
-[RECORDING.md](RECORDING.md).
+dock changes from Record to the live timer/Pause/Stop controls; after Stop it
+shows Download, GIF, Discard and Close. Pause calls `MediaRecorder.pause()` so
+video and audio stop at the same point; mute is a gain ramp on the mixed track,
+not a removed track. GIF is not a MediaRecorder container: the finished temp
+video is read back into the renderer, sampled at 10 fps through a hidden video
+canvas and encoded with the lazy `gif-export` chunk. There is no preview window
+and no `snapleaf://` recording route. Other displays' frozen overlays are hidden
+while one display records. Permissions are read lazily and requested only on
+Record. See [RECORDING.md](RECORDING.md).
+
+## Full-page scrolling capture
+
+The full-page dock uses the same transparent selection hole as recording. A
+dynamic `ScrollCaptureSession` asks main for cropped live frames of just the
+selection, matches overlapping row signatures from `shared/scroll-stitch`, and
+appends only the newly revealed rows to a capped canvas. Main captures through
+the existing native/desktopCapturer path, so no new screen permission is
+required. On Windows, `auto-scroll.ts` can run a hidden PowerShell helper that
+sends wheel events to the window under the pointer; main stops it if the pointer
+leaves the selection. Finish opens the stitched PNG in the normal editor. See
+[FULL-PAGE-CAPTURE.md](FULL-PAGE-CAPTURE.md).
+
+## Live annotation flow
+
+`LiveAnnotationService` is dynamically imported from main the first time the
+shortcut is used. It creates one transparent always-on-top window per display,
+so each layer uses that display's own DPI instead of a single compositor-scaled
+surface. The renderer paints ink on a transparent canvas and UI affordances
+(selection handles, magnifier lens) on a second canvas that is never saved.
+Spotlight, timer, countdown and toolbar are DOM layers, so they are not captured
+either. The desktop underneath keeps running. In Pointer mode, or while the
+drawings are locked, windows are click-through except while the pointer is over
+the toolbar or a prompt. Drawing tools take input back. A selection tool moves,
+resizes and deletes one annotation; the object eraser removes whole items and the
+pixel eraser writes destination-out masks into the ink layer. Notes, new shapes,
+text styles and steps extend the shared annotation model.
+
+The layer sends tool/config/hold updates through typed IPC, and its renderer route
+is a separate `React.lazy` chunk. Committed drawings are mirrored to the main
+process per display; a renderer crash, sleep/resume or display metrics change
+recreates the layer and restores that document. Undo snapshots are capped by both
+count and estimated bytes. The magnifier uses a screen-preview permission scoped
+to the annotation webContents in `media-access.ts`; the stream starts only while
+the magnifier tool is selected. Closing applies the configured clear / keep
+hidden / ask behaviour; keeping hidden leaves the warm windows and documents
+intact. Save/Copy hide one layer for a moment, read that display through the same
+native capture service as screenshots, and the renderer composites that screen
+with its ink canvas. Save follows the destination and format in Settings
+(Gallery, Pictures/Snapleaf, a file dialog, or file + Gallery) and stores Gallery
+captures as the `annotation` source. See [LIVE-ANNOTATION.md](LIVE-ANNOTATION.md).
 
 ## Editor flow
 
@@ -142,6 +187,7 @@ built from the release feed or the bundled `CHANGELOG.md`. See
   system-hotkeys.json remembered pre-takeover Print Screen setting
   captures\          editor/imported images
   recordings\        temporary recording chunks, deleted after save/discard
+                     (GIF is generated from this file and saved as a .gif)
   uploads\           shared images
   logs\              local log
 ```

@@ -16,7 +16,11 @@ import { join } from 'node:path';
 import type { Monitor as NativeMonitor } from 'node-screenshots';
 import {
   IPC,
+  type AutoScrollRequest,
+  type AutoScrollResult,
   type CaptureAction,
+  type CaptureFrame,
+  type CaptureFrameRequest,
   type CaptureRecord,
   type DisplayInfo,
   type OverlayConfirm,
@@ -31,6 +35,11 @@ import type { WindowManager } from './windows';
 import type { Library } from './library';
 import { log } from './logger';
 import { printImage } from './print';
+import {
+  autoScrollSupported,
+  startAutoScroll as startWheelHelper,
+  stopAutoScroll as stopWheelHelper
+} from './auto-scroll';
 
 interface DisplayCapture {
   display: DisplayInfo;
@@ -58,6 +67,10 @@ const OVERLAY_IDLE_RELEASE_MS = 2 * 60_000;
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
 }
 
 type NativeScreenshots = typeof import('node-screenshots');
@@ -141,6 +154,12 @@ export class CaptureService {
   private nativeCaptureUnavailable = false;
   private nativeCaptureWarning: string | null = null;
   private lastCaptureSource: 'native' | 'desktopCapturer' = 'desktopCapturer';
+  private nativeScrollUnavailable = false;
+  private preCapture: (() => void) | null = null;
+  private autoScrollOwner: number | null = null;
+  private autoScrollRegion: SelectionRect | null = null;
+  private autoScrollDisplayId: number | null = null;
+  private autoScrollWatch: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly windows: WindowManager,
@@ -161,6 +180,11 @@ export class CaptureService {
   /** True while a region capture is open or being prepared. */
   isCapturing(): boolean {
     return this.session !== null || this.busy;
+  }
+
+  /** Stop another overlay (live annotation) before a frozen capture begins. */
+  setPreCaptureHandler(handler: () => void): void {
+    this.preCapture = handler;
   }
 
   prewarmOverlays(): void {
@@ -236,6 +260,181 @@ export class CaptureService {
   }
 
   /**
+   * Read just the selected rectangle for full-page stitching. The overlay is
+   * transparent inside the selection, so the capture sees the live app; the
+   * image is cropped before it crosses IPC to keep scrolling light.
+   */
+  async captureRegionFrame(senderId: number, request: CaptureFrameRequest): Promise<CaptureFrame> {
+    const session = this.session;
+    const init = this.pendingInits.get(senderId);
+    if (!session || !init) throw new Error('Capture session has expired');
+    if (request.displayId !== init.display.id) throw new Error('Capture window mismatch');
+    const display = screen.getAllDisplays().find((item) => item.id === request.displayId);
+    if (!display) throw new Error('Unknown display');
+    const region = request.region;
+    if (!region || !Number.isFinite(region.x) || !Number.isFinite(region.y)) {
+      throw new Error('Invalid capture frame region');
+    }
+    const native = process.platform === 'win32' ? loadNativeScreenshots() : null;
+    if (native && !this.nativeScrollUnavailable) {
+      try {
+        const matches = matchNativeMonitors(screen.getAllDisplays(), native.Monitor.all());
+        const monitor = matches?.get(display.id);
+        if (!monitor) this.nativeScrollUnavailable = true;
+        if (monitor) {
+          const image = await monitor.captureImage();
+          const ratioX = image.width / Math.max(1, display.bounds.width);
+          const ratioY = image.height / Math.max(1, display.bounds.height);
+          const x = clamp(Math.round(region.x * ratioX), 0, Math.max(0, image.width - 1));
+          const y = clamp(Math.round(region.y * ratioY), 0, Math.max(0, image.height - 1));
+          const width = clamp(Math.round(region.width * ratioX), 1, Math.max(1, image.width - x));
+          const height = clamp(Math.round(region.height * ratioY), 1, Math.max(1, image.height - y));
+          const cropped = await image.crop(x, y, width, height);
+          const png = await cropped.toPng();
+          return {
+            dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+            width: cropped.width,
+            height: cropped.height
+          };
+        }
+      } catch (error) {
+        log.warn('Native scroll frame failed; using desktopCapturer', { error: String(error) });
+      }
+    }
+
+    const capture = await this.captureDisplay(display);
+    const image = nativeImage.createFromDataURL(capture.dataUrl);
+    if (image.isEmpty()) throw new Error('The display returned an empty frame');
+    const size = image.getSize();
+    const ratioX = size.width / Math.max(1, display.bounds.width);
+    const ratioY = size.height / Math.max(1, display.bounds.height);
+    const x = clamp(Math.round(region.x * ratioX), 0, Math.max(0, size.width - 1));
+    const y = clamp(Math.round(region.y * ratioY), 0, Math.max(0, size.height - 1));
+    const width = clamp(Math.round(region.width * ratioX), 1, Math.max(1, size.width - x));
+    const height = clamp(Math.round(region.height * ratioY), 1, Math.max(1, size.height - y));
+    const cropped = image.crop({ x, y, width, height });
+    const croppedSize = cropped.getSize();
+    return {
+      dataUrl: cropped.toDataURL(),
+      width: croppedSize.width,
+      height: croppedSize.height
+    };
+  }
+
+  /**
+   * Optional automatic scrolling for full-page capture. A hidden PowerShell
+   * helper sends wheel-down events to the window under the pointer; the
+   * renderer samples and stitches frames in parallel.
+   */
+  async startAutoScroll(senderId: number, request: AutoScrollRequest): Promise<AutoScrollResult> {
+    if (!autoScrollSupported()) {
+      return { started: false, message: 'Automatic scrolling is available on Windows only.' };
+    }
+    const session = this.session;
+    const init = this.pendingInits.get(senderId);
+    if (!session || !init) throw new Error('Capture session has expired');
+    if (!request || request.displayId !== init.display.id) throw new Error('Capture window mismatch');
+    const display = session.displays.get(request.displayId) ?? init.display;
+    const region = request.region;
+    if (!region || region.width < 8 || region.height < 8) {
+      return { started: false, message: 'Choose a wider area before starting Auto-scroll.' };
+    }
+    const point = screen.getCursorScreenPoint();
+    const inside =
+      point.x >= display.bounds.x + region.x &&
+      point.x <= display.bounds.x + region.x + region.width &&
+      point.y >= display.bounds.y + region.y &&
+      point.y <= display.bounds.y + region.y + region.height;
+    if (!inside) {
+      return {
+        started: false,
+        message: 'Move the pointer inside the selected area, then press Auto-scroll again.'
+      };
+    }
+
+    this.stopAutoScroll();
+    this.autoScrollOwner = senderId;
+    this.autoScrollRegion = { ...region };
+    this.autoScrollDisplayId = display.id;
+    const result = await startWheelHelper(() => {
+      if (this.autoScrollOwner !== senderId) return;
+      this.stopAutoScrollWatch();
+      this.autoScrollOwner = null;
+      const contents = electronWebContents.fromId(senderId);
+      if (contents && !contents.isDestroyed()) {
+        contents.send(IPC.captureAutoScrollEnded, {
+          reason: 'Automatic scrolling stopped. Keep the pointer inside the selected area and try again.'
+        });
+      }
+    });
+    if (!result.started) {
+      this.clearAutoScroll();
+      return result;
+    }
+    this.watchAutoScroll(senderId);
+    return result;
+  }
+
+  stopAutoScroll(senderId?: number): void {
+    if (senderId !== undefined && this.autoScrollOwner !== null && this.autoScrollOwner !== senderId) {
+      return;
+    }
+    this.clearAutoScroll();
+  }
+
+  private clearAutoScroll(): void {
+    this.stopAutoScrollWatch();
+    this.autoScrollOwner = null;
+    this.autoScrollRegion = null;
+    this.autoScrollDisplayId = null;
+    stopWheelHelper();
+  }
+
+  private stopAutoScrollWatch(): void {
+    if (this.autoScrollWatch !== null) {
+      clearTimeout(this.autoScrollWatch);
+      this.autoScrollWatch = null;
+    }
+  }
+
+  /**
+   * If the pointer leaves the selected window the wheel helper would scroll a
+   * different app, so stop it and let the renderer explain what happened.
+   */
+  private watchAutoScroll(senderId: number): void {
+    this.stopAutoScrollWatch();
+    const tick = () => {
+      if (this.autoScrollOwner !== senderId || !this.autoScrollRegion || this.autoScrollDisplayId === null) {
+        return;
+      }
+      const display = screen.getAllDisplays().find((item) => item.id === this.autoScrollDisplayId);
+      if (!display) {
+        this.clearAutoScroll();
+        return;
+      }
+      const point = screen.getCursorScreenPoint();
+      const region = this.autoScrollRegion;
+      const inside =
+        point.x >= display.bounds.x + region.x &&
+        point.x <= display.bounds.x + region.x + region.width &&
+        point.y >= display.bounds.y + region.y &&
+        point.y <= display.bounds.y + region.y + region.height;
+      if (!inside) {
+        this.clearAutoScroll();
+        const contents = electronWebContents.fromId(senderId);
+        if (contents && !contents.isDestroyed()) {
+          contents.send(IPC.captureAutoScrollEnded, {
+            reason: 'Auto-scroll stopped because the pointer left the selected area.'
+          });
+        }
+        return;
+      }
+      this.autoScrollWatch = setTimeout(tick, 400);
+    };
+    this.autoScrollWatch = setTimeout(tick, 1200);
+  }
+
+  /**
    * Focus another display's overlay and, by default, preselect its full screen.
    * Every overlay is told which display won so only one selection stays active.
    */
@@ -267,6 +466,7 @@ export class CaptureService {
 
   async startRegion(): Promise<void> {
     if (this.busy) return;
+    this.preCapture?.();
     if (this.session) {
       const active = this.session.overlays.get(this.session.activeDisplayId);
       active?.focus();
@@ -388,6 +588,7 @@ export class CaptureService {
 
   async startFullscreen(action: CaptureAction): Promise<void> {
     if (this.busy) return;
+    this.preCapture?.();
     this.busy = true;
     const hidden = this.windows.hideForCapture();
     await delay(CAPTURE_SETTLE_MS);
@@ -441,6 +642,7 @@ export class CaptureService {
   }
 
   private cancelSession(): void {
+    this.clearAutoScroll();
     const session = this.session;
     if (!session) return;
     session.finishing = true;
@@ -454,6 +656,7 @@ export class CaptureService {
   }
 
   private finishSession(): void {
+    this.clearAutoScroll();
     const session = this.session;
     if (!session) return;
     session.finishing = true;
@@ -624,8 +827,20 @@ export class CaptureService {
     }
   }
 
-  async copyDataUrl(dataUrl: string, announce: boolean): Promise<void> {
-    const { buffer, mime } = parseDataUrl(dataUrl);
+  /**
+   * Read one live display for an overlay that has already hidden itself. This
+   * reuses the native Windows capture path, which is current immediately and
+   * much faster than a desktopCapturer thumbnail refresh.
+   */
+  async captureDisplayDataUrl(displayId: number): Promise<{ dataUrl: string; display: DisplayInfo }> {
+    const display =
+      screen.getAllDisplays().find((item) => item.id === displayId) ??
+      screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const capture = await this.captureDisplay(display);
+    return { dataUrl: capture.dataUrl, display: capture.display };
+  }
+
+  async copyDataUrl(dataUrl: string, announce: boolean): Promise<void> {    const { buffer, mime } = parseDataUrl(dataUrl);
     const image = nativeImage.createFromBuffer(buffer);
     if (image.isEmpty()) throw new Error('Image could not be decoded');
     await clipboard.write([
@@ -634,6 +849,44 @@ export class CaptureService {
       })
     ]);
     if (announce) this.notify('Screenshot copied', 'The image is on your clipboard.');
+  }
+
+  /**
+   * Write an image straight into the configured save folder (Pictures/Snapleaf
+   * by default) without opening a Save dialog. Used by live annotation's
+   * "Save to folder" snapshot destination.
+   */
+  async saveDataUrlToFolder(
+    dataUrl: string,
+    format: 'png' | 'jpeg',
+    quality: number,
+    suggestedName?: string
+  ): Promise<{ canceled: boolean; path?: string }> {
+    const settings = this.settings.get();
+    const { buffer } = parseDataUrl(dataUrl);
+    const image = nativeImage.createFromBuffer(buffer);
+    if (image.isEmpty()) throw new Error('Image could not be decoded');
+    let payload: Buffer;
+    if (format === 'jpeg') {
+      payload = image.toJPEG(Math.round(quality));
+    } else {
+      payload = settings.save.optimizePng ? image.toPNG() : buffer;
+    }
+    const directory = settings.save.directory || join(app.getPath('pictures'), 'Snapleaf');
+    mkdirSync(directory, { recursive: true });
+    const base = sanitizeFilename(
+      suggestedName || formatFilename(settings.save.filenamePattern)
+    );
+    const extension = extensionFor(format);
+    let candidate = join(directory, `${base}.${extension}`);
+    let counter = 2;
+    while (existsSync(candidate) && counter < 10000) {
+      candidate = join(directory, `${base} (${counter}).${extension}`);
+      counter += 1;
+    }
+    writeFileSync(candidate, payload);
+    log.info('Image saved to folder', { path: candidate, bytes: payload.byteLength });
+    return { canceled: false, path: candidate };
   }
 
   async saveDataUrl(
@@ -706,6 +959,7 @@ export class CaptureService {
 
   dispose(): void {
     this.cancelOverlayRelease();
+    this.clearAutoScroll();
     this.cancelSession();
   }
 }

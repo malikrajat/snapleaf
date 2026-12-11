@@ -43,6 +43,18 @@ strings), Snapleaf does not send usage events, image URLs, or diagnostics anywhe
 events, including file paths and local URLs. It is not uploaded. Delete it or use
 **Settings → Advanced → Logs** to inspect the folder.
 
+## Live annotation and magnifier
+
+Opening live annotation does **not** read the screen. Only these actions read it:
+
+- **Save** and **Copy** read the display that owns the toolbar once.
+- **Eyedropper** reads the display once to sample a single pixel.
+- The **magnifier** requests a live screen-preview stream only while that tool is
+  selected. The permission is scoped to the annotation window and the stream stops
+  when you switch tools or close the layer. It is never recorded or uploaded.
+- The **spotlight** asks Windows for the active application window's rectangle
+  (position and size) only. It does not read the window title, contents or pixels.
+
 ## Clipboard
 
 Copy uses the native clipboard. The app writes a PNG image when you copy an image and
@@ -55,7 +67,8 @@ feature is explicitly used.
   stack and honor the proxy setting.
 - The local sharing server is a plain Node HTTP server and bypasses the proxy.
 - Renderer permissions (camera, microphone, notifications from web content) are denied by
-  default; native notifications are sent from the main process.
+  default. The live annotation window is the only temporary exception, for its own
+  magnifier screen preview. Native notifications are sent from the main process.
 
 ## Hardening ideas
 

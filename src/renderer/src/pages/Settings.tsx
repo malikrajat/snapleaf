@@ -10,6 +10,7 @@ import {
   FileText,
   FolderOpen,
   Globe2,
+  Highlighter,
   Images,
   Info,
   Keyboard,
@@ -42,8 +43,14 @@ import type {
   RecordingPermissionReport,
   RecordingQuality
 } from '@shared/recording';
-import type { Settings, ToolId } from '@shared/settings';
-import { FONT_STACKS, TOOL_IDS, usesBarePrintScreen } from '@shared/settings';
+import type { LiveAnnotateTool, Settings, ToolId } from '@shared/settings';
+import {
+  FONT_STACKS,
+  LIVE_ANNOTATE_TOOL_LABELS,
+  LIVE_ANNOTATE_TOOLS,
+  TOOL_IDS,
+  usesBarePrintScreen
+} from '@shared/settings';
 import { formatBytes, formatReleaseDate } from '@shared/release';
 import {
   formatLaserHotkey,
@@ -71,6 +78,7 @@ type Section =
   | 'saving'
   | 'shortcuts'
   | 'laser'
+  | 'annotate'
   | 'advanced'
   | 'developer'
   | 'about';
@@ -82,6 +90,7 @@ const SECTIONS: Array<{ id: Section; label: string; icon: typeof Settings2 }> = 
   { id: 'saving', label: 'Saving', icon: Save },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
   { id: 'laser', label: 'Laser', icon: Sparkles },
+  { id: 'annotate', label: 'Live annotation', icon: Highlighter },
   { id: 'advanced', label: 'Advanced', icon: Shield },
   { id: 'developer', label: 'Developer', icon: User },
   { id: 'about', label: 'About', icon: Info }
@@ -257,6 +266,7 @@ export function SettingsPage() {
       | 'hotkeys'
       | 'proxy'
       | 'laser'
+      | 'annotate'
       | 'recording'
       | 'updates'
   >(
@@ -331,6 +341,44 @@ export function SettingsPage() {
     void api.app.openExternal(href);
   };
 
+  const startAnnotating = async () => {
+    if (!draft) return;
+    try {
+      if (dirty) {
+        const saved = await api.settings.update(draft);
+        setDraft(saved);
+        setSettings(saved);
+        setDirty(false);
+      }
+      const active = await api.annotate.toggle();
+      if (!active) toast('Turn on live annotation first.', 'info');
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const changeToolShortcut = (tool: LiveAnnotateTool, code: string) => {
+    if (!draft) return;
+    const shortcuts = { ...draft.annotate.toolShortcuts };
+    const conflict = (Object.keys(shortcuts) as LiveAnnotateTool[]).find(
+      (key) => key !== tool && shortcuts[key] === code
+    );
+    if (conflict) shortcuts[conflict] = shortcuts[tool];
+    shortcuts[tool] = code;
+    patch('annotate', { toolShortcuts: shortcuts });
+  };
+
+  const changeHoldKey = (kind: 'pointer' | 'laser' | 'eraser', code: string) => {
+    if (!draft) return;
+    const keys = { ...draft.annotate.holdKeys };
+    const conflict = (Object.keys(keys) as Array<keyof typeof keys>).find(
+      (key) => key !== kind && keys[key] === code
+    );
+    if (conflict) keys[conflict] = keys[kind];
+    keys[kind] = code;
+    patch('annotate', { holdKeys: keys });
+  };
+
   const reset = async () => {
     if (!window.confirm('Reset all Snapleaf settings to their defaults?')) return;
     try {
@@ -388,6 +436,7 @@ export function SettingsPage() {
   const active = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0];
   const ActiveIcon = active.icon;
   const printScreenBound = usesBarePrintScreen(draft);
+  const annotateStatus = hotkeyStatuses.find((item) => item.id === 'annotate');
   const status = saveError ? (
     <span className="save-status error"><AlertCircle size={14} /> {saveError}</span>
   ) : saving ? (
@@ -574,7 +623,7 @@ export function SettingsPage() {
                   <div>
                     <span className="field-label">Default format</span>
                     <span className="field-help">
-                      MP4 is the default. If the platform has no MP4 encoder, the recorder falls back to WebM and says so in the overlay.
+                      MP4 is the default. If the platform has no MP4 encoder, the recorder falls back to WebM and says so in the overlay. GIF records a normal video first and converts it when you download.
                     </span>
                   </div>
                   <div className="segmented">
@@ -592,8 +641,22 @@ export function SettingsPage() {
                     >
                       WebM
                     </button>
+                    <button
+                      type="button"
+                      className={draft.recording.format === 'gif' ? 'active' : ''}
+                      onClick={() => patch('recording', { format: 'gif' })}
+                    >
+                      GIF
+                    </button>
                   </div>
                 </div>
+                {draft.recording.format === 'gif' ? (
+                  <div className="settings-note">
+                    <Info size={14} />
+                    GIF downloads are silent, loop forever, sample at 10 fps and keep at most the first 60
+                    seconds at up to 960 px wide. Short, focused recordings look best.
+                  </div>
+                ) : null}
                 <div className="field-row">
                   <div>
                     <span className="field-label">Quality</span>
@@ -832,7 +895,9 @@ export function SettingsPage() {
                     <span className="field-help">Default location for Save.</span>
                   </div>
                   <div className="path-field">
-                    <code title={draft.save.directory}>{draft.save.directory}</code>
+                    <code title={draft.save.directory}>
+                      {draft.save.directory || 'Pictures\\Snapleaf (default)'}
+                    </code>
                     <button type="button" className="mini-button" onClick={() => void browse()}>Browse</button>
                   </div>
                 </div>
@@ -949,6 +1014,11 @@ export function SettingsPage() {
                 can register those through the normal global-shortcut API, so use a Ctrl, Alt, or
                 Shift combination for a guaranteed capture key.
               </p>
+              <p className="settings-note">
+                <Info size={14} />
+                The live annotation shortcut, drawing defaults and pointer behaviour are in
+                Settings → Live annotation.
+              </p>
             </div>
           ) : null}
 
@@ -1029,6 +1099,600 @@ export function SettingsPage() {
                 </label>
               </div>
             </div>
+          ) : null}
+
+           {section === 'annotate' ? (
+            <>
+              <div className="settings-card">
+                <h3>Live annotation</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  This is a transparent layer over the running screen, not a screenshot. The screen
+                  stays live and nothing is recorded. Starting it does not read your screen; Save,
+                  Copy and the eyedropper read it only when you use them.
+                </p>
+                <Switch
+                  checked={draft.annotate.enabled}
+                  onChange={(value) => {
+                    patch('annotate', { enabled: value });
+                    patch('hotkeys', {
+                      annotate: { ...draft.hotkeys.annotate, enabled: value }
+                    });
+                  }}
+                  label="Enable live annotation"
+                  description="Adds a floating toolbar with pen, laser, shapes, text, emoji, undo and save."
+                />
+                <div className="hotkey-row">
+                  <div className="hotkey-copy">
+                    <span className="field-label">Start / close shortcut</span>
+                    <span className="field-help">
+                      Press once to open the toolbar. Press it again to close; the close behaviour
+                      below decides whether drawings are kept.
+                    </span>
+                    {draft.hotkeys.annotate.enabled && annotateStatus && !annotateStatus.registered ? (
+                      <span className="hotkey-error">
+                        <AlertCircle size={13} /> {annotateStatus.error || 'Not registered'}
+                      </span>
+                    ) : null}
+                  </div>
+                  <Switch
+                    checked={draft.hotkeys.annotate.enabled}
+                    onChange={(value) =>
+                      patch('hotkeys', { annotate: { ...draft.hotkeys.annotate, enabled: value } })
+                    }
+                    label="Enabled"
+                  />
+                  <HotkeyRecorder
+                    value={draft.hotkeys.annotate.accelerator}
+                    onChange={(accelerator) =>
+                      patch('hotkeys', { annotate: { ...draft.hotkeys.annotate, accelerator } })
+                    }
+                    disabled={!draft.hotkeys.annotate.enabled}
+                  />
+                </div>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={!draft.annotate.enabled}
+                    onClick={() => void startAnnotating()}
+                  >
+                    <Highlighter size={15} /> Start annotating
+                  </button>
+                  <span className="settings-note" style={{ margin: 0 }}>
+                    <kbd>{formatAccelerator(draft.hotkeys.annotate.accelerator)}</kbd> anywhere
+                  </span>
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Starting tools</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Default tool</span>
+                    <span className="field-help">The toolbar starts with this tool selected.</span>
+                  </div>
+                  <select
+                    value={draft.annotate.defaultTool}
+                    onChange={(event) =>
+                      patch('annotate', { defaultTool: event.target.value as LiveAnnotateTool })
+                    }
+                  >
+                    {(LIVE_ANNOTATE_TOOLS.map((tool) => tool)).map((tool) => (
+                      <option key={tool} value={tool}>
+                        {LIVE_ANNOTATE_TOOL_LABELS[tool]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Ink color</span>
+                    <span className="field-help">Pen, lines, shapes, text and click rings.</span>
+                  </div>
+                  <label className="color-field">
+                    <input
+                      type="color"
+                      value={draft.annotate.color}
+                      onChange={(event) => patch('annotate', { color: event.target.value })}
+                    />
+                    <span style={{ background: draft.annotate.color }} />
+                    <code>{draft.annotate.color.toUpperCase()}</code>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Stroke size</span>
+                    <span className="field-help">Pen and shape thickness.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={1}
+                      max={30}
+                      value={draft.annotate.width}
+                      onChange={(event) => patch('annotate', { width: Number(event.target.value) })}
+                    />
+                    <b>{draft.annotate.width}px</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Highlighter color</span>
+                    <span className="field-help">Wide, semi-transparent marker.</span>
+                  </div>
+                  <label className="color-field">
+                    <input
+                      type="color"
+                      value={draft.annotate.highlighterColor}
+                      onChange={(event) => patch('annotate', { highlighterColor: event.target.value })}
+                    />
+                    <span style={{ background: draft.annotate.highlighterColor }} />
+                    <code>{draft.annotate.highlighterColor.toUpperCase()}</code>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Highlighter width</span>
+                    <span className="field-help">How wide the marker stroke looks.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={4}
+                      max={60}
+                      value={draft.annotate.highlighterWidth}
+                      onChange={(event) => patch('annotate', { highlighterWidth: Number(event.target.value) })}
+                    />
+                    <b>{draft.annotate.highlighterWidth}px</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Text size</span>
+                    <span className="field-help">Starting size for typed notes and emoji stamps.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={10}
+                      max={120}
+                      value={draft.annotate.textSize}
+                      onChange={(event) => patch('annotate', { textSize: Number(event.target.value) })}
+                    />
+                    <b>{draft.annotate.textSize}px</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Note color</span>
+                    <span className="field-help">Background for sticky notes and callouts.</span>
+                  </div>
+                  <label className="color-field">
+                    <input
+                      type="color"
+                      value={draft.annotate.noteColor}
+                      onChange={(event) => patch('annotate', { noteColor: event.target.value })}
+                    />
+                    <span style={{ background: draft.annotate.noteColor }} />
+                    <code>{draft.annotate.noteColor.toUpperCase()}</code>
+                  </label>
+                </div>
+                <Switch
+                  checked={draft.annotate.textBold}
+                  onChange={(value) => patch('annotate', { textBold: value })}
+                  label="Bold text by default"
+                  description="Can still be changed from the toolbar style panel."
+                />
+                <Switch
+                  checked={draft.annotate.textBackground}
+                  onChange={(value) =>
+                    patch('annotate', {
+                      textBackground: value,
+                      ...(value ? { textOutline: false } : {})
+                    })
+                  }
+                  label="Text background"
+                  description="Draws a colored block behind text so it stays readable on any screen."
+                />
+                <Switch
+                  checked={draft.annotate.textOutline}
+                  onChange={(value) =>
+                    patch('annotate', {
+                      textOutline: value,
+                      ...(value ? { textBackground: false } : {})
+                    })
+                  }
+                  label="Text outline"
+                  description="Adds a contrasting outline around each letter."
+                />
+                <Switch
+                  checked={draft.annotate.shapeFill}
+                  onChange={(value) => patch('annotate', { shapeFill: value })}
+                  label="Fill shapes by default"
+                  description="Rectangle, ellipse, triangle and diamond get a soft fill."
+                />
+                <Switch
+                  checked={draft.annotate.shapeDashed}
+                  onChange={(value) => patch('annotate', { shapeDashed: value })}
+                  label="Dashed lines by default"
+                  description="Applies to freehand and shape strokes."
+                />
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Laser style</span>
+                    <span className="field-help">Line, dots or a tapered comet trail.</span>
+                  </div>
+                  <select
+                    value={draft.annotate.laserMode}
+                    onChange={(event) =>
+                      patch('annotate', {
+                        laserMode: event.target.value as Settings['annotate']['laserMode']
+                      })
+                    }
+                  >
+                    <option value="line">Line</option>
+                    <option value="dot">Dots</option>
+                    <option value="comet">Comet</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Magnifier lens size</span>
+                    <span className="field-help">Radius of the circle shown beside the cursor.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={80}
+                      max={220}
+                      value={draft.annotate.magnifierSize}
+                      onChange={(event) => patch('annotate', { magnifierSize: Number(event.target.value) })}
+                    />
+                    <b>{draft.annotate.magnifierSize}px</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Magnifier zoom</span>
+                    <span className="field-help">How much the lens enlarges the screen.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={1.5}
+                      max={5}
+                      step={0.1}
+                      value={draft.annotate.magnifierZoom}
+                      onChange={(event) => patch('annotate', { magnifierZoom: Number(event.target.value) })}
+                    />
+                    <b>{draft.annotate.magnifierZoom.toFixed(1)}×</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Emoji stamp</span>
+                    <span className="field-help">The emoji placed by the stamp and reaction tools.</span>
+                  </div>
+                  <input
+                    className="text-input annotate-emoji-input"
+                    value={draft.annotate.emoji}
+                    maxLength={16}
+                    onChange={(event) => patch('annotate', { emoji: event.target.value })}
+                    aria-label="Emoji stamp"
+                  />
+                </div>
+                <p className="settings-note">
+                  <Info size={14} />
+                  The laser tool inside the toolbar uses the color, thickness and fade time from
+                  Settings → Laser. The stand-alone hold-to-laser shortcut also stays available while
+                  live annotation is closed. The magnifier previews the screen only while that tool is
+                  selected; it is not recorded.
+                </p>
+              </div>
+
+              <div className="settings-card">
+                <h3>Tool shortcuts</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  Each tool can have its own single key. These work while the live toolbar has focus.
+                  Choosing a key already in use swaps the two tools. Use a different key from the
+                  temporary hold keys below.
+                </p>
+                <div className="tool-key-grid">
+                  {LIVE_ANNOTATE_TOOLS.map((tool) => (
+                    <div className="tool-key-row" key={tool}>
+                      <span>{LIVE_ANNOTATE_TOOL_LABELS[tool]}</span>
+                      <KeyCodePicker
+                        value={draft.annotate.toolShortcuts[tool]}
+                        onChange={(code) => changeToolShortcut(tool, code)}
+                        allowModifier={false}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Hold for a temporary tool</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  Hold one key to use the pointer, laser or eraser without changing the tool selected
+                  in the toolbar. Release it to return to the previous tool. The pointer hold keeps
+                  the toolbar focused so clicks can still pass through.
+                </p>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Temporary pointer</span>
+                    <span className="field-help">Default: Space.</span>
+                  </div>
+                  <KeyCodePicker
+                    value={draft.annotate.holdKeys.pointer}
+                    onChange={(code) => changeHoldKey('pointer', code)}
+                    allowModifier
+                  />
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Temporary laser</span>
+                    <span className="field-help">Default: backquote (`).</span>
+                  </div>
+                  <KeyCodePicker
+                    value={draft.annotate.holdKeys.laser}
+                    onChange={(code) => changeHoldKey('laser', code)}
+                    allowModifier
+                  />
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Temporary eraser</span>
+                    <span className="field-help">Default: Z.</span>
+                  </div>
+                  <KeyCodePicker
+                    value={draft.annotate.holdKeys.eraser}
+                    onChange={(code) => changeHoldKey('eraser', code)}
+                    allowModifier
+                  />
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Snapshot destination</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">When Save is pressed</span>
+                    <span className="field-help">
+                      Copy always goes to the clipboard without opening a dialog.
+                    </span>
+                  </div>
+                  <select
+                    value={draft.annotate.snapshotDestination}
+                    onChange={(event) =>
+                      patch('annotate', {
+                        snapshotDestination: event.target
+                          .value as Settings['annotate']['snapshotDestination']
+                      })
+                    }
+                  >
+                    <option value="gallery">Add to Gallery</option>
+                    <option value="folder">Save straight to the save folder</option>
+                    <option value="file">Ask where to save</option>
+                    <option value="both">Ask where to save + Gallery</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">File format</span>
+                    <span className="field-help">
+                      Folder saves use the folder and filename pattern from Settings → Saving
+                      (Pictures\Snapleaf by default).
+                    </span>
+                  </div>
+                  <select
+                    value={draft.annotate.snapshotFormat}
+                    onChange={(event) =>
+                      patch('annotate', {
+                        snapshotFormat: event.target.value as Settings['annotate']['snapshotFormat']
+                      })
+                    }
+                  >
+                    <option value="png">PNG</option>
+                    <option value="jpeg">JPEG</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="settings-card">
+                <h3>Screen & toolbar</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Toolbar position</span>
+                    <span className="field-help">
+                      It appears on the monitor where you start, and can be dragged anywhere.
+                    </span>
+                  </div>
+                  <div className="segmented">
+                    <button
+                      type="button"
+                      className={draft.annotate.toolbarPosition === 'top' ? 'active' : ''}
+                      onClick={() => patch('annotate', { toolbarPosition: 'top' })}
+                    >
+                      Top
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.annotate.toolbarPosition === 'bottom' ? 'active' : ''}
+                      onClick={() => patch('annotate', { toolbarPosition: 'bottom' })}
+                    >
+                      Bottom
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.annotate.toolbarPosition === 'left' ? 'active' : ''}
+                      onClick={() => patch('annotate', { toolbarPosition: 'left' })}
+                    >
+                      Left
+                    </button>
+                    <button
+                      type="button"
+                      className={draft.annotate.toolbarPosition === 'right' ? 'active' : ''}
+                      onClick={() => patch('annotate', { toolbarPosition: 'right' })}
+                    >
+                      Right
+                    </button>
+                  </div>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Toolbar size</span>
+                    <span className="field-help">Scale the toolbar, pill and popovers.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={80}
+                      max={150}
+                      value={Math.round(draft.annotate.toolbarScale * 100)}
+                      onChange={(event) =>
+                        patch('annotate', { toolbarScale: Number(event.target.value) / 100 })
+                      }
+                    />
+                    <b>{Math.round(draft.annotate.toolbarScale * 100)}%</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Toolbar opacity</span>
+                    <span className="field-help">Lower values let more of the screen show through.</span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={35}
+                      max={100}
+                      value={Math.round(draft.annotate.toolbarOpacity * 100)}
+                      onChange={(event) =>
+                        patch('annotate', { toolbarOpacity: Number(event.target.value) / 100 })
+                      }
+                    />
+                    <b>{Math.round(draft.annotate.toolbarOpacity * 100)}%</b>
+                  </label>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Auto-hide the toolbar</span>
+                    <span className="field-help">
+                      Collapse to the small Annotate pill after this much idle time. 0 keeps it open.
+                    </span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={0}
+                      max={30}
+                      value={draft.annotate.autoHideToolbarSeconds}
+                      onChange={(event) =>
+                        patch('annotate', {
+                          autoHideToolbarSeconds: Number(event.target.value)
+                        })
+                      }
+                    />
+                    <b>
+                      {draft.annotate.autoHideToolbarSeconds === 0
+                        ? 'Never'
+                        : `${draft.annotate.autoHideToolbarSeconds}s`}
+                    </b>
+                  </label>
+                </div>
+                <Switch
+                  checked={draft.annotate.compactToolbar}
+                  onChange={(value) => patch('annotate', { compactToolbar: value })}
+                  label="Compact mode"
+                  description="Smaller icons and tighter spacing when the toolbar needs to stay out of the way."
+                />
+                <Switch
+                  checked={draft.annotate.startCollapsed}
+                  onChange={(value) => patch('annotate', { startCollapsed: value })}
+                  label="Start with the toolbar collapsed"
+                  description="Open with the Annotate pill, then click it or press Tab to expand."
+                />
+                <Switch
+                  checked={draft.annotate.showSystemCursor}
+                  onChange={(value) => patch('annotate', { showSystemCursor: value })}
+                  label="Show the system cursor"
+                  description="Turn off for a clean presentation pointer while drawing."
+                />
+                <Switch
+                  checked={draft.annotate.highContrastToolbar}
+                  onChange={(value) => patch('annotate', { highContrastToolbar: value })}
+                  label="High-contrast toolbar"
+                  description="Solid black toolbar, white borders and yellow active tools for bright or busy screens."
+                />
+                <Switch
+                  checked={draft.annotate.showClicks}
+                  onChange={(value) => patch('annotate', { showClicks: value })}
+                  label="Show a round highlight where you click"
+                  description="A short expanding ring, useful while presenting."
+                />
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Dim the screen</span>
+                    <span className="field-help">
+                      Optional. 0% is fully transparent; the app underneath always stays live.
+                    </span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={0}
+                      max={60}
+                      value={Math.round(draft.annotate.dimOpacity * 100)}
+                      onChange={(event) => patch('annotate', { dimOpacity: Number(event.target.value) / 100 })}
+                    />
+                    <b>{Math.round(draft.annotate.dimOpacity * 100)}%</b>
+                  </label>
+                </div>
+                <p className="settings-note">
+                  <Info size={14} />
+                  Use the Pointer tool, or the lock button in the toolbar, to click links and apps
+                  underneath while your drawings stay visible. The pause button hides every layer
+                  without clearing it; press the start shortcut again to resume. Spotlight follows
+                  the active window on Windows; other platforms use a centred area. Spotlight and the
+                  timer are presentation aids and are not written into snapshots.
+                </p>
+              </div>
+
+              <div className="settings-card">
+                <h3>When closing</h3>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Close behaviour</span>
+                    <span className="field-help">
+                      Applies to the close button, Escape and the start/close shortcut.
+                    </span>
+                  </div>
+                  <select
+                    value={draft.annotate.closeBehavior}
+                    onChange={(event) =>
+                      patch('annotate', {
+                        closeBehavior: event.target
+                          .value as Settings['annotate']['closeBehavior']
+                      })
+                    }
+                  >
+                    <option value="hide">Keep drawings hidden</option>
+                    <option value="clear">Clear drawings</option>
+                    <option value="ask">Ask every time</option>
+                  </select>
+                </div>
+                <p className="settings-note">
+                  <Info size={14} />
+                  “Keep drawings hidden” preserves the ink for the next time you start live
+                  annotation. A new display layout or a renderer crash also restores the drawings
+                  instead of clearing them.
+                </p>
+              </div>
+            </>
           ) : null}
 
           {section === 'advanced' ? (
@@ -1357,6 +2021,127 @@ export function SettingsPage() {
 }
 
 /**
+ * Records a single DOM KeyboardEvent.code for a live-annotation tool or a
+ * temporary hold key. Choosing a code already in use is handled by the caller.
+ */
+function KeyCodePicker({
+  value,
+  onChange,
+  allowModifier
+}: {
+  value: string;
+  onChange: (code: string) => void;
+  allowModifier: boolean;
+}) {
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const suspended = useRef(false);
+  const alive = useRef(true);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (suspended.current) {
+        suspended.current = false;
+        void api.hotkeys.resume().catch(() => undefined);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!listening) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        setListening(false);
+        setError(null);
+        return;
+      }
+      if (event.code === 'Tab') {
+        setError('Tab is used to collapse the live toolbar.');
+        return;
+      }
+      const modifier =
+        event.code.startsWith('Shift') ||
+        event.code.startsWith('Control') ||
+        event.code.startsWith('Alt') ||
+        event.code.startsWith('Meta');
+      if (modifier && !allowModifier) {
+        setError('Choose a letter, number, function key, or punctuation key.');
+        return;
+      }
+      setListening(false);
+      setError(null);
+      onChangeRef.current(event.code);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [allowModifier, listening]);
+
+  useEffect(() => {
+    if (!listening) {
+      if (suspended.current) {
+        suspended.current = false;
+        void api.hotkeys.resume().catch(() => undefined);
+      }
+      return;
+    }
+    return () => {
+      if (suspended.current) {
+        suspended.current = false;
+        void api.hotkeys.resume().catch(() => undefined);
+      }
+    };
+  }, [listening]);
+
+  const toggle = async () => {
+    if (listening) {
+      setListening(false);
+      setError(null);
+      return;
+    }
+    setError(null);
+    try {
+      await api.hotkeys.suspend();
+      suspended.current = true;
+    } catch {
+      // Recording still works if the suspend channel is unavailable.
+    }
+    if (alive.current) setListening(true);
+    else if (suspended.current) {
+      suspended.current = false;
+      void api.hotkeys.resume().catch(() => undefined);
+    }
+  };
+
+  return (
+    <div className="keycode-picker">
+      <button
+        type="button"
+        className={`button ${listening ? 'primary' : ''}`}
+        onClick={() => void toggle()}
+      >
+        {listening ? 'Press a key…' : formatLaserHotkey([value])}
+      </button>
+      {error ? (
+        <span className="hotkey-error">
+          <AlertCircle size={13} /> {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * Records the chord that arms the laser. The whole combination must be held at
  * once; releasing every key saves it. Escape cancels. While listening, global
  * capture shortcuts and the laser itself are suspended so the keys can be read.
@@ -1530,6 +2315,7 @@ function sectionDescription(section: Section): string {
     case 'saving': return 'Where and how screenshots are written to disk.';
     case 'shortcuts': return 'System-wide capture shortcuts.';
     case 'laser': return 'Draw temporary lines and claim the pointer with a held shortcut.';
+    case 'annotate': return 'A transparent presenter toolbar over the live screen, with timer, spotlight, lock and pause.';
     case 'advanced': return 'Proxy, updates, storage, and diagnostics.';
     case 'developer': return 'About the developer, services, and client references.';
     case 'about': return 'Version and project details.';

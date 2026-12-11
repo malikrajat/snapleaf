@@ -18,7 +18,9 @@ import { OcrService } from './ocr';
 import { registerIpc } from './ipc';
 import { registerPrivilegedSchemes, registerSnapleafProtocol } from './protocol';
 import { log } from './logger';
+import { isDisplayCaptureAllowed } from './media-access';
 import type { RecordingService } from './recording';
+import type { LiveAnnotationService } from './live-annotate';
 
 app.setName('Snapleaf');
 // Keep dev/preview shortcuts from claiming the installed app's identity. A stray
@@ -41,6 +43,8 @@ if (!gotLock) {
   let tray: TrayManager | null = null;
   let recording: RecordingService | null = null;
   let loadingRecording: Promise<RecordingService> | null = null;
+  let liveAnnotate: LiveAnnotationService | null = null;
+  let loadingLiveAnnotate: Promise<LiveAnnotationService> | null = null;
   let quitting = false;
 
   const iconPath = app.isPackaged
@@ -89,6 +93,7 @@ if (!gotLock) {
     nativeTheme.themeSource = next.general.theme;
     applyLoginItem(next);
     laser?.apply(next.laser);
+    liveAnnotate?.apply(next);
     await applyProxy(next);
     if (!hotkeys) return [];
     const systemState = systemHotkeys?.sync(next);
@@ -109,7 +114,21 @@ if (!gotLock) {
     Menu.setApplicationMenu(null);
     app.setAppUserModelId(appUserModelId);
     registerSnapleafProtocol();
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+      if (!isDisplayCaptureAllowed(contents?.id)) return callback(false);
+      if (permission === 'display-capture') return callback(true);
+      if (permission === 'media') {
+        const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
+        return callback(mediaTypes.length > 0 && mediaTypes.every((type) => type === 'video'));
+      }
+      callback(false);
+    });
+    session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
+      if (!isDisplayCaptureAllowed(contents?.id)) return false;
+      if (permission === 'display-capture') return true;
+      if (permission === 'media') return details.mediaType === 'video';
+      return false;
+    });
 
     const settingsStore = new SettingsStore();
     settings = settingsStore;
@@ -120,6 +139,50 @@ if (!gotLock) {
     libraryStore.on('changed', () => broadcast(IPC.libraryChanged, {}));
     const captureService = new CaptureService(windowManager, settingsStore, libraryStore, iconPath);
     capture = captureService;
+    // Live annotation is a transparent layer over the live desktop. Both its
+    // main module and renderer chunk are loaded only on first use, so startup,
+    // screenshots, the editor and Settings do not carry it.
+    const loadLiveAnnotate = async (): Promise<LiveAnnotationService> => {
+      if (liveAnnotate) return liveAnnotate;
+      if (!loadingLiveAnnotate) {
+        loadingLiveAnnotate = import('./live-annotate')
+          .then(({ LiveAnnotationService }) => {
+            liveAnnotate = new LiveAnnotationService({
+              windows: windowManager,
+              settings: settingsStore,
+              library: libraryStore,
+              isCapturing: () => captureService.isCapturing(),
+              captureDisplay: (displayId) => captureService.captureDisplayDataUrl(displayId),
+              copyDataUrl: (dataUrl, announce) => captureService.copyDataUrl(dataUrl, announce),
+              saveDataUrl: (dataUrl, format, quality, suggestedName, parent) =>
+                captureService.saveDataUrl(dataUrl, format, quality, suggestedName, parent),
+              saveDataUrlToFolder: (dataUrl, format, quality, suggestedName) =>
+                captureService.saveDataUrlToFolder(dataUrl, format, quality, suggestedName)
+            });
+            return liveAnnotate;
+          })
+          .catch((error) => {
+            loadingLiveAnnotate = null;
+            throw error;
+          });
+      }
+      return loadingLiveAnnotate;
+    };
+    const toggleLiveAnnotate = async (): Promise<boolean> => {
+      try {
+        const service = await loadLiveAnnotate();
+        return service.toggle();
+      } catch (error) {
+        log.error('Live annotation could not start', { error: String(error) });
+        return false;
+      }
+    };
+    // Starting a frozen screenshot must never leave the live layer on top of
+    // the selector. Stop it first; the close behaviour setting decides whether
+    // its drawings are kept for the next session.
+    captureService.setPreCaptureHandler(() => {
+      liveAnnotate?.stop();
+    });
     // Region recording is code-split and instantiated on demand. Starting the
     // app, taking a screenshot or opening Settings never loads this module and
     // never asks for the microphone or screen.
@@ -161,7 +224,8 @@ if (!gotLock) {
       {
         capture: () => void captureService.startRegion(),
         fullscreenSave: () => guardRecording(() => void captureService.startFullscreen('save')),
-        quickCopy: () => guardRecording(() => void captureService.startFullscreen('copy'))
+        quickCopy: () => guardRecording(() => void captureService.startFullscreen('copy')),
+        annotate: () => void toggleLiveAnnotate()
       },
       (statuses) => {
         tray?.refresh(statuses);
@@ -169,7 +233,10 @@ if (!gotLock) {
       }
     );
     hotkeys = hotkeyManager;
-    const laserService = new LaserService(windowManager, () => captureService.isCapturing());
+    const laserService = new LaserService(
+      windowManager,
+      () => captureService.isCapturing() || (liveAnnotate?.isActive() ?? false)
+    );
     laser = laserService;
 
     registerIpc({
@@ -188,6 +255,52 @@ if (!gotLock) {
       },
       getRecording: loadRecording,
       isRecordingActive: recordingActive,
+      liveAnnotate: {
+        toggle: toggleLiveAnnotate,
+        stop: () => liveAnnotate?.requestStop() ?? false,
+        closeDecision: (senderId, decision) => liveAnnotate?.closeDecision(senderId, decision),
+        pause: () => liveAnnotate?.pause() ?? false,
+        resume: () => liveAnnotate?.resume() ?? false,
+        getInit: (senderId) => liveAnnotate?.getInit(senderId) ?? null,
+        selectTool: (senderId, tool) => liveAnnotate?.selectTool(senderId, tool),
+        moveToolbar: (senderId, displayId) => liveAnnotate?.moveToolbar(senderId, displayId),
+        beginToolbarDrag: (senderId, drag) => liveAnnotate?.beginToolbarDrag(senderId, drag) ?? false,
+        endToolbarDrag: (senderId, drag) => liveAnnotate?.endToolbarDrag(senderId, drag),
+        setToolbarHover: (senderId, hover) => liveAnnotate?.setToolbarHover(senderId, hover),
+        holdTool: (senderId, tool) => liveAnnotate?.holdTool(senderId, tool),
+        setPaused: (senderId, paused) => liveAnnotate?.setPaused(senderId, paused),
+        setLocked: (senderId, locked) => liveAnnotate?.setLocked(senderId, locked),
+        setDocument: (senderId, displayId, annotations) =>
+          liveAnnotate?.setDocument(senderId, displayId, annotations),
+        toggleSpotlight: (senderId) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.toggleSpotlight(senderId);
+        },
+        magnifierSource: (senderId) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.magnifierSource(senderId);
+        },
+        snapshotScreen: (senderId) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.snapshotScreen(senderId);
+        },
+        saveSnapshot: (senderId, request) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.saveSnapshot(senderId, request);
+        },
+        sendToEditor: (senderId, request) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.sendToEditor(senderId, request);
+        },
+        printSnapshot: (senderId, dataUrl) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.printSnapshot(senderId, dataUrl);
+        },
+        copySnapshot: (senderId, dataUrl) => {
+          if (!liveAnnotate) throw new Error('Live annotation is not open');
+          return liveAnnotate.copySnapshot(senderId, dataUrl);
+        }
+      },
       resumeHotkeys: () => {
         laserService.resume();
         const state = systemHotkeyManager.sync(settingsStore.get());
@@ -205,6 +318,9 @@ if (!gotLock) {
     const trayManager = new TrayManager(windowIconPath, windowManager, settingsStore, {
       startRegion: () => void captureService.startRegion(),
       startFullscreen: (action) => guardRecording(() => void captureService.startFullscreen(action)),
+      toggleAnnotate: () => void toggleLiveAnnotate(),
+      pauseAnnotate: () => void liveAnnotate?.pause(),
+      resumeAnnotate: () => void liveAnnotate?.resume(),
       openGallery: () => windowManager.showGallery(),
       openSettings: () => windowManager.showSettings(),
       quit: () => app.quit()
@@ -272,6 +388,7 @@ if (!gotLock) {
     const resyncOverlays = () => {
       captureService.prewarmOverlays();
       laserService.refreshWindow();
+      liveAnnotate?.refreshWindow();
     };
     screen.on('display-added', resyncOverlays);
     screen.on('display-removed', resyncOverlays);
@@ -310,6 +427,7 @@ if (!gotLock) {
       capture?.dispose();
       hotkeys?.dispose();
       laser?.dispose();
+      liveAnnotate?.dispose();
       tray?.destroy();
       windows?.closeAll();
     } catch (error) {

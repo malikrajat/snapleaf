@@ -7,6 +7,95 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **A visible pause card.** Pausing live annotation now leaves a small
+  always-on-top card with **Resume** and **End** buttons and the current
+  shortcut, so a paused session no longer looks lost. **Resume** keeps the
+  drawing history; closing the card ends the session using the configured
+  close behaviour.
+- **Drag the annotation toolbar across monitors.** Drag the toolbar grip or the
+  collapsed **Annotate** pill anywhere on the virtual desktop and release it at
+  the exact spot you want, including on another display. A small drag pill
+  follows the pointer across screens; drawings stay on their original displays.
+  The monitor button and **Options → Toolbar display** remain available for
+  one-click moves.
+- **Curved line without an arrowhead.** A curved-line tool joins the straight
+  line and curved arrow, so a smooth line no longer has to carry an arrow head.
+
+### Changed
+
+- The **pixel eraser** now uses a grid-with-X symbol instead of a slash, making
+  it distinct from the line tool. The object eraser keeps the eraser symbol.
+- Recording mute is now a labelled **Mute / Muted** control, available in the
+  audio panel before recording starts and in the live dock. **Ctrl+M** toggles
+  it while recording.
+
+## [5.0.0] - 2026-12-10
+
+### Added
+
+- **Pause and resume screen recording.** The live recording dock pauses video
+  and audio together, freezes the timer and leaves the paused period out of the
+  file. Resume continues the same recording; disabled audio stays disabled.
+- **GIF downloads.** Choose GIF as the recording format in Settings, or press
+  GIF in the ready dock. The finished video is converted locally at 10 fps for
+  up to 60 seconds (960 px wide, silent, looping) with progress and cancel.
+  The original MP4/WebM remains downloadable from the same dock.
+- **Full-page scrolling capture.** Select a page, press the scroll icon, and
+  scroll manually or use Auto-scroll on Windows. Snapleaf matches overlapping
+  rows and stitches one tall PNG that opens in the editor. See
+  [docs/FULL-PAGE-CAPTURE.md](docs/FULL-PAGE-CAPTURE.md).
+- **Mute records silence.** The mute button ramps the finished mix to zero
+  instead of removing the audio track, so the saved file has a real silent
+  audio track. With Mic + system selected, both sources are muted.
+- **Live annotation over the running screen.** Press **Alt+Shift+A** to open a
+  transparent floating toolbar without freezing, recording or capturing the
+  desktop. Pointer mode lets clicks reach the app underneath while drawings stay
+  visible. Closing clears the layer. The existing hold-to-laser shortcut still
+  works when the layer is closed.
+- **Full live drawing set:** select/move/resize/delete one drawing, pen,
+  highlighter, pixel and object erasers, laser with line/dot/comet modes, line,
+  curved arrow, arrow, rectangle, ellipse, triangle, diamond, numbered steps,
+  text with bold/background/outline, sticky notes/callouts, emoji stamps,
+  reactions and an eyedropper. Shape fill and dashed strokes are available from
+  the style panel and Settings.
+- **Live tools around the drawing:** a magnifier lens with a live screen preview
+  only while selected, recent colors, a large/custom emoji picker, a collapsible
+  toolbar pill, custom per-tool keys, hold-to-temporary pointer/laser/eraser keys,
+  Copy snapshot, and Save to Gallery, a PNG/JPEG file, or both.
+- **Settings → Live annotation** for the shortcut, default tool, every tool key,
+  temporary hold keys, ink and highlighter colors, stroke sizes, text styles,
+  note color, shape fill/dashes, emoji, toolbar position, click highlight,
+  optional screen dim, magnifier size/zoom and snapshot destination/format.
+- **Presenter tools.** A floating stopwatch or countdown (with a large
+  countdown display), a spotlight around the active application window, lock
+  drawings so clicks pass through, and pause the whole layer without clearing
+  it. The system cursor can be hidden, and the timer/spotlight stay out of
+  snapshots.
+- **A customisable toolbar.** Drag it anywhere, choose top/bottom/left/right,
+  scale it, change its transparency, enable compact mode, start collapsed, and
+  auto-collapse to the pill after a configurable idle time. Toolbar position is
+  remembered per display. Ready-made Teaching, Demo and Review presets switch
+  the tool and drawing style in one click. High-contrast mode uses a solid black
+  toolbar with yellow active tools.
+- **Close behaviour and snapshot folder.** Closing can keep the drawings hidden
+  for next time (default), clear them, or ask. Save can go straight to the
+  Pictures/Snapleaf folder, open a file dialog, go to the Gallery or both; PNG
+  remains the default format.
+- **Snapshot handoff and area saves.** Send the screen + drawings straight to the
+  full editor, open the system print dialog, or drag a rectangle with **Save
+  area** to keep only that part of the composite.
+- **DPI-correct, resilient layers.** Each display now has its own transparent
+  layer, fixing mixed-DPI offsets. Committed drawings are mirrored in the main
+  process so renderer crashes, sleep/resume and display resolution changes
+  restore them instead of clearing the canvas. Undo history is capped by steps
+  and memory, idle animation stops completely, and only visible dynamic effects
+  schedule frames.
+- The live annotation main module and renderer page are dynamic chunks loaded only
+  on first use, then kept warm for instant reopening. See
+  [docs/LIVE-ANNOTATION.md](docs/LIVE-ANNOTATION.md).
+
 ## [4.0.0] - 2026-12-09
 
 ### Added
@@ -279,6 +368,7 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[5.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v5.0.0
 [4.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v4.0.0
 [3.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0
 [2.1.0]: https://github.com/malikrajat/snapleaf/releases/tag/v2.1.0
