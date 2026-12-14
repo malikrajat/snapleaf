@@ -5,6 +5,108 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.0] - 2026-12-13
+
+Snapleaf 6 is the Tauri release. The React UI, routes, visual design and
+`%APPDATA%\Snapleaf` data stay the same; the Electron 45 runtime is gone. The
+version is intentionally above the last Electron build (5.0.0) so existing
+installations receive it through the normal update feed.
+
+### Added
+
+- **A native Windows recording engine.** Windows Graphics Capture, WASAPI
+  loopback and Media Foundation now produce H.264/AAC MP4 directly, with
+  microphone/system-audio mixing, 48 kHz stereo resampling, pause/resume,
+  live level and byte telemetry, and GIF export from the finished recording.
+- **Native host services.** Screen capture, live annotation and laser,
+  global hotkeys, the Print Screen takeover, tray, notifications, clipboard,
+  print, OCR and updates now run in Rust instead of Electron's main process.
+- **Migration for existing libraries.** Old `snapleaf://capture/...` records
+  are normalized on load, and both that host form and
+  `http://snapleaf.localhost/capture/...` resolve in the packaged app.
+- **An update-safe installer path.** The NSIS setup detects the legacy
+  Electron uninstall key, preserves `%APPDATA%\Snapleaf`, and can be launched
+  by both the old Electron updater and the new in-app updater.
+- **A release pipeline and version check.** GitHub Actions checks every versioned
+  file, typechecks, runs the unit tests and Rust formatting, builds the Windows
+  NSIS setup, and attaches it to the GitHub release for a `v*` tag.
+  `npm run version:check` keeps `package.json`, both lock files, Cargo, Tauri
+  and the release docs on the same number.
+- **A code-signing runbook.** [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md)
+  explains the current SmartScreen warning, certificate and cloud-signing
+  options, Tauri wiring, and the commands that verify a signed setup.
+
+### Changed
+
+- Desktop host: Electron 45 / Chromium / Node → **Tauri 2 + system WebView2 +
+  Rust**.
+- The Windows recorder writes MP4. The Settings **WebM** option records MP4 in
+  this build and the dock reports the actual container; the old MediaRecorder
+  path is gone.
+- The installer is per-machine in `C:\Program Files\Snapleaf`, keeps the
+  `tools.snapleaf.app` AppUserModelID, update feed and `%APPDATA%\Snapleaf`
+  tree, and removes the previous Electron installation.
+- Login startup keeps the existing `tools.snapleaf.app` Run value instead of
+  creating a second entry.
+- Packaging and platform commands now call `tauri build`; the Electron Vite
+  config and `src/main` / `src/preload` trees are removed.
+- The renderer keeps the same routes and look, including the Home dashboard,
+  capture overlay, editor, Gallery, Settings and live-annotation surfaces.
+
+### Fixed
+
+- **Home comes back.** Closing Home to the tray and reopening it, or launching
+  Snapleaf a second time, now unminimizes/shows the existing window or
+  recreates Home instead of leaving an invisible background process.
+- **Print opens visibly.** The print window is shown and focused, and printing
+  waits for the image to load instead of racing a blank page.
+- **Old capture links load.** Both protocol forms work under the packaged CSP,
+  and existing library entries keep their files and metadata.
+- **Audio stays in sync.** Pause/resume clears stale audio buffers, system
+  audio is matched to the selected display, and mute still produces a silent
+  AAC track instead of dropping the audio stream.
+- **Tray and windows follow the app.** Left-click tray behavior, tooltip
+  status, theme changes, and capture hide/restore now use the native host.
+- **Updates keep working behind proxies.** GitHub requests send a User-Agent,
+  the configured proxy is respected, the downloaded setup is verified when a
+  checksum is supplied, and the app exits cleanly after handing it off.
+- **No duplicate startup entry.** The installer updates the legacy Run value
+  instead of adding a second `Snapleaf` entry.
+
+### Performance
+
+- Capture, image encoding, OCR and recording leave the WebView process and run
+  in the Rust host.
+- Recording is encoded natively on its own capture/audio/encoder path, so the
+  overlay and editor stay responsive while a recording runs.
+- Recording, GIF, full-page capture and device-enumeration UI remain lazy
+  renderer chunks; only the code needed for the current action loads.
+- The NSIS payload is about 2.6 MB (WebView2 is installed separately when the
+  machine does not already have it), replacing the Electron runtime bundle.
+
+### Security
+
+- The renderer can only navigate within the bundled Snapleaf routes; new
+  windows and external navigation are denied.
+- Update manifests are restricted to HTTP(S), in-app installers must be HTTPS
+  on GitHub release hosts or the feed origin, SHA-256 is verified when
+  supplied, and only a file written to Snapleaf's own temp folder is executed.
+- There is no telemetry, analytics, account, upload server, or share link.
+
+### Removed
+
+- Electron 45, the preload bridge, `electron-vite`, `electron-builder`, and the
+  old main/preload source trees.
+
+### Upgrade notes
+
+- 6.0.0 is a major release; captures, recordings, settings, hotkeys, gallery
+  metadata, update state and the update feed are preserved.
+- The installer self-elevates for the per-machine upgrade. The old Electron
+  updater can still start the downloaded setup (asInvoker manifest + UAC
+  relaunch).
+- WebView2's per-profile UI cache (live-annotation toolbar offsets and recent
+  color lists) starts fresh; app data is untouched.
 
 ## [5.0.0] - 2026-12-10
 
@@ -365,6 +467,7 @@ into a single version so every shipped feature is documented under `1.0.0`.
 - Update manifests accept only `http` and `https` URLs.
 - No telemetry, no account, and no silent downloads or installs.
 
+[6.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v6.0.0
 [5.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v5.0.0
 [4.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v4.0.0
 [3.0.0]: https://github.com/malikrajat/snapleaf/releases/tag/v3.0.0

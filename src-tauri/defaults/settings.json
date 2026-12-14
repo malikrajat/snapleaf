@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "general": {
+    "theme": "system",
+    "language": "en",
+    "startup": "tray",
+    "notifications": true,
+    "singleClickTray": true
+  },
+  "capture": {
+    "includeCursor": false,
+    "keepSelection": true,
+    "lastRegion": null,
+    "copyImageAfterCapture": false,
+    "playSound": false,
+    "dimOpacity": 0.58,
+    "takeOverPrintScreen": true
+  },
+  "editor": {
+    "defaultTool": "pen",
+    "defaultColor": "#ff3b30",
+    "defaultWidth": 4,
+    "showLabels": true,
+    "fontFamily": "system-ui, sans-serif"
+  },
+  "save": {
+    "directory": "",
+    "filenamePattern": "Snapleaf_{yyyy}-{MM}-{dd}_{HH}-{mm}-{ss}",
+    "format": "png",
+    "jpegQuality": 90,
+    "optimizePng": true,
+    "openFolderAfterSave": false
+  },
+  "hotkeys": {
+    "capture": { "enabled": true, "accelerator": "PrintScreen" },
+    "fullscreenSave": { "enabled": false, "accelerator": "Alt+Shift+PrintScreen" },
+    "quickCopy": { "enabled": false, "accelerator": "Alt+Shift+C" },
+    "annotate": { "enabled": true, "accelerator": "Alt+Shift+A" }
+  },
+  "proxy": {
+    "mode": "system",
+    "server": ""
+  },
+  "laser": {
+    "enabled": true,
+    "hotkey": ["ControlLeft"],
+    "color": "#ff3b30",
+    "width": 4,
+    "fadeSeconds": 1.5
+  },
+  "annotate": {
+    "enabled": true,
+    "defaultTool": "pen",
+    "toolShortcuts": {
+      "pointer": "KeyV",
+      "select": "KeyS",
+      "magnifier": "KeyG",
+      "laser": "KeyK",
+      "pen": "KeyP",
+      "highlighter": "KeyH",
+      "pixelEraser": "KeyQ",
+      "eraser": "KeyE",
+      "line": "KeyL",
+      "curve": "KeyU",
+      "curvedArrow": "KeyC",
+      "arrow": "KeyA",
+      "rect": "KeyR",
+      "ellipse": "KeyO",
+      "triangle": "KeyT",
+      "diamond": "KeyD",
+      "text": "KeyX",
+      "note": "KeyN",
+      "step": "Digit1",
+      "emoji": "KeyM",
+      "reaction": "KeyJ",
+      "eyedropper": "KeyI"
+    },
+    "holdKeys": {
+      "pointer": "Space",
+      "laser": "Backquote",
+      "eraser": "KeyZ"
+    },
+    "color": "#ff3b30",
+    "width": 4,
+    "highlighterColor": "#ffd60a",
+    "highlighterWidth": 18,
+    "textSize": 28,
+    "textBold": false,
+    "textBackground": false,
+    "textOutline": false,
+    "noteColor": "#ffe680",
+    "shapeFill": false,
+    "shapeDashed": false,
+    "emoji": "👍",
+    "toolbarPosition": "top",
+    "toolbarScale": 1,
+    "toolbarOpacity": 0.93,
+    "autoHideToolbarSeconds": 0,
+    "compactToolbar": false,
+    "startCollapsed": false,
+    "showSystemCursor": true,
+    "highContrastToolbar": false,
+    "showClicks": true,
+    "dimOpacity": 0,
+    "laserMode": "line",
+    "magnifierSize": 120,
+    "magnifierZoom": 2.4,
+    "snapshotDestination": "folder",
+    "snapshotFormat": "png",
+    "closeBehavior": "hide"
+  },
+  "recording": {
+    "format": "mp4",
+    "quality": "source",
+    "fps": 30,
+    "audioSource": "microphone",
+    "micDeviceId": "",
+    "micDeviceLabel": "",
+    "directory": "",
+    "micPermissionGranted": false,
+    "screenPermissionGranted": false
+  },
+  "updates": {
+    "checkOnLaunch": true,
+    "feedUrl": "https://api.github.com/repos/malikrajat/snapleaf/releases/latest",
+    "skippedVersion": null,
+    "remindAfter": null
+  }
+}

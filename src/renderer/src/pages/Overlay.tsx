@@ -1418,7 +1418,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       setMicDeviceId(deviceId);
       setMicDeviceLabel(device?.label ?? '');
       if (recordPhaseRef.current === 'recording' || recordPhaseRef.current === 'paused') {
-        void pipelineRef.current?.switchMicrophone(deviceId).then((result) => {
+        void pipelineRef.current?.switchMicrophone(deviceId, device?.label ?? '').then((result) => {
           if (!result.ok) addRecordWarning(`Microphone switch failed: ${result.error ?? 'unknown error'}`);
         });
       }
@@ -1439,6 +1439,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       displayId: init?.display.id ?? initial.display.id,
       displayLabel: init?.display.label ?? initial.display.label,
       scaleFactor: init?.display.scaleFactor ?? initial.display.scaleFactor,
+      deviceName: init?.display.deviceName ?? initial.display.deviceName,
       x: Math.round(selection.x),
       y: Math.round(selection.y),
       width: Math.round(selection.width),
@@ -1516,6 +1517,17 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       const prepared = await pipeline.prepare();
       if (prepared.warnings.length) {
         prepared.warnings.forEach((warning) => addRecordWarning(warning));
+      }
+      if (prepared.actualFormat !== container) {
+        addRecordWarning(
+          `${container.toUpperCase()} is not available in this build; recording as ${prepared.actualFormat.toUpperCase()}.`
+        );
+      }
+      if ((audioSource === 'microphone' || audioSource === 'both') && !prepared.microphoneCaptured) {
+        addRecordWarning('The microphone did not deliver audio; the recording will be silent.');
+      }
+      if ((audioSource === 'system' || audioSource === 'both') && !prepared.systemCaptured) {
+        addRecordWarning('System audio did not start; the recording will be silent.');
       }
       await api.recording.markPermission('screen', true).catch(() => undefined);
       if (prepared.microphoneCaptured) {

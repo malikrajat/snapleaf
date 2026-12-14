@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Snapleaf uses the microphone only for the screen recording you start.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Snapleaf can include system audio in the screen recording you start.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Snapleaf records only the region you select on screen.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Snapleaf does not use the camera. This entry is required by the embedded web view.</string>
+</dict>
+</plist>

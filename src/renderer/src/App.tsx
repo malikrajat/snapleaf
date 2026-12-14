@@ -10,6 +10,8 @@ import { SettingsPage } from './pages/Settings';
 import { GalleryPage } from './pages/Gallery';
 import { LaserPage } from './pages/Laser';
 import { AnnotatePausedPage } from './pages/AnnotatePaused';
+import { AnnotateDragPage } from './pages/AnnotateDrag';
+import { PrintPage } from './pages/Print';
 import { api } from './lib/api';
 
 // The live-annotation surface is code-split. Launching Snapleaf, taking a
@@ -37,7 +39,9 @@ const titles: Record<string, string> = {
   '/gallery': 'Gallery — Snapleaf',
   '/laser': 'Laser — Snapleaf',
   '/annotate': 'Live annotation — Snapleaf',
-  '/annotate-paused': 'Live annotation paused — Snapleaf'
+  '/annotate-paused': 'Live annotation paused — Snapleaf',
+  '/annotate-drag': 'Move annotation — Snapleaf',
+  '/print': 'Print screenshot — Snapleaf'
 };
 
 export default function App() {
@@ -107,6 +111,12 @@ export default function App() {
     case '/annotate-paused':
       page = <AnnotatePausedPage />;
       break;
+    case '/annotate-drag':
+      page = <AnnotateDragPage />;
+      break;
+    case '/print':
+      page = <PrintPage />;
+      break;
     case '/home':
     default:
       page = <HomePage />;
@@ -117,7 +127,9 @@ export default function App() {
     route.path === '/overlay' ||
     route.path === '/laser' ||
     route.path === '/annotate' ||
-    route.path === '/annotate-paused';
+    route.path === '/annotate-paused' ||
+    route.path === '/annotate-drag' ||
+    route.path === '/print';
   const promptSurface =
     route.path === '/home' || route.path === '/gallery' || route.path === '/settings';
 

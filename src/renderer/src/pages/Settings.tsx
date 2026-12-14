@@ -1773,7 +1773,7 @@ export function SettingsPage() {
                 <h3>Files & diagnostics</h3>
                 <p className="settings-note">
                   <Info size={14} />
-                  Diagnostics name the build, platform, Electron version, hotkey state and the last
+                  Diagnostics name the build, platform, Tauri runtime, hotkey state and the last
                   300 local log lines. No screenshot or image data is included.
                 </p>
                 <div className="path-list">
@@ -1914,7 +1914,7 @@ export function SettingsPage() {
               </div>
               <dl className="about-grid">
                 <div><dt>Version</dt><dd>{APP_VERSION}</dd></div>
-                <div><dt>Electron</dt><dd>{info?.electron ?? '—'}</dd></div>
+                <div><dt>Runtime</dt><dd>{info?.electron ?? '—'}</dd></div>
                 <div><dt>Platform</dt><dd>{info?.platform ?? '—'}</dd></div>
               </dl>
               <p className="about-copy">

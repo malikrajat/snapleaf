@@ -49,6 +49,8 @@ export interface RecordingRegion {
   displayId: number;
   displayLabel: string;
   scaleFactor: number;
+  /** Native monitor device name, when the platform exposes one. */
+  deviceName?: string;
   /** Region origin and size in display CSS pixels. */
   x: number;
   y: number;
