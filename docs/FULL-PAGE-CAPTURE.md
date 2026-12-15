@@ -36,8 +36,8 @@ leaves the selection the helper stops so it cannot scroll a different app. The
 helper is killed when the capture is cancelled, finished, or the overlay closes,
 and also stops itself after about two and a half minutes as a safety limit.
 
-Auto-scroll is intentionally Windows-only because Electron can synthesize input
-only for its own windows. macOS and Linux still support manual scroll-and-stitch.
+Auto-scroll is intentionally Windows-only because the native wheel injector uses
+`SendInput` against the desktop. macOS and Linux still support manual scroll-and-stitch.
 
 ## What is not captured
 

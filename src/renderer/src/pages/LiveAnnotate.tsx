@@ -62,7 +62,7 @@ import {
 import type {
   LiveAnnotateCloseDecision,
   LiveAnnotateInit,
-  LiveAnnotateMagnifierSource,
+  LiveAnnotateMagnifierFrame,
   LiveAnnotateState,
   LiveAnnotateToolbarDrop,
   SelectionRect
@@ -557,9 +557,8 @@ export function LiveAnnotatePage() {
   const busyRef = useRef(false);
   const collapsedRef = useRef(false);
   const magnifierRef = useRef<{
-    stream: MediaStream;
-    video: HTMLVideoElement;
-    source: LiveAnnotateMagnifierSource;
+    image: HTMLImageElement;
+    source: LiveAnnotateMagnifierFrame;
   } | null>(null);
   const expandTimerRef = useRef<number | null>(null);
   const documentRef = useRef<{
@@ -836,10 +835,7 @@ export function LiveAnnotatePage() {
     const current = magnifierRef.current;
     if (!current) return;
     magnifierRef.current = null;
-    current.stream.getTracks().forEach((track) => track.stop());
-    current.video.pause();
-    current.video.srcObject = null;
-    current.video.remove();
+    current.image.remove();
     engineRef.current?.renderNow();
   }, []);
 
@@ -850,36 +846,22 @@ export function LiveAnnotatePage() {
       return;
     }
     let cancelled = false;
-    const start = async () => {
+    let timer: number | null = null;
+    const image = document.createElement('img');
+    image.className = 'annotate-magnifier-video';
+    image.alt = '';
+    document.body.appendChild(image);
+    const refresh = async () => {
       try {
-        stopMagnifier();
-        const source = await api.annotate.magnifierSource();
-        const video = document.createElement('video');
-        video.muted = true;
-        video.playsInline = true;
-        video.autoplay = true;
-        video.className = 'annotate-magnifier-video';
-        document.body.appendChild(video);
-        const constraints = {
-          audio: false,
-          video: {
-            mandatory: {
-              chromeMediaSource: 'desktop',
-              chromeMediaSourceId: source.sourceId,
-              maxWidth: Math.round(source.display.bounds.width * source.display.scaleFactor),
-              maxHeight: Math.round(source.display.bounds.height * source.display.scaleFactor)
-            }
-          }
-        } as unknown as MediaStreamConstraints;
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
-        video.srcObject = stream;
-        await video.play();
-        if (cancelled || (temporaryToolRef.current ?? liveRef.current.tool) !== 'magnifier') {
-          stream.getTracks().forEach((track) => track.stop());
-          video.remove();
-          return;
-        }
-        magnifierRef.current = { stream, video, source };
+        const source = await api.annotate.magnifierFrame(lastPointerRef.current);
+        if (cancelled || (temporaryToolRef.current ?? liveRef.current.tool) !== 'magnifier') return;
+        await new Promise<void>((resolve, reject) => {
+          image.onload = () => resolve();
+          image.onerror = () => reject(new Error('The magnifier frame could not be decoded'));
+          image.src = source.dataUrl;
+        });
+        if (cancelled) return;
+        magnifierRef.current = { image, source };
         engineRef.current?.renderNow();
       } catch (reason) {
         if (cancelled) return;
@@ -887,10 +869,14 @@ export function LiveAnnotatePage() {
         chooseToolRef.current('pen');
       }
     };
-    void start();
+    void refresh();
+    timer = window.setInterval(() => void refresh(), 110);
     return () => {
       cancelled = true;
-      stopMagnifier();
+      if (timer !== null) window.clearInterval(timer);
+      image.remove();
+      if (magnifierRef.current?.image === image) magnifierRef.current = null;
+      engineRef.current?.renderNow();
     };
   }, [active, paused, live.tool, temporaryTool, stopMagnifier]);
 
@@ -1239,6 +1225,27 @@ export function LiveAnnotatePage() {
   }, [applyInit]);
 
   useEffect(() => {
+    if (!active || !init) return;
+    const shell = shellRef.current;
+    if (!shell) return;
+    const report = () => {
+      const rect = shell.getBoundingClientRect();
+      api.annotate.setToolbarBounds(
+        { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+        collapsedRef.current
+      );
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(shell);
+    window.addEventListener('resize', report);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', report);
+    };
+  }, [active, init, collapsed]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const uiCanvas = uiCanvasRef.current;
     if (!canvas || !uiCanvas) return;
@@ -1413,7 +1420,7 @@ export function LiveAnnotatePage() {
     const drawMagnifier = () => {
       const magnifier = magnifierRef.current;
       if (!magnifier) return;
-      const { video, source } = magnifier;
+      const { image, source } = magnifier;
       const state = liveRef.current;
       const radius = Math.max(60, state.magnifierSize);
       const zoom = Math.max(1.5, state.magnifierZoom);
@@ -1456,20 +1463,23 @@ export function LiveAnnotatePage() {
       uiCtx.beginPath();
       uiCtx.arc(sourceX, sourceY, Math.max(10, sourceRadius * 0.65), 0, Math.PI * 2);
       uiCtx.stroke();
-      if (video.readyState >= 2) {
-        const videoX = ((sourceX - displayLeft) / displayWidth) * video.videoWidth;
-        const videoY = ((sourceY - displayTop) / displayHeight) * video.videoHeight;
-        const videoRadius = (sourceRadius / displayWidth) * video.videoWidth;
+      if (image.complete && image.naturalWidth > 0 && image.naturalHeight > 0) {
+        const crop = source.source;
+        const cropCenterX = crop.x + crop.width / 2;
+        const cropCenterY = crop.y + crop.height / 2;
+        const imageX = ((cropCenterX + displayLeft) / displayWidth) * image.naturalWidth;
+        const imageY = ((cropCenterY + displayTop) / displayHeight) * image.naturalHeight;
+        const imageRadius = (sourceRadius / displayWidth) * image.naturalWidth;
         uiCtx.save();
         uiCtx.beginPath();
         uiCtx.arc(lensX, lensY, radius, 0, Math.PI * 2);
         uiCtx.clip();
         uiCtx.drawImage(
-          video,
-          videoX - videoRadius,
-          videoY - videoRadius,
-          videoRadius * 2,
-          videoRadius * 2,
+          image,
+          imageX - imageRadius,
+          imageY - imageRadius,
+          imageRadius * 2,
+          imageRadius * 2,
           lensX - radius,
           lensY - radius,
           radius * 2,

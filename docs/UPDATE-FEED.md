@@ -31,37 +31,37 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 
 ```json
 {
-  "version": "5.0.0",
-  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v5.0.0",
-  "notes": "Recording pause/resume, GIF downloads, and full-page scrolling capture.",
-  "publishedAt": "2026-12-10T10:00:00Z",
+  "version": "6.0.0",
+  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v6.0.0",
+  "notes": "Native Tauri 2 + Rust release with Windows Graphics Capture recording, preserved settings and library, and in-place Electron migration.",
+  "publishedAt": "2026-12-15T10:00:00Z",
   "assets": [
     {
-      "name": "Snapleaf-5.0.0-Setup.exe",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-Setup.exe",
-      "size": 87000000,
+      "name": "Snapleaf_6.0.0_x64-setup.exe",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_x64-setup.exe",
+      "size": 301877068,
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "platform": "windows",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-universal.dmg",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-universal.dmg",
+      "name": "Snapleaf_6.0.0_universal.dmg",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_universal.dmg",
       "size": 120000000,
       "platform": "macos",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-x86_64.AppImage",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-x86_64.AppImage",
+      "name": "Snapleaf_6.0.0_amd64.AppImage",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_amd64.AppImage",
       "size": 98000000,
       "platform": "linux",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-win-x64.zip",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-win-x64.zip",
-      "size": 93000000,
+      "name": "Snapleaf_6.0.0_x64-portable.zip",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_x64-portable.zip",
+      "size": 14000000,
       "platform": "windows",
       "kind": "portable"
     }
@@ -110,10 +110,15 @@ Draft releases are ignored.
   check, but never as a pop-up. A failure does not replace an update card that is
   already showing.
 - An installer is started only when it was written by Snapleaf to its own temp
-  folder, so a tampered manifest cannot run an arbitrary file.
-- On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
-  installer can replace the app. macOS opens the disk image; Linux starts the
-  AppImage or hands a `.deb`/`.rpm` to the desktop installer.
+  folder, so a tampered manifest cannot run an arbitrary file. Every attempt
+  writes to a fresh name in that folder when the previous one still exists or
+  is locked by Windows, so a retry never tries to overwrite a running setup.
+- On Windows, Snapleaf elevates and starts the NSIS setup silently with
+  `/S /UPDATE /R`, waits two seconds, and closes so the installer can replace
+  the app and reopen it. The installer stops any running Snapleaf process
+  automatically, and the Windows setup embeds the offline WebView2 runtime so
+  installation never needs internet access. macOS opens the disk image; Linux
+  starts the AppImage or hands a `.deb`/`.rpm` to the desktop installer.
 - After the version changes, the first launch shows a **What's New** card built
   from the feed or the bundled `CHANGELOG.md`.
 

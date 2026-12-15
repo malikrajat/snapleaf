@@ -17,6 +17,8 @@ export interface DisplayInfo {
   bounds: { x: number; y: number; width: number; height: number };
   workArea: { x: number; y: number; width: number; height: number };
   scaleFactor: number;
+  /** Native monitor device name (for example `\\.\DISPLAY1`). */
+  deviceName?: string;
 }
 
 export interface SelectionRect {
@@ -371,6 +373,14 @@ export interface LiveAnnotateMagnifierSource {
   windowBounds: SelectionRect;
 }
 
+/** A native screen crop used by the live magnifier on Tauri. */
+export interface LiveAnnotateMagnifierFrame {
+  dataUrl: string;
+  display: DisplayInfo;
+  windowBounds: SelectionRect;
+  source: SelectionRect;
+}
+
 export interface LiveAnnotateSnapshotResult {
   canceled: boolean;
   path?: string;
@@ -411,6 +421,8 @@ export interface SnapleafApi {
     startFullscreen(action: CaptureAction): Promise<void>;
     getOverlayInit(): Promise<OverlayInit | null>;
     onInit(callback: (init: OverlayInit | null) => void): () => void;
+    /** Fired on every overlay when any monitor ends or cancels the session. */
+    onReset(callback: () => void): () => void;
     selectDisplay(displayId: number, fullscreen?: boolean): Promise<void>;
     onSelectDisplay(callback: (target: OverlayDisplayTarget) => void): () => void;
     overlayReady(): void;
@@ -507,6 +519,8 @@ export interface SnapleafApi {
     resume(): Promise<boolean>;
     /** Keep input interactive while the Pointer tool is over the toolbar. */
     setToolbarHover(hover: boolean): void;
+    /** Report the toolbar footprint so native Pointer mode can re-enable input over it. */
+    setToolbarBounds(bounds: SelectionRect, collapsed: boolean): void;
     /** Temporary hold-to-switch tool; null releases it. */
     holdTool(tool: LiveAnnotateTool | null): void;
     /** Hide every layer window without clearing the drawings. */
@@ -520,8 +534,8 @@ export interface SnapleafApi {
     /** The close-behaviour prompt is waiting for a decision. */
     onClosePrompt(callback: () => void): () => void;
     closeDecision(decision: LiveAnnotateCloseDecision): Promise<void>;
-    /** Source for the live magnifier preview (only while it is enabled). */
-    magnifierSource(): Promise<LiveAnnotateMagnifierSource>;
+    /** Native screen crop for the live magnifier (Tauri implementation). */
+    magnifierFrame(point?: { x: number; y: number }): Promise<LiveAnnotateMagnifierFrame>;
     /** Hides the layer briefly and reads the active display for Save/Copy. */
     snapshotScreen(point?: { x: number; y: number }): Promise<LiveAnnotateSnapshotScreen>;
     /** Saves according to the destination and format in Settings. */
@@ -587,6 +601,7 @@ export const IPC = {
   captureOverlayInit: 'capture:overlay-init',
   captureOverlayReady: 'capture:overlay-ready',
   captureOverlayPush: 'capture:overlay-push',
+  captureOverlayReset: 'capture:overlay-reset',
   captureSelectDisplay: 'capture:select-display',
   captureOverlaySelect: 'capture:overlay-select',
   captureConfirm: 'capture:confirm',

@@ -1,22 +1,38 @@
-# Third-party notices
+# Third-party software
 
-Snapleaf bundles or depends on these open-source packages. Their licenses remain in
-effect; this file does not replace them.
+Snapleaf is MIT licensed. The following projects are used at build time or runtime and
+retain their own licenses.
 
-| Package | Use | License |
+| Project | Purpose | License |
 | --- | --- | --- |
-| Electron | Desktop runtime | MIT |
-| React / React DOM | UI | MIT |
-| electron-vite / Vite | Build | MIT |
-| electron-builder | Packaging | MIT |
-| TypeScript | Types/build | Apache-2.0 |
+| Tauri 2 / Wry / Tao | Desktop runtime and WebView2 host | MIT / Apache-2.0 |
+| React / React DOM | Renderer UI | MIT |
+| Vite | Renderer build and dev server | MIT |
+| TypeScript | Type checking | Apache-2.0 |
 | lucide-react | Icons | ISC |
-| node-screenshots / xcap | Native screen capture | Apache-2.0 |
-| gifenc | Animated GIF encoding | MIT |
-| qrcode | QR rendering | MIT |
+| gifenc | Local GIF export | MIT |
 | Vitest | Unit tests | MIT |
-| Playwright Core | Electron E2E | Apache-2.0 |
+| Playwright Core | Tauri/WebView2 E2E | Apache-2.0 |
+| xcap | Native monitor capture | Apache-2.0 |
+| windows-capture | Windows Graphics Capture recorder | MIT |
+| windows / windows-sys | Win32/WinRT bindings | MIT / Apache-2.0 |
+| cpal | Microphone capture | Apache-2.0 |
+| wasapi | WASAPI loopback audio | MIT |
+| Media Foundation (Windows SDK) | H.264/AAC encoding and MP4 muxing | Windows SDK terms |
+| image / png / zune-jpeg / image-webp | Image decode/encode | MIT / Apache-2.0 |
+| arboard | Clipboard image/text | MIT / Apache-2.0 |
+| rfd | Native file dialogs | MIT |
+| global-hotkey | Global shortcut registration | MIT / Apache-2.0 |
+| rdev | Laser pointer input hook | MIT |
+| reqwest / rustls | HTTPS update checks/downloads | MIT / Apache-2.0 / ISC |
+| sha2 | SHA-256 verification | MIT / Apache-2.0 |
+| serde / serde_json | Serialization | MIT / Apache-2.0 |
+| chrono / uuid / dirs | Time, IDs, paths | MIT / Apache-2.0 |
+| windows-registry (winreg) | PrintScreen setting and autostart | MIT |
+| Tesseract (optional) | OCR fallback on macOS/Linux | Apache-2.0 |
+| NSIS | Windows installer | zlib/libpng |
+| WiX (optional, Tauri MSI) | MSI packaging | MS-RL |
 
-Lightshot is a trademark of its owner. Snapleaf contains no Lightshot code, icons,
-translations, skins, or other assets. The installed application was inspected read-only
-for interoperability research; see `docs/LIGHTSHOT-ANALYSIS.md`.
+Windows OCR uses the operating system's `Windows.Media.Ocr` API, not a bundled third-party
+engine. Microsoft, Windows, and WebView2 are trademarks of Microsoft Corporation. Lightshot
+is a trademark of its owner; Snapleaf is not affiliated with Skillbrains.
