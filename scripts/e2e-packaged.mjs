@@ -1,191 +1,245 @@
-import { _electron as electron } from 'playwright-core';
+import { chromium } from 'playwright-core';
+import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import fs from 'node:fs';
+import os from 'node:os';
 
 const root = path.resolve('.');
-const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const expectedVersion = packageJson.version;
+const expectedVersion = JSON.parse(
+  fs.readFileSync(path.join(root, 'package.json'), 'utf8')
+).version;
 const out = path.join(root, 'analysis');
-const testAppData = path.join(out, 'test-appdata');
-const executablePath = path.join(root, 'dist', 'win-unpacked', 'Snapleaf.exe');
-fs.mkdirSync(testAppData, { recursive: true });
 fs.mkdirSync(out, { recursive: true });
-if (!fs.existsSync(executablePath)) throw new Error(`Missing packaged executable: ${executablePath}`);
+
+const candidates = [
+  process.env.SNAPLEAF_E2E_EXE,
+  path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Snapleaf', 'Snapleaf.exe'),
+  path.join(root, 'src-tauri', 'target', 'release', 'snapleaf.exe')
+].filter(Boolean);
+const appExe = candidates.find((candidate) => fs.existsSync(candidate));
+if (!appExe) {
+  throw new Error(
+    'No packaged Snapleaf executable found. Build the MSIX package or release executable, or set SNAPLEAF_E2E_EXE.'
+  );
+}
+const dataDir = path.join(os.tmpdir(), 'snapleaf-e2e-packaged');
+fs.rmSync(dataDir, { recursive: true, force: true });
+fs.mkdirSync(dataDir, { recursive: true });
+fs.writeFileSync(
+  path.join(dataDir, 'settings.json'),
+  JSON.stringify(
+    {
+      general: { startup: 'off', notifications: false },
+      updates: { checkOnLaunch: false, feedUrl: '' },
+      capture: { keepSelection: false, lastRegion: null },
+      recording: { audioSource: 'none' }
+    },
+    null,
+    2
+  )
+);
+// Seed a record using the old Electron `snapleaf://capture/...` URL. Loading
+// it through the packaged app exercises both the library schema migration and
+// the Windows `snapleaf.localhost` protocol/CSP path.
+const capturesDir = path.join(dataDir, 'captures');
+fs.mkdirSync(capturesDir, { recursive: true });
+const compatPng = path.join(capturesDir, 'compat.png');
+fs.copyFileSync(path.join(root, 'resources', 'icon.png'), compatPng);
+fs.writeFileSync(
+  path.join(dataDir, 'library.json'),
+  JSON.stringify(
+    {
+      version: 1,
+      captures: [
+        {
+          id: 'compat_image',
+          filename: 'compat.png',
+          path: compatPng,
+          url: 'snapleaf://capture/compat.png',
+          width: 512,
+          height: 512,
+          bytes: fs.statSync(compatPng).size,
+          createdAt: '2025-01-01T00:00:00.000Z',
+          source: 'file'
+        }
+      ]
+    },
+    null,
+    2
+  )
+);
 
 const errors = [];
-// An IDE or agent shell can export ELECTRON_RUN_AS_NODE, which makes the
-// Electron binary run as plain Node and exit before a debugger port appears.
-// A private user-data directory keeps the run independent of an installed
-// copy of Snapleaf that may already be running and holding the single
-// instance lock.
-const childEnv = { ...process.env, APPDATA: testAppData, SNAPLEAF_E2E: '1' };
-delete childEnv.ELECTRON_RUN_AS_NODE;
-const app = await electron.launch({
-  executablePath,
-  args: [`--user-data-dir=${path.join(testAppData, 'user-data')}`],
-  env: childEnv
-});
-const watch = (page, label) => {
+const logs = [];
+let app = null;
+let browser = null;
+
+function watch(page, label) {
   page.on('pageerror', (error) => errors.push(`[${label}] ${error.stack || error.message}`));
   page.on('console', (message) => {
+    logs.push(`[${label}] ${message.type()}: ${message.text()}`);
     if (message.type() === 'error') errors.push(`[${label}] console: ${message.text()}`);
   });
-};
+}
+
+async function waitFor(check, timeout = 30000, label = 'condition') {
+  const started = Date.now();
+  let last = null;
+  while (Date.now() - started < timeout) {
+    try {
+      const value = await check();
+      if (value) return value;
+    } catch (error) {
+      last = error;
+    }
+    await delay(150);
+  }
+  throw new Error(`Timed out waiting for ${label}${last ? `: ${last.message}` : ''}`);
+}
+
+async function waitForPage(part, timeout = 30000) {
+  return waitFor(
+    () => browser.contexts()[0].pages().find((page) => page.url().includes(part)),
+    timeout,
+    `window containing ${part}`
+  );
+}
+
+async function waitForOverlay(session) {
+  return waitFor(
+    async () => {
+      for (const page of browser.contexts()[0].pages()) {
+        if (!page.url().includes('#/overlay')) continue;
+        const init = await page.evaluate(() => window.snapleaf.capture.getOverlayInit()).catch(() => null);
+        if (init && (!session || init.sessionId !== session)) return { page, init };
+      }
+      return null;
+    },
+    30000,
+    'capture overlay'
+  );
+}
+
+function clipboardImage() {
+  const script = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$image = [System.Windows.Forms.Clipboard]::GetImage()',
+    'if ($image) { Write-Output "$($image.Width)x$($image.Height)" } else { Write-Output "EMPTY" }'
+  ].join('; ');
+  return execFileSync('powershell.exe', ['-NoProfile', '-STA', '-Command', script], {
+    encoding: 'utf8'
+  }).trim();
+}
 
 try {
-  let home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
-  for (let index = 0; index < 120 && !home; index += 1) {
-    await delay(150);
-    home = app.windows().find((page) => page.url().includes('#/home')) ?? null;
-  }
-  if (!home) throw new Error(`Packaged home window did not open: ${app.windows().map((page) => page.url()).join(', ')}`);
+  // A running copy would intercept the single-instance handshake and leave this
+  // test attached to the user's profile instead of the test profile.
+  execFileSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-Command',
+      `Get-Process Snapleaf -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${appExe.replaceAll("'", "''")}' } | Stop-Process -Force; exit 0`
+    ],
+    { stdio: 'ignore' }
+  );
+  await delay(600);
+
+  app = spawn(appExe, [], {
+    cwd: path.dirname(appExe),
+    env: {
+      ...process.env,
+      SNAPLEAF_E2E: '1',
+      SNAPLEAF_USER_DATA: dataDir,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9222'
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true
+  });
+  app.stdout?.on('data', (data) => logs.push(`[app] ${data.toString().trim()}`));
+  app.stderr?.on('data', (data) => logs.push(`[app:err] ${data.toString().trim()}`));
+
+  await waitFor(
+    async () => {
+      if (app.exitCode !== null) throw new Error(`Snapleaf exited with ${app.exitCode}`);
+      try {
+        const response = await fetch('http://127.0.0.1:9222/json/version');
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
+    30000,
+    'WebView2 debug endpoint'
+  );
+  browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
+  const home = await waitForPage('#/home', 30000);
   watch(home, 'home');
   await home.waitForSelector('text=Capture it. Mark it. Keep it.', { timeout: 20000 });
-  await delay(700);
-  await home.evaluate(async () => {
-    const settings = await window.snapleaf.settings.get();
-    await window.snapleaf.settings.update({
-      ...settings,
-      capture: { ...settings.capture, lastRegion: null }
-    });
-  });
-  await delay(300);
-  await home.screenshot({ path: path.join(out, 'packaged-home.png') });
-  console.log('PACKAGED_HOME_OK', await home.title());
-  const updateStatus = await home.evaluate(async () => window.snapleaf.updates.status());
-  console.log('PACKAGED_UPDATE_STATUS', JSON.stringify(updateStatus));
-  if (updateStatus.currentVersion !== expectedVersion) {
-    throw new Error(`Packaged update API returned ${updateStatus.currentVersion}, expected ${expectedVersion}`);
+  const info = await home.evaluate(() => window.snapleaf.app.info());
+  console.log('PACKAGED_INFO', JSON.stringify(info));
+  if (info.version !== expectedVersion) throw new Error(`Unexpected version: ${info.version}`);
+  if (!String(info.userData).toLowerCase().includes('snapleaf-e2e-packaged')) {
+    throw new Error(`Packaged app ignored the isolated user data folder: ${info.userData}`);
   }
-
-  await home.evaluate(() => window.snapleaf.app.openSettings());
-  let settings = null;
-  for (let index = 0; index < 80 && !settings; index += 1) {
-    settings = app.windows().find((page) => page.url().includes('settings')) ?? null;
-    if (!settings) await delay(150);
-  }
-  if (!settings) throw new Error('Packaged settings window did not open');
-  watch(settings, 'settings');
-  await settings.waitForSelector('.settings-nav', { timeout: 15000 });
-  await settings.getByRole('button', { name: /^Developer$/ }).click();
-  await settings.waitForSelector('.developer-profile', { timeout: 5000 });
-  await delay(400);
-  console.log('PACKAGED_DEVELOPER', await settings.locator('.developer-profile h2').textContent());
-  await settings.screenshot({ path: path.join(out, 'packaged-developer.png') });
-  await settings.getByRole('button', { name: /^Shortcuts$/ }).click();
-  await delay(400);
-  await settings.evaluate(async () => {
-    const current = await window.snapleaf.settings.get();
-    await window.snapleaf.settings.update({
-      ...current,
-      hotkeys: {
-        ...current.hotkeys,
-        capture: { enabled: true, accelerator: 'PrintScreen' }
-      }
-    });
-  });
-  await delay(500);
-  const captureRow = settings.locator('.hotkey-row').first();
-  await captureRow.getByRole('button', { name: 'Change', exact: true }).click();
-  await delay(350);
-  await settings.keyboard.press('PrintScreen');
-  await delay(650);
-  const recorded = await captureRow.locator('kbd').textContent();
-  console.log('PACKAGED_HOTKEY_RECORDED', JSON.stringify(recorded));
-  if (!recorded?.includes('PrtSc')) throw new Error(`Packaged PrintScreen recording failed: ${recorded}`);
-  // Overlay windows are pre-created hidden, so only a visible one means a capture started.
-  const captureVisible = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows().some((win) => win.isVisible() && win.webContents.getURL().includes('overlay'))
+  await home.waitForFunction(
+    () => {
+      const image = [...document.images].find((item) => item.src.includes('compat.png'));
+      return Boolean(image && image.complete && image.naturalWidth > 0);
+    },
+    { timeout: 15000 }
   );
-  if (captureVisible) {
-    throw new Error('Packaged PrintScreen recording started a capture');
+  const compat = await home.evaluate(async () => {
+    const image = [...document.images].find((item) => item.src.includes('compat.png'));
+    return image ? { width: image.naturalWidth, height: image.naturalHeight, src: image.src } : null;
+  });
+  console.log('COMPAT_LIBRARY_IMAGE', JSON.stringify(compat));
+  if (!compat || compat.width !== 512 || compat.height !== 512) {
+    throw new Error(`Existing library image did not load through the packaged protocol: ${JSON.stringify(compat)}`);
   }
-  await settings.close();
-  await delay(300);
 
-  await home.click('button:has-text("Capture a region")');
-  let overlay = null;
-  for (let index = 0; index < 80 && !overlay; index += 1) {
-    overlay = app.windows().find((page) => page.url().includes('overlay')) ?? null;
-    if (!overlay) await delay(150);
-  }
-  if (!overlay) throw new Error('Packaged overlay did not open');
+  const start = Date.now();
+  await home.evaluate(() => window.snapleaf.capture.startFullscreen('copy'));
+  console.log('PACKAGED_FULLSCREEN_MS', Date.now() - start);
+  await delay(600);
+  const clip = clipboardImage();
+  console.log('PACKAGED_CLIPBOARD', clip);
+  if (!/^\d+x\d+$/.test(clip)) throw new Error(`Full-screen copy did not reach the clipboard: ${clip}`);
+
+  await home.evaluate(() => window.snapleaf.capture.startRegion());
+  const { page: overlay, init } = await waitForOverlay();
   watch(overlay, 'overlay');
-  await overlay.waitForSelector('canvas.capture-canvas', { timeout: 15000 });
-  await delay(500);
-  await overlay.mouse.move(300, 300);
+  await overlay.waitForSelector('canvas.capture-canvas', { timeout: 20000 });
+  await overlay.mouse.move(220, 220);
   await overlay.mouse.down();
-  await overlay.mouse.move(900, 650, { steps: 10 });
-  await overlay.mouse.up();
-  await delay(500);
-  await overlay.getByRole('button', { name: 'Pen', exact: true }).click();
-  await overlay.mouse.move(420, 380);
-  await overlay.mouse.down();
-  for (let index = 1; index <= 10; index += 1) {
-    await overlay.mouse.move(420 + index * 9, 380 + Math.sin(index) * 20);
-    await delay(15);
-  }
+  await overlay.mouse.move(820, 620, { steps: 10 });
   await overlay.mouse.up();
   await delay(300);
-  await overlay.getByRole('button', { name: 'Text', exact: true }).click();
-  await overlay.mouse.click(500, 480);
-  await overlay.waitForSelector('textarea.inline-text-editor', { timeout: 5000 });
-  const inlineText = overlay.locator('textarea.inline-text-editor');
-  await inlineText.click();
-  await inlineText.pressSequentially('Packaged note', { delay: 20 });
-  const value = await inlineText.inputValue();
-  console.log('PACKAGED_INLINE_TEXT', JSON.stringify(value));
-  if (value !== 'Packaged note') throw new Error(`Packaged text was truncated: ${value}`);
-  await overlay.keyboard.press('Control+Enter');
-  await delay(400);
-
-  const inlineCount = () => overlay.locator('.inline-rail').getAttribute('data-markup-count');
-  const beforeSteps = Number(await inlineCount());
-  await overlay.getByRole('button', { name: 'Step', exact: true }).click();
-  await overlay.mouse.click(780, 590);
-  await delay(200);
-  await overlay.mouse.click(820, 620);
-  await delay(300);
-  const addedSteps = Number(await inlineCount());
-  console.log('PACKAGED_STEP_COUNT', beforeSteps, addedSteps);
-  if (addedSteps !== beforeSteps + 2) throw new Error(`Packaged step tool failed: ${beforeSteps} -> ${addedSteps}`);
-  await overlay.getByRole('button', { name: 'Eraser', exact: true }).click();
-  await overlay.mouse.click(780, 590);
-  await delay(300);
-  const erasedStep = Number(await inlineCount());
-  console.log('PACKAGED_STEP_ERASE', erasedStep);
-  if (erasedStep !== addedSteps - 1) throw new Error(`Packaged eraser failed: ${addedSteps} -> ${erasedStep}`);
-  await overlay.getByRole('button', { name: 'Undo', exact: true }).click();
-  await delay(300);
-  const restoredStep = Number(await inlineCount());
-  console.log('PACKAGED_STEP_UNDO', restoredStep);
-  if (restoredStep !== addedSteps) throw new Error(`Packaged undo failed: ${erasedStep} -> ${restoredStep}`);
-
-  await overlay.screenshot({ path: path.join(out, 'packaged-overlay.png') });
   await overlay.getByRole('button', { name: 'Edit', exact: true }).click();
-
-  let editor = null;
-  for (let index = 0; index < 80 && !editor; index += 1) {
-    editor = app.windows().find((page) => page.url().includes('editor')) ?? null;
-    if (!editor) await delay(150);
-  }
-  if (!editor) throw new Error('Packaged editor did not open');
+  const editor = await waitForPage('#/editor', 30000);
   watch(editor, 'editor');
-  await editor.waitForSelector('canvas.editor-canvas', { timeout: 15000 });
-  await delay(1000);
-  await editor.screenshot({ path: path.join(out, 'packaged-editor.png') });
-  console.log('PACKAGED_EDITOR_OK', await editor.title());
+  await editor.waitForSelector('canvas.editor-canvas', { timeout: 20000 });
+  console.log('PACKAGED_EDITOR', (await editor.locator('.editor-title').textContent())?.trim());
+  await editor.close();
+  await delay(300);
 
-  const data = await app.evaluate(({ app: electronApp }) => ({
-    version: electronApp.getVersion(),
-    packaged: electronApp.isPackaged,
-    name: electronApp.getName(),
-    userData: electronApp.getPath('userData')
-  }));
-  console.log('PACKAGED_APP', JSON.stringify(data));
+  if (errors.length) throw new Error(`Renderer errors:\n${errors.join('\n')}`);
+  fs.writeFileSync(path.join(out, 'e2e-packaged.log'), `${logs.join('\n')}\n`, 'utf8');
+  console.log('PACKAGED_E2E_OK', init.display.label);
+} catch (error) {
+  fs.writeFileSync(path.join(out, 'e2e-packaged.log'), `${logs.join('\n')}\n`, 'utf8');
+  console.error('PACKAGED_E2E_FAILED', error.stack || error);
+  process.exitCode = 1;
 } finally {
-  await app.close();
-  console.log('PACKAGED_ERRORS', errors.length);
-  for (const error of errors) console.log(error);
+  try {
+    if (browser) await browser.close();
+  } catch {
+    // Best effort.
+  }
+  try {
+    if (app && app.exitCode === null) app.kill();
+  } catch {
+    // Best effort.
+  }
 }

@@ -4,6 +4,9 @@ Legend: **Done** = implemented and exercised; **Better** = implemented with a de
 UX/privacy improvement; **Partial** = present with a documented limitation; **Different** =
 intentionally replaced; **Todo** = not implemented.
 
+The current runtime is **Tauri 2 + Rust**. The React renderer and workflow are unchanged;
+Electron-only implementation notes below have been replaced with their native equivalents.
+
 ## Capture
 
 | Feature | Lightshot | Snapleaf | Notes |
@@ -45,59 +48,49 @@ intentionally replaced; **Todo** = not implemented.
 | Move/edit existing annotation | Not present | **Partial** | Eraser can delete one annotation; no move/resize yet |
 | Shapes with fill | Not present | **Todo** | Outline only today |
 | Inline vs full editor | Inline toolbar only | **Better** | Both: act inline immediately or press Edit for the full editor |
-| Copy | Done | **Done** | PNG to clipboard (Electron 45 ClipboardItem); inline and editor |
+| Copy | Done | **Done** | PNG to the Windows clipboard through `arboard`; inline and editor |
 | Save | Done | **Done** | PNG/JPEG, quality, filename pattern, folder; inline and editor, with a stable dialog parent so inline Save writes the file |
 | Print | Done | **Done** | System print dialog from inline or editor |
-| Upload | Done | **Different** | Built-in local server instead of prntscr.com; inline Share |
+| Upload | Done | **Not in current build** | Sharing is outside the current scope; everything stays in the local Gallery |
 | Online editor | Vendor service | **Different** | Local editor; no round trip |
 
-## Sharing & gallery
+## Gallery and sharing
+
+The current build is local-only. The old local upload server and share page are not
+part of this source tree; the migration preserves the existing Gallery, captures,
+recordings, search, reveal, and delete behavior.
 
 | Feature | Lightshot | Snapleaf | Notes |
 | --- | --- | --- | --- |
-| Upload service | prntscr.com | **Different** | Local server; optional public base URL via your tunnel/proxy |
-| Short page link | Done | **Done** | `/p/<id>` with OG metadata |
-| Direct image link | Done | **Done** | `/i/<id>` |
-| QR code | Not present | **Better** | Share page window |
-| Copy link after upload | Done | **Done** | Configurable |
-| Auto-close upload window | Done | **Done** | 3-second countdown |
-| Drag/copy link | Done | **Done** | Page + direct image |
-| Twitter/X | Done | **Done** | Web intent |
-| Facebook | Done | **Done** | Sharer |
-| VK | Done | **Done** | Share URL |
-| Pinterest | Done | **Done** | Pin create |
-| Email | Done | **Done** | `mailto:` |
-| Google image search | Done | **Partial** | TinEye and Google Lens intents available; results depend on public URL |
-| TinEye | Done | **Done** | Share intent |
-| Gallery | Account gallery | **Better** | Local searchable gallery for captures and uploads |
+| Gallery | Account gallery | **Better** | Local searchable gallery for captures and recordings |
 | Sign-in / account | Required for gallery | **Different** | No account; everything local |
-| Delete upload | Vendor | **Done** | Deletes local file + record; link stops working |
-| Public cloud hosting | Vendor | **Todo** | Use a reverse proxy/tunnel with the local server |
+| Upload/share link | Vendor service | **Not in current build** | Outside the current scope |
+| Public cloud hosting | Vendor | **Not in current build** | No hosted service |
 
 ## App, options, and platform
 
 | Feature | Lightshot | Snapleaf | Notes |
 | --- | --- | --- | --- |
-| Tray app | Done | **Done** | Capture, full screen, save/upload, gallery, settings, quit |
-| Tray tooltip | Done | **Done** | Shows current hotkey |
+| Tray app | Done | **Done** | Capture, full screen, live annotation pause/resume, gallery, settings, about, quit |
+| Tray tooltip | Done | **Done** | Shows the current hotkey or “hotkey not set” |
 | Global capture hotkey | Done | **Done** | PrintScreen default; recorder + conflict messages |
 | Instant save fullscreen | Done | **Done** | Configurable, disabled by default |
-| Instant upload fullscreen | Done | **Done** | Configurable, disabled by default |
+| Instant upload fullscreen | Done | **Not in current build** | Sharing is outside the current scope |
 | Notifications | Done | **Done** | Native notifications; toggle |
 | Capture cursor | Done | **Partial** | Region only (see above) |
-| Auto-copy link | Done | **Done** | |
-| Auto-close upload window | Done | **Done** | |
-| Upload format + JPEG quality | Done | **Done** | |
-| PNG optimization | OptiPNG | **Partial** | Chromium re-encode; not a pngquant/OptiPNG pipeline |
-| Proxy | Done | **Done** | System/none/manual through Electron session; local server bypasses proxy |
+| Auto-copy link | Done | **Not in current build** | |
+| Auto-close upload window | Done | **Not in current build** | |
+| Upload format + JPEG quality | Done | **Not in current build** | |
+| PNG optimization | OptiPNG | **Partial** | Native PNG re-encode via the image codec; not a pngquant/OptiPNG pipeline |
+| Proxy | Done | **Done** | System/none/manual applied to update requests through the Rust HTTP client and WebView2 |
 | Themes | Not present | **Better** | System/light/dark |
 | Language selection | 54 locales | **Partial** | English UI today; language plumbing for community translations |
 | Launch at login | Not in UI | **Better** | Settings toggle |
 | Single instance | Done | **Done** | Second launch focuses the dashboard |
-| Auto-update | Vendor updater | **Better** | On-launch manifest check, update card + one notification per version, Remind me later / Skip this version; downloads the matching installer in-app with progress, verifies SHA-256, starts the setup, and shows a one-time What's New card. Portable-only releases are downloaded, never run |
+| Auto-update | Vendor updater | **Better** | Microsoft Store MSIX builds detect package identity and show that Microsoft Store delivers updates automatically (no GitHub update request). Standalone builds can still check a JSON release feed, verify SHA-256 and show a one-time What's New card. |
 | Telemetry | Google Analytics | **Better** | None |
 | Browser extension/plugin | Legacy NPAPI | **Different** | Standalone only |
-| macOS/Linux | Lightshot has a Mac build | **Todo** | Electron code is cross-platform; capture/tray need platform QA |
+| macOS/Linux | Lightshot has a Mac build | **Partial** | Tauri host builds on macOS/Linux; Windows recording is the only platform-specific feature disabled there |
 
 ## UX improvements over Lightshot
 
@@ -108,8 +101,8 @@ intentionally replaced; **Todo** = not implemented.
 4. Inline color/size popovers, eight selection resize handles, drag-to-move hand,
    undo/redo, numbered steps, a per-object eraser, and clear-all markup.
 5. Redo, crop, zoom, clear-all markup, and pixelation as first-class tools.
-6. One share window with page link, direct link, QR, and share targets.
-7. Searchable local gallery with separate Captures and Shared tabs that refresh live.
+6. A local-only workflow with no upload or account step.
+7. Searchable local gallery that refreshes live as captures are added.
 8. Human-readable hotkey errors and a shortcut recorder.
 9. No account, no ads, no analytics, no vendor lock-in.
 10. Everything is stored in a predictable `%APPDATA%\Snapleaf` tree.

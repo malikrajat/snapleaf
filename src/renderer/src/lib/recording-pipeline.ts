@@ -8,17 +8,9 @@ import type {
   RecordingRegion,
   RecordingSystemAudioSupport
 } from '@shared/recording';
-import {
-  fitRecordingOutput,
-  pickRecordingMime,
-  recordingBitrate
-} from '@shared/recording';
+import { fitRecordingOutput, recordingBitrate } from '@shared/recording';
+import { invoke } from '@tauri-apps/api/core';
 import { api } from './api';
-import {
-  listRecordingDevices,
-  mediaDeviceErrorMessage,
-  monitorDeviceFrom
-} from './recording-devices';
 
 export type PipelineErrorKind = 'screen' | 'microphone' | 'unsupported' | 'device' | 'unknown';
 
@@ -43,7 +35,6 @@ export interface RecordingPipelineOptions {
   microphoneLabel: string;
   systemAudio: RecordingSystemAudioSupport;
   platform: 'win32' | 'darwin' | 'linux' | 'other';
-  /** Just-in-time macOS askForMediaAccess, called after the screen stream. */
   onMicrophonePermission?(): Promise<void>;
   onWarning(message: string): void;
   onCaptureEnded(reason: string): void;
@@ -63,380 +54,137 @@ export interface PreparedRecording {
   fps: RecordingFrameRate;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function getDisplayMediaError(error: unknown): RecordingPipelineError {
-  if (error instanceof DOMException) {
-    if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-      return new RecordingPipelineError(
-        'screen',
-        'Screen recording permission was denied. Allow Snapleaf in your operating system privacy settings, then try again.'
-      );
-    }
-    if (error.name === 'AbortError') {
-      return new RecordingPipelineError('screen', 'Screen sharing was cancelled before the recording began.');
-    }
-    if (error.name === 'NotFoundError') {
-      return new RecordingPipelineError('screen', 'No screen source was available to record.');
-    }
-    if (error.name === 'NotReadableError') {
-      return new RecordingPipelineError(
-        'screen',
-        'The screen could not be read. Close other screen-sharing apps and try again.'
-      );
-    }
-  }
-  return new RecordingPipelineError(
-    'screen',
-    error instanceof Error ? error.message : String(error)
-  );
+interface NativePrepared {
+  actualFormat: RecordingContainer;
+  mimeType: string;
+  hasAudio: boolean;
+  microphoneCaptured: boolean;
+  systemCaptured: boolean;
+  warnings: string[];
+  width: number;
+  height: number;
+  fps: RecordingFrameRate;
 }
 
 /**
- * Owns the MediaRecorder, the cropped canvas video track and the WebAudio mix.
- *
- * Swapping a microphone never touches the MediaRecorder: the recorder reads a
- * stable MediaStreamAudioDestinationNode, while the selected device feeds a
- * gain node. Disconnecting a conference headset therefore drops a source, not
- * the recording.
+ * The Tauri recorder owns capture and encoding in Rust. This class keeps the
+ * exact lifecycle the overlay already expects and supplies the live-frame crop
+ * used by the pixelate tool.
  */
 export class RecordingPipeline {
-  private displayStream: MediaStream | null = null;
-  private video: HTMLVideoElement | null = null;
-  private canvas: HTMLCanvasElement | null = null;
-  private canvasStream: MediaStream | null = null;
-  private audioContext: AudioContext | null = null;
-  private mixDestination: MediaStreamAudioDestinationNode | null = null;
-  private masterGain: GainNode | null = null;
-  private micGain: GainNode | null = null;
-  private micHighpass: BiquadFilterNode | null = null;
-  private micCompressor: DynamicsCompressorNode | null = null;
-  private micSource: MediaStreamAudioSourceNode | null = null;
-  private micStream: MediaStream | null = null;
-  private systemGain: GainNode | null = null;
-  private systemSource: MediaStreamAudioSourceNode | null = null;
-  private systemStream: MediaStream | null = null;
-  private analyser: AnalyserNode | null = null;
-  private meterData: Uint8Array<ArrayBuffer> | null = null;
-  private recorder: MediaRecorder | null = null;
-  private outputStream: MediaStream | null = null;
-  private animationFrame = 0;
-  private tickTimer: number | null = null;
-  private chunkQueue: Promise<void> = Promise.resolve();
-  private startedAt: number | null = null;
-  private pauseStartedAt: number | null = null;
-  private totalPausedMs = 0;
-  private sentBytes = 0;
-  private level = 0;
-  private stopping = false;
-  private failureSent = false;
-  private mimeType = '';
-  private actualFormat: RecordingContainer = 'webm';
-  private width = 2;
-  private height = 2;
-  private hasAudio = false;
-  private microphoneCaptured = false;
-  private systemCaptured = false;
   private state: 'idle' | 'preparing' | 'ready' | 'recording' | 'paused' | 'stopped' = 'idle';
+  private startedAt = 0;
+  private pausedAt: number | null = null;
+  private totalPaused = 0;
+  private timer: number | null = null;
+  private frameTimer: number | null = null;
+  private liveFrame: HTMLImageElement | null = null;
+  private prepared: PreparedRecording | null = null;
+  private failureSent = false;
 
   constructor(private readonly options: RecordingPipelineOptions) {}
 
   async prepare(): Promise<PreparedRecording> {
     if (this.state !== 'idle') throw new Error('The recorder is already prepared');
     this.state = 'preparing';
-    const warnings: string[] = [];
-    const warn = (message: string) => {
-      if (!warnings.includes(message)) warnings.push(message);
-      this.options.onWarning(message);
-    };
-
     try {
-      const wantsSystem =
-        this.options.audioSource === 'system' || this.options.audioSource === 'both';
-      const wantsMic =
-        this.options.audioSource === 'microphone' || this.options.audioSource === 'both';
-      const loopback = this.options.platform === 'win32' || this.options.platform === 'darwin';
-      const requestDisplayAudio =
-        wantsSystem && loopback && this.options.systemAudio !== 'unsupported';
-
-      const askForDisplay = (withAudio: boolean) =>
-        navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: { ideal: this.options.fps, max: this.options.fps }
-          } as MediaTrackConstraints,
-          audio: withAudio
-        });
-      try {
-        this.displayStream = await askForDisplay(requestDisplayAudio);
-      } catch (error) {
-        const deniedOrCancelled =
-          error instanceof DOMException &&
-          ['NotAllowedError', 'SecurityError', 'AbortError'].includes(error.name);
-        if (!requestDisplayAudio || deniedOrCancelled) {
-          throw getDisplayMediaError(error);
-        }
-        // Some macOS/Windows builds reject a loopback audio request while
-        // screen video itself is available. Retry video-only instead of
-        // losing the whole recording.
-        warn('System audio could not be attached to the screen stream. Retrying without it.');
-        try {
-          this.displayStream = await askForDisplay(false);
-        } catch (retryError) {
-          throw getDisplayMediaError(retryError);
-        }
-      }
-      const videoTrack = this.displayStream.getVideoTracks()[0];
-      if (!videoTrack) {
-        throw new RecordingPipelineError('screen', 'The selected display did not return a video track.');
-      }
-      videoTrack.addEventListener('ended', () => {
-        if (!this.stopping) this.options.onCaptureEnded('Screen sharing was stopped outside Snapleaf.');
-      });
-
-      this.video = document.createElement('video');
-      this.video.muted = true;
-      this.video.playsInline = true;
-      this.video.autoplay = true;
-      this.video.style.cssText =
-        'position:fixed;left:-4px;top:-4px;width:2px;height:2px;opacity:0;pointer-events:none;';
-      this.video.srcObject = this.displayStream;
-      document.body.appendChild(this.video);
-      try {
-        await this.video.play();
-      } catch {
-        // Some Chromium builds resolve play() only after metadata; the wait
-        // below still obtains a frame.
-      }
-      await Promise.race([
-        new Promise<void>((resolve) => {
-          if (this.video && this.video.videoWidth > 0) resolve();
-          else if (this.video) this.video.onloadedmetadata = () => resolve();
-        }),
-        delay(2500)
-      ]);
-
-      const sourceWidth =
-        this.video.videoWidth ||
-        Math.round(this.options.display.bounds.width * this.options.display.scaleFactor);
-      const sourceHeight =
-        this.video.videoHeight ||
-        Math.round(this.options.display.bounds.height * this.options.display.scaleFactor);
-      const ratioX = sourceWidth / Math.max(1, this.options.display.bounds.width);
-      const ratioY = sourceHeight / Math.max(1, this.options.display.bounds.height);
-      const region = this.options.region;
-      const cropX = clamp(region.x * ratioX, 0, sourceWidth);
-      const cropY = clamp(region.y * ratioY, 0, sourceHeight);
-      const cropWidth = clamp(region.width * ratioX, 1, sourceWidth - cropX);
-      const cropHeight = clamp(region.height * ratioY, 1, sourceHeight - cropY);
-      const output = fitRecordingOutput(region, this.options.display.scaleFactor, this.options.quality);
-      this.width = output.width;
-      this.height = output.height;
-
-      this.canvas = document.createElement('canvas');
-      this.canvas.width = output.width;
-      this.canvas.height = output.height;
-      const context = this.canvas.getContext('2d', { alpha: false, desynchronized: true });
-      if (!context) throw new RecordingPipelineError('unknown', 'Could not create the recording canvas.');
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'high';
-      const drawFrame = () => {
-        if (this.state === 'stopped' || !this.canvas || !this.video) return;
-        try {
-          context.drawImage(
-            this.video,
-            cropX,
-            cropY,
-            cropWidth,
-            cropHeight,
-            0,
-            0,
-            this.canvas.width,
-            this.canvas.height
-          );
-        } catch {
-          // A transient frame may not be readable while the display stream
-          // reconfigures; the next animation frame will try again.
-        }
-        this.animationFrame = requestAnimationFrame(drawFrame);
+      const prepared = await invoke<NativePrepared>('recording_prepare');
+      const result: PreparedRecording = {
+        actualFormat: prepared.actualFormat,
+        mimeType: prepared.mimeType,
+        hasAudio: prepared.hasAudio,
+        microphoneCaptured: prepared.microphoneCaptured,
+        systemCaptured: prepared.systemCaptured,
+        warnings: prepared.warnings,
+        width: prepared.width,
+        height: prepared.height,
+        fps: prepared.fps
       };
-      drawFrame();
-      this.canvasStream = this.canvas.captureStream(this.options.fps);
-
-      await this.setupAudio(wantsMic, wantsSystem, warn);
-      // Keep a real (silent if necessary) audio track once the user asked for
-      // audio. MediaRecorder cannot gain a track later, but a source can be
-      // plugged into this track mid-recording when a conference mic appears.
-      this.hasAudio = Boolean(
-        this.audioContext &&
-          this.mixDestination &&
-          // Keep a silent placeholder only when a microphone may still be
-          // plugged in. A system-audio-only failure should stay video-only.
-          (wantsMic || this.microphoneCaptured || this.systemCaptured)
-      );
-      if (wantsMic && !this.microphoneCaptured) {
-        warn('The microphone could not be opened. Recording continues; choose one from the audio menu.');
-      }
-      if (wantsSystem && !this.systemCaptured) {
-        warn(
-          this.options.platform === 'linux'
-            ? 'System audio was not available. Linux needs a PulseAudio/PipeWire monitor input.'
-            : 'System audio was not available. The recording continues without it.'
-        );
-      }
-      if (!this.microphoneCaptured && !this.systemCaptured && this.options.audioSource !== 'none') {
-        warn('No audio source is reaching the recording yet. Choose a microphone from the audio menu.');
-      }
-
-      let actualFormat = this.options.format;
-      let mimeType = pickRecordingMime(actualFormat, this.hasAudio, (type) =>
-        MediaRecorder.isTypeSupported(type)
-      );
-      if (!mimeType) {
-        const alternative: RecordingContainer = actualFormat === 'mp4' ? 'webm' : 'mp4';
-        const fallback = pickRecordingMime(alternative, this.hasAudio, (type) =>
-          MediaRecorder.isTypeSupported(type)
-        );
-        if (fallback) {
-          actualFormat = alternative;
-          mimeType = fallback;
-          warn(
-            actualFormat === 'webm'
-              ? 'MP4 encoding is not available on this system. Recording as WebM instead.'
-              : 'WebM encoding is not available on this system. Recording as MP4 instead.'
-          );
-        }
-      }
-      if (!mimeType) {
-        throw new RecordingPipelineError(
-          'unsupported',
-          'This system has no usable screen-recording encoder. Try WebM in Settings › Recording.'
-        );
-      }
-      this.actualFormat = actualFormat;
-      this.mimeType = mimeType;
-
-      const tracks: MediaStreamTrack[] = [...this.canvasStream.getVideoTracks()];
-      if (this.hasAudio && this.mixDestination) {
-        tracks.push(...this.mixDestination.stream.getAudioTracks());
-      }
-      this.outputStream = new MediaStream(tracks);
-      try {
-        this.recorder = new MediaRecorder(this.outputStream, {
-          mimeType,
-          videoBitsPerSecond: recordingBitrate(output.width, output.height, this.options.fps),
-          audioBitsPerSecond: 128_000
-        });
-      } catch (error) {
-        throw new RecordingPipelineError(
-          'unsupported',
-          `The recorder could not start with this encoder: ${error instanceof Error ? error.message : String(error)}`
-        );
-      }
-      this.attachRecorderEvents();
+      this.prepared = result;
       this.state = 'ready';
-      return {
-        actualFormat,
-        mimeType,
-        hasAudio: this.hasAudio,
-        microphoneCaptured: this.microphoneCaptured,
-        systemCaptured: this.systemCaptured,
-        warnings,
-        width: this.width,
-        height: this.height,
-        fps: this.options.fps
-      };
+      return result;
     } catch (error) {
-      await this.dispose();
-      if (error instanceof RecordingPipelineError) throw error;
-      throw new RecordingPipelineError(
-        'unknown',
-        error instanceof Error ? error.message : String(error)
-      );
+      this.state = 'idle';
+      try {
+        await api.recording.discard();
+      } catch {
+        // The overlay reports the original error.
+      }
+      throw new RecordingPipelineError('screen', error instanceof Error ? error.message : String(error));
     }
   }
 
-  /** Called after the countdown and after main has created the temp session. */
   start(): void {
-    if (!this.recorder || this.state !== 'ready') throw new Error('The recorder is not ready');
-    if (this.recorder.state !== 'inactive') throw new Error('The recorder is already running');
+    if (this.state !== 'ready') throw new Error('The recorder is not ready');
     this.state = 'recording';
     this.startedAt = performance.now();
-    this.recorder.start(1000);
-    this.tickTimer = window.setInterval(() => {
-      this.readLevel();
-      this.options.onTick(this.elapsedMs(), this.level, this.sentBytes);
-    }, 250);
+    this.pausedAt = null;
+    this.totalPaused = 0;
+    void invoke('recording_start').catch((error) => this.fail(error));
+    this.startTicking();
+    this.startLiveFrames();
   }
 
-  /**
-   * Pause every track (video and audio) at once. MediaRecorder stops pulling
-   * frames from the cropped canvas and the WebAudio mix, so a source that is
-   * disabled or muted stays that way on resume. Returns false when the encoder
-   * does not support pausing, letting the dock keep its real state.
-   */
   pause(): boolean {
-    if (!this.recorder || this.state !== 'recording') return false;
-    try {
-      this.recorder.pause();
-      this.pauseStartedAt = performance.now();
-      this.state = 'paused';
-      this.level = 0;
-      return true;
-    } catch {
-      return false;
-    }
+    if (this.state !== 'recording') return false;
+    this.pausedAt = performance.now();
+    this.state = 'paused';
+    void invoke('recording_pause').catch((error) => this.fail(error));
+    return true;
   }
 
   resume(): boolean {
-    if (!this.recorder || this.state !== 'paused') return false;
-    try {
-      this.recorder.resume();
-      if (this.pauseStartedAt !== null) {
-        this.totalPausedMs += performance.now() - this.pauseStartedAt;
-        this.pauseStartedAt = null;
-      }
-      this.state = 'recording';
-      return true;
-    } catch {
-      return false;
+    if (this.state !== 'paused') return false;
+    if (this.pausedAt !== null) {
+      this.totalPaused += performance.now() - this.pausedAt;
+      this.pausedAt = null;
     }
+    this.state = 'recording';
+    void invoke('recording_resume').catch((error) => this.fail(error));
+    return true;
   }
 
-  /**
-   * Mute the finished mix. The audio track and its timestamps stay in the
-   * file, but every source is ramped to zero, so the saved recording contains
-   * real silence rather than a missing track.
-   */
   setMuted(muted: boolean): void {
-    if (!this.audioContext || !this.masterGain) return;
-    this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.audioContext.currentTime, 0.015);
+    void invoke('recording_mute', { muted }).catch(() => undefined);
   }
 
   isRecording(): boolean {
     return this.state === 'recording' || this.state === 'paused';
   }
 
-  /**
-   * Grab the current live frame for the overlay's Pixelate tool and return a
-   * pixelated PNG patch for the requested screen-space rectangle. The patch is
-   * painted into the overlay and therefore into the encoded recording.
-   */
+  elapsedMs(): number {
+    if (this.startedAt === 0) return 0;
+    const now = this.pausedAt ?? performance.now();
+    return Math.max(0, Math.round(now - this.startedAt - this.totalPaused));
+  }
+
+  async switchMicrophone(
+    _deviceId?: string,
+    label?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    if (this.state !== 'recording' && this.state !== 'paused') {
+      return { ok: true };
+    }
+    try {
+      await invoke('recording_switch_microphone', { label: label ?? '' });
+      return { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.options.onWarning(message);
+      return { ok: false, error: message };
+    }
+  }
+
   createLivePatch(rect: { x: number; y: number; width: number; height: number }): string | null {
-    const canvas = this.canvas;
-    if (!canvas || !this.isRecording()) return null;
+    const image = this.liveFrame;
+    if (!image || !image.complete || image.naturalWidth === 0 || !this.isRecording()) return null;
     const region = this.options.region;
-    const scaleX = canvas.width / region.width;
-    const scaleY = canvas.height / region.height;
-    const localX = clamp(rect.x - region.x, 0, region.width);
-    const localY = clamp(rect.y - region.y, 0, region.height);
-    const localWidth = clamp(rect.width, 1, region.width - localX);
-    const localHeight = clamp(rect.height, 1, region.height - localY);
+    const scaleX = image.naturalWidth / Math.max(1, region.width);
+    const scaleY = image.naturalHeight / Math.max(1, region.height);
+    const localX = Math.min(Math.max(rect.x - region.x, 0), region.width);
+    const localY = Math.min(Math.max(rect.y - region.y, 0), region.height);
+    const localWidth = Math.min(Math.max(rect.width, 1), region.width - localX);
+    const localHeight = Math.min(Math.max(rect.height, 1), region.height - localY);
     const sx = Math.round(localX * scaleX);
     const sy = Math.round(localY * scaleY);
     const sw = Math.max(1, Math.round(localWidth * scaleX));
@@ -447,7 +195,7 @@ export class RecordingPipeline {
     source.height = sh;
     const sourceContext = source.getContext('2d');
     if (!sourceContext) return null;
-    sourceContext.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+    sourceContext.drawImage(image, sx, sy, sw, sh, 0, 0, sw, sh);
 
     const block = Math.max(12, Math.round(Math.min(sw, sh) / 10));
     const small = document.createElement('canvas');
@@ -468,352 +216,102 @@ export class RecordingPipeline {
     return patch.toDataURL('image/png');
   }
 
-  elapsedMs(): number {
-    if (this.startedAt === null) return 0;
-    const now = this.pauseStartedAt ?? performance.now();
-    return Math.max(0, Math.round(now - this.startedAt - this.totalPausedMs));
-  }
-
-  /**
-   * Replace the microphone source inside the live mix. The MediaRecorder and
-   * its audio track stay untouched, so a hot-plug or a disconnected conference
-   * device cannot end the recording.
-   */
-  async switchMicrophone(deviceId: string): Promise<{ ok: boolean; error?: string }> {
-    if (!this.audioContext || !this.mixDestination || !this.masterGain) {
-      return {
-        ok: false,
-        error: 'This recording has no audio track. Choose an audio source before you start.'
-      };
-    }
-    if (!this.micGain) {
-      this.micGain = this.audioContext.createGain();
-      this.connectMicChain(this.micGain, this.masterGain);
-    }
-    try {
-      await this.attachMicrophone(deviceId);
-      this.microphoneCaptured = true;
-      this.hasAudio = true;
-      return { ok: true };
-    } catch (error) {
-      this.releaseMicrophone();
-      this.microphoneCaptured = false;
-      const message = mediaDeviceErrorMessage(error);
-      this.options.onWarning(`Microphone switch failed: ${message}`);
-      return { ok: false, error: message };
-    }
-  }
-
   async stop(): Promise<RecordingFinishRequest> {
     const durationMs = this.elapsedMs();
-    this.stopping = true;
-    if (this.tickTimer !== null) {
-      window.clearInterval(this.tickTimer);
-      this.tickTimer = null;
-    }
-    cancelAnimationFrame(this.animationFrame);
-    this.animationFrame = 0;
     this.state = 'stopped';
-
-    const recorder = this.recorder;
-    if (recorder && recorder.state !== 'inactive') {
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        const done = () => {
-          if (settled) return;
-          settled = true;
-          resolve();
-        };
-        recorder.addEventListener('stop', done, { once: true });
-        try {
-          recorder.stop();
-        } catch {
-          done();
-        }
-        window.setTimeout(done, 5000);
-      });
-    }
-    await this.chunkQueue;
-    this.stopTracks();
+    this.stopTicking();
+    this.stopLiveFrames();
+    const prepared = this.prepared;
+    const hasAudio = prepared?.hasAudio ?? false;
     return {
-      format: this.actualFormat,
-      mimeType: this.mimeType,
-      width: this.width,
-      height: this.height,
+      format: prepared?.actualFormat ?? 'mp4',
+      mimeType: prepared?.mimeType ?? 'video/mp4',
+      width: prepared?.width ?? 2,
+      height: prepared?.height ?? 2,
       fps: this.options.fps,
       durationMs,
-      hasAudio: this.hasAudio,
-      audioActive: this.microphoneCaptured || this.systemCaptured,
+      hasAudio,
+      audioActive: hasAudio,
       audioSource: this.options.audioSource
     };
   }
 
   async dispose(): Promise<void> {
-    this.stopping = true;
-    if (this.tickTimer !== null) {
-      window.clearInterval(this.tickTimer);
-      this.tickTimer = null;
-    }
-    cancelAnimationFrame(this.animationFrame);
-    this.animationFrame = 0;
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.stop();
-      } catch {
-        // Ignore teardown errors.
-      }
-    }
-    this.stopTracks();
     this.state = 'stopped';
-  }
-
-  private attachRecorderEvents(): void {
-    const recorder = this.recorder;
-    if (!recorder) return;
-    recorder.addEventListener('dataavailable', (event) => {
-      if (!event.data || event.data.size === 0) return;
-      const blob = event.data;
-      this.chunkQueue = this.chunkQueue
-        .then(async () => {
-          const buffer = await blob.arrayBuffer();
-          this.sentBytes += buffer.byteLength;
-          await api.recording.appendChunk(buffer);
-        })
-        .catch((error) => {
-          if (this.failureSent) return;
-          this.failureSent = true;
-          this.options.onFailure(
-            `The recording could not be written: ${error instanceof Error ? error.message : String(error)}`
-          );
-        });
-    });
-    recorder.addEventListener('error', (event) => {
-      const error = (event as ErrorEvent).error;
-      if (this.failureSent) return;
-      this.failureSent = true;
-      this.options.onFailure(
-        `The encoder stopped unexpectedly: ${error instanceof Error ? error.message : 'unknown error'}`
-      );
-    });
-  }
-
-  private async setupAudio(
-    wantsMic: boolean,
-    wantsSystem: boolean,
-    warn: (message: string) => void
-  ): Promise<void> {
-    if (!wantsMic && !wantsSystem) return;
-    const AudioContextClass = window.AudioContext;
-    this.audioContext = new AudioContextClass({ latencyHint: 'interactive' });
+    this.stopTicking();
+    this.stopLiveFrames();
     try {
-      await this.audioContext.resume();
+      await invoke('recording_discard');
     } catch {
-      // The context may start suspended until the recorder paints audio.
+      // Best effort teardown.
     }
-    this.mixDestination = this.audioContext.createMediaStreamDestination();
-    this.masterGain = this.audioContext.createGain();
-    this.masterGain.gain.value = 1;
-    this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 512;
-    this.analyser.smoothingTimeConstant = 0.55;
-    this.meterData = new Uint8Array(this.analyser.fftSize);
-    this.masterGain.connect(this.mixDestination);
-    this.masterGain.connect(this.analyser);
+  }
 
-    if (wantsMic) {
-      this.micGain = this.audioContext.createGain();
-      this.micGain.gain.value = 1;
-      this.connectMicChain(this.micGain, this.masterGain);
-      try {
-        await this.options.onMicrophonePermission?.().catch(() => undefined);
-        await this.attachMicrophone(this.options.microphoneId);
-        this.microphoneCaptured = true;
-      } catch (error) {
-        warn(`Microphone unavailable: ${mediaDeviceErrorMessage(error)}`);
-      }
-    }
+  private fail(error: unknown): void {
+    if (this.failureSent) return;
+    this.failureSent = true;
+    this.options.onFailure(error instanceof Error ? error.message : String(error));
+  }
 
-    if (wantsSystem) {
-      this.systemGain = this.audioContext.createGain();
-      this.systemGain.gain.value = 1;
-      this.systemGain.connect(this.masterGain);
-      const loopback = this.options.platform === 'win32' || this.options.platform === 'darwin';
-      if (loopback && this.displayStream?.getAudioTracks().length) {
-        try {
-          const track = this.displayStream.getAudioTracks()[0];
-          this.systemStream = new MediaStream([track]);
-          this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
-          this.systemSource.connect(this.systemGain);
-          this.systemCaptured = true;
-        } catch (error) {
-          warn(`System audio could not be mixed: ${mediaDeviceErrorMessage(error)}`);
-        }
-      } else if (this.options.platform === 'linux') {
-        const devices = await listRecordingDevices();
-        const monitor = monitorDeviceFrom(devices);
-        if (monitor) {
-          try {
-            this.systemStream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                deviceId: { exact: monitor.deviceId },
-                echoCancellation: false,
-                noiseSuppression: false,
-                autoGainControl: false
-              },
-              video: false
-            });
-            this.systemSource = this.audioContext.createMediaStreamSource(this.systemStream);
-            this.systemSource.connect(this.systemGain);
-            this.systemCaptured = true;
-          } catch (error) {
-            warn(`System audio monitor could not be opened: ${mediaDeviceErrorMessage(error)}`);
-          }
-        } else {
-          warn(
-            'No PulseAudio/PipeWire monitor input was found. Choose “Monitor of …” in Settings or record with the microphone instead.'
+  private startTicking(): void {
+    this.stopTicking();
+    this.timer = window.setInterval(() => {
+      void invoke<{ level?: number; bytes?: number }>('recording_status')
+        .then((status) => {
+          this.options.onTick(
+            this.elapsedMs(),
+            typeof status?.level === 'number' ? status.level : 0,
+            typeof status?.bytes === 'number' ? status.bytes : 0
           );
-        }
-      } else if (this.options.systemAudio === 'unsupported') {
-        warn('System audio capture is not supported on this platform.');
-      }
+        })
+        .catch(() => this.options.onTick(this.elapsedMs(), 0, 0));
+    }, 250);
+  }
+
+  private stopTicking(): void {
+    if (this.timer !== null) {
+      window.clearInterval(this.timer);
+      this.timer = null;
     }
   }
 
-  /**
-   * Speech chain for varied laptop/conference inputs: remove low-frequency
-   * rumble, then gently compress so a loud speaker or a quiet headset mic
-   * still lands at a similar level. It is not language-specific.
-   */
-  private connectMicChain(gain: GainNode, master: GainNode): void {
-    if (!this.audioContext) return;
-    this.micHighpass = this.audioContext.createBiquadFilter();
-    this.micHighpass.type = 'highpass';
-    this.micHighpass.frequency.value = 80;
-    this.micHighpass.Q.value = 0.7;
-    this.micCompressor = this.audioContext.createDynamicsCompressor();
-    this.micCompressor.threshold.value = -20;
-    this.micCompressor.knee.value = 22;
-    this.micCompressor.ratio.value = 4;
-    this.micCompressor.attack.value = 0.004;
-    this.micCompressor.release.value = 0.25;
-    gain.connect(this.micHighpass);
-    this.micHighpass.connect(this.micCompressor);
-    this.micCompressor.connect(master);
-  }
-
-  private async attachMicrophone(deviceId: string): Promise<void> {
-    if (!this.audioContext || !this.micGain) throw new Error('Audio graph is not ready');
-    this.releaseMicrophone();
-    const constraints: MediaTrackConstraints = {
-      echoCancellation: this.options.audioSource === 'both' || this.systemCaptured,
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-      sampleRate: { ideal: 48000 }
+  private startLiveFrames(): void {
+    this.stopLiveFrames();
+    const region = this.options.region;
+    const fetchFrame = async () => {
+      try {
+        const frame = await api.capture.frame({
+          displayId: region.displayId,
+          region: { x: region.x, y: region.y, width: region.width, height: region.height }
+        });
+        const image = new Image();
+        image.src = frame.dataUrl;
+        await image.decode().catch(() => undefined);
+        if (this.state === 'stopped') return;
+        this.liveFrame = image;
+      } catch {
+        // A frame can be missed while the desktop is reconfiguring.
+      }
     };
-    if (deviceId) constraints.deviceId = { exact: deviceId };
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: constraints, video: false });
-    } catch (error) {
-      if (!deviceId) throw error;
-      // A conference device may have been unplugged between enumeration and
-      // selection. Fall back to the system default rather than failing the
-      // recording.
-      const { deviceId: _ignored, ...fallback } = constraints;
-      void _ignored;
-      stream = await navigator.mediaDevices.getUserMedia({ audio: fallback, video: false });
-      this.options.onWarning('The selected microphone was unavailable; using the system default.');
-    }
-    this.micStream = stream;
-    this.micSource = this.audioContext.createMediaStreamSource(stream);
-    this.micSource.connect(this.micGain);
-    const track = stream.getAudioTracks()[0];
-    track?.addEventListener('ended', () => {
-      this.microphoneCaptured = false;
-      if (this.stopping || this.state === 'stopped') return;
-      this.options.onWarning('The microphone disconnected. Recording continues; choose another input.');
-    });
+    void fetchFrame();
+    this.frameTimer = window.setInterval(() => void fetchFrame(), 250);
   }
 
-  private releaseMicrophone(): void {
-    if (this.micSource) {
-      try {
-        this.micSource.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-      this.micSource = null;
+  private stopLiveFrames(): void {
+    if (this.frameTimer !== null) {
+      window.clearInterval(this.frameTimer);
+      this.frameTimer = null;
     }
-    if (this.micStream) {
-      for (const track of this.micStream.getTracks()) {
-        track.onended = null;
-        track.stop();
-      }
-      this.micStream = null;
-    }
+    this.liveFrame = null;
   }
 
-  private stopTracks(): void {
-    this.releaseMicrophone();
-    if (this.systemSource) {
-      try {
-        this.systemSource.disconnect();
-      } catch {
-        // Already disconnected.
-      }
-      this.systemSource = null;
-    }
-    if (this.systemStream) {
-      for (const track of this.systemStream.getTracks()) track.stop();
-      this.systemStream = null;
-    }
-    if (this.displayStream) {
-      for (const track of this.displayStream.getTracks()) track.stop();
-      this.displayStream = null;
-    }
-    if (this.canvasStream) {
-      for (const track of this.canvasStream.getTracks()) track.stop();
-      this.canvasStream = null;
-    }
-    if (this.outputStream) {
-      for (const track of this.outputStream.getTracks()) track.stop();
-      this.outputStream = null;
-    }
-    if (this.video) {
-      this.video.pause();
-      this.video.srcObject = null;
-      this.video.remove();
-      this.video = null;
-    }
-    if (this.audioContext) {
-      void this.audioContext.close().catch(() => undefined);
-      this.audioContext = null;
-    }
-    this.mixDestination = null;
-    this.masterGain = null;
-    this.micGain = null;
-    this.micHighpass = null;
-    this.micCompressor = null;
-    this.systemGain = null;
-    this.analyser = null;
-    this.meterData = null;
-    this.recorder = null;
+  /** Kept for callers that still want a precomputed output size. */
+  static outputSize(options: RecordingPipelineOptions): { width: number; height: number } {
+    return fitRecordingOutput(options.region, options.display.scaleFactor, options.quality);
   }
 
-  private readLevel(): void {
-    if (this.state === 'paused' || !this.analyser || !this.meterData) {
-      this.level = 0;
-      return;
-    }
-    this.analyser.getByteTimeDomainData(this.meterData);
-    let sum = 0;
-    for (let index = 0; index < this.meterData.length; index += 1) {
-      const value = (this.meterData[index] - 128) / 128;
-      sum += value * value;
-    }
-    const rms = Math.sqrt(sum / this.meterData.length);
-    const next = Math.min(1, rms / 0.28);
-    this.level = this.level * 0.65 + next * 0.35;
+  /** Kept for settings previews and tests. */
+  static bitrate(width: number, height: number, fps: RecordingFrameRate): number {
+    return recordingBitrate(width, height, fps);
   }
 }

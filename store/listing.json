@@ -1,0 +1,106 @@
+{
+  "appName": "Snapleaf",
+  "publisherDisplayName": "Rajat Malik",
+  "developer": {
+    "name": "Rajat Malik",
+    "role": "Creator, designer and developer",
+    "company": "Independent",
+    "location": "Gurgaon, Haryana, India",
+    "website": "https://rajatmalik.dev/",
+    "email": "contact@rajatmalik.dev",
+    "portfolio": "https://rajatmalik.dev/",
+    "github": "https://github.com/malikrajat",
+    "linkedin": "https://www.linkedin.com/in/errajatmalik/",
+    "resume": "https://rajatmalik.dev/assets/Rajat-JS-React-Angular.pdf"
+  },
+  "storeId": "TO_BE_ASSIGNED_BY_PARTNER_CENTER",
+  "packageIdentity": {
+    "name": "RajatMalik.Snapleaf",
+    "publisher": "CN=Rajat Malik",
+    "note": "Replace these values with Partner Center > Product management > Product identity before building the Store submission package. Build-time overrides: SNAPLEAF_MSIX_IDENTITY_NAME, SNAPLEAF_MSIX_PUBLISHER, SNAPLEAF_MSIX_PUBLISHER_DISPLAY_NAME."
+  },
+  "shortDescription": "Fast, local-first screenshot and screen recording studio with annotation, OCR and GIF export.",
+  "whatsNew": "Snapleaf 6 is a native Tauri 2 + Rust rebuild: lighter, faster and quieter, with Windows Graphics Capture recording, live annotation, full-page capture, offline OCR, GIF export, local Gallery, Microsoft Store updates and a 3.1 MB MSIX package.",
+  "description": "Snapleaf is a fast, local-first screenshot and screen recording studio for Windows 10 and 11. Capture a region, ellipse, freehand lasso or full display; annotate inline or in the full studio editor; record a selected area with microphone and system audio; extract text offline with Windows OCR; save as PNG, JPEG, MP4 or GIF; and keep every capture in a searchable local Gallery. Live annotation adds a floating drawing layer, presenter tools, magnifier and spotlight over the running desktop. There is no account, no telemetry, no upload server and no bundled browser runtime: Snapleaf is built with Tauri 2 and Rust and uses the system WebView2 runtime.",
+  "features": [
+    "Region, ellipse, freehand lasso and multi-display full-screen capture",
+    "Inline annotation and a full studio editor with arrows, shapes, numbered steps, text, pixelate redaction and per-object eraser",
+    "Alt+Shift+A live annotation layer with presenter tools, spotlight, countdown, lock and pointer mode",
+    "Regional screen recording with microphone/system audio, pause/resume and native H.264/AAC MP4 output",
+    "GIF export from finished recordings",
+    "Full-page scrolling capture with automatic overlap stitching",
+    "Offline Windows OCR text extraction with copy/save",
+    "Local Gallery, search, hotkeys, tray app, themes and login startup",
+    "In-app release notes, What's New and optional update checks on classic builds",
+    "Local-first privacy: no account, no analytics, no upload server"
+  ],
+  "category": "Multimedia design",
+  "subcategory": "Photo & video production",
+  "keywords": [
+    "screenshot",
+    "screen capture",
+    "screen recorder",
+    "annotation",
+    "screen drawing",
+    "OCR",
+    "GIF recorder",
+    "print screen",
+    "productivity",
+    "local-first"
+  ],
+  "websiteUrl": "https://snapleaf.rajatmalik.dev/",
+  "website": "https://snapleaf.rajatmalik.dev/",
+  "supportUrl": "https://github.com/malikrajat/snapleaf/issues",
+  "supportEmail": "contact@rajatmalik.dev",
+  "privacyPolicyUrl": "https://github.com/malikrajat/snapleaf/blob/main/docs/PRIVACY.md",
+  "sourceUrl": "https://github.com/malikrajat/snapleaf",
+  "copyright": "Copyright © 2024-2026 Rajat Malik",
+  "license": "MIT",
+  "pricing": "Free",
+  "languages": ["en-us"],
+  "ageRating": {
+    "expected": "Everyone / 3+",
+    "questionnaire": "Answer no to violence, blood, sexuality, nudity, profanity, drugs, gambling, alcohol, tobacco, online interaction and user-generated-content questions. The app has no online services, ads or purchases."
+  },
+  "systemRequirements": {
+    "os": "Windows 10 version 1809 (build 10.0.17763.0) or later, or Windows 11",
+    "architecture": "x64 (arm64 build supported by the packaging script when the Rust target is installed)",
+    "runtime": "Microsoft Edge WebView2 Evergreen Runtime (included with Windows 11 and delivered by Windows Update on Windows 10)",
+    "disk": "Approximately 20 MB installed; captures and recordings depend on user content",
+    "display": "Any display; multi-monitor and mixed-DPI setups are supported",
+    "internet": "Not required for capture, annotation, OCR, recording, GIF or local Gallery. Store builds receive updates from Microsoft Store."
+  },
+  "availability": {
+    "markets": "All markets",
+    "audience": "Public",
+    "discovery": "Discoverable in Microsoft Store search and browsing"
+  },
+  "submissionOptions": {
+    "testAccount": "No test account is required. No sign-in or network service is needed to test core features.",
+    "restrictedCapabilitiesJustification": {
+      "runFullTrust": "Snapleaf is a native Win32 desktop studio (screen capture, global hotkeys, tray, Windows Graphics Capture recording, WASAPI audio, printing, offline Windows OCR and file save dialogs). It is packaged as a full-trust desktop app so these local desktop features work inside the MSIX package.",
+      "unvirtualizedResources": "Snapleaf preserves the user's existing %APPDATA%\\Snapleaf captures, recordings, settings and library from previous classic Win32 releases. Disabling MSIX AppData and HKCU write virtualization keeps that data visible to the user, backup tools and the classic build, and keeps Windows login startup (HKCU Run) and Print Screen ownership (HKCU Control Panel\\Keyboard) visible to Windows. No system files or HKLM keys are modified."
+    }
+  },
+  "package": {
+    "format": "MSIX",
+    "script": "npm run dist:msix",
+    "output": "src-tauri/target/msix/Snapleaf_<version>.0_x64.msix",
+    "buildMetadata": "src-tauri/target/msix/msix-build.json",
+    "identityConfig": "src-tauri/msix/msix.config.json",
+    "manifestTemplate": "src-tauri/msix/AppxManifest.xml.template",
+    "signing": "Microsoft Store re-signs submitted MSIX packages automatically; no code-signing certificate is required for Store upload."
+  },
+  "screenshots": {
+    "requiredSize": "At least 1366x768 PNG (1920x1080 recommended), real current-build screenshots",
+    "suggested": [
+      "Home dashboard with capture action and recent captures",
+      "Region capture overlay with inline tool rail and annotation",
+      "Full studio editor with arrows, shapes, numbered steps and pixelate redaction",
+      "Regional recording dock with microphone/system audio and timer",
+      "Live annotation layer with floating toolbar and presenter tools",
+      "Gallery with local captures and recordings",
+      "Settings and version 6 profile"
+    ]
+  }
+}

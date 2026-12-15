@@ -2,11 +2,19 @@
 
 **Capture. Mark it. Keep it.**
 
-Snapleaf is a local-first screenshot and screen-recording studio for Windows. It recreates
-the workflow people know from classic screenshot tools — press a hotkey, drag a region,
-annotate, then copy, save — with a clearer editor, a built-in gallery, and no account
-requirement. It also records a screen region with microphone/system audio, live drawing,
-and MP4 or WebM download.
+**Current release: 6.0.0** — the Tauri 2 + Rust desktop host.
+
+**Website:** <https://snapleaf.rajatmalik.dev/> · **Creator & developer:**
+[Rajat Malik](https://rajatmalik.dev/) · **Support:**
+<https://github.com/malikrajat/snapleaf/issues> · **Microsoft Store package:**
+MSIX (`src-tauri/target/msix/Snapleaf_6.0.0.0_x64.msix`)
+
+Snapleaf is a local-first screenshot and screen-recording studio for Windows, built with
+Tauri 2 and Rust. It recreates the workflow people know from classic screenshot tools —
+press a hotkey, drag a region, annotate, then copy, save — with a clearer editor, a
+built-in gallery, and no account requirement. It also records a screen region with
+microphone/system audio, live drawing, and an MP4 download (the Settings WebM option
+records MP4 on this build).
 
 ![Snapleaf icon](resources/icon.png)
 
@@ -83,8 +91,9 @@ Neither workflow requires saving first. Both write the same final image.
 - **Record a screen region inside the existing capture overlay**: draw a box, press Record
   in the same action bar, keep using the existing pen/line/arrow/box/text/eraser tools,
   switch the Hand tool to operate the app underneath, and Stop to reveal Download in the
-  same overlay. Pause and resume the video and audio together at any point. MP4 by default
-  (WebM fallback), microphone/system audio, conference-device switching and a labelled
+  same overlay. Pause and resume the video and audio together at any point. Native MP4
+  (the Settings WebM option records MP4 in this build), microphone/system audio,
+  conference-device switching and a labelled
   Mute/Muted control before or during recording (Ctrl+M; the file records real silence).
   GIF is available in Settings and from the ready dock; it is
   converted locally at 10 fps for up to 60 seconds. No separate recorder window or preview
@@ -131,19 +140,18 @@ Neither workflow requires saving first. Both write the same final image.
 
 ## Quick start (development)
 
-Requirements: Windows 10+, Node.js 22.23.4+ (tested with Node 24.15.0), npm.
+Requirements: Windows 10 version 1809+ / Windows 11 with Microsoft Edge WebView2 Runtime
+(included with Windows 11 and delivered by Windows Update on Windows 10),
+Node.js 22.23.4+ (tested with Node 24.15.0), npm, the Rust toolchain, and the
+Microsoft C++ build tools.
 
 ```powershell
 npm install
 npm run dev
 ```
 
-The Electron binary may need its download step if your npm policy disables install
-scripts:
-
-```powershell
-node node_modules/electron/install.js
-```
+`npm run dev` starts Vite and then `tauri dev`. The Rust backend lives in `src-tauri/`; the
+renderer keeps the same React routes and visual design as the previous Electron build.
 
 ## Build
 
@@ -153,61 +161,90 @@ npm run typecheck
 npm test
 ```
 
-Build installers per platform:
+Build packages per platform:
 
 | Platform | Command | Output |
 | --- | --- | --- |
-| Windows | `npm run dist:win` | `dist/Snapleaf-<version>-Setup.exe` |
-| macOS (Intel + Apple Silicon) | `npm run dist:mac` | `dist/Snapleaf-<version>-universal.dmg` |
-| Linux x64 (portable) | `npm run dist:linux` | `dist/Snapleaf-<version>-x86_64.AppImage` |
-| Linux x64 RPM | `npm run dist:linux:rpm` | `dist/Snapleaf-<version>-x86_64.rpm` |
-| Linux x64 DEB | `npm run dist:linux:deb` | `dist/Snapleaf-<version>-amd64.deb` |
-| Linux x64 (all formats) | `npm run dist:linux:all` | AppImage + RPM + DEB |
-| Linux ARM64 AppImage | `npm run dist:linux:arm64` | `dist/Snapleaf-<version>-arm64.AppImage` |
+| Windows (all: EXE, MSI, MSIX, portable) | `npm run dist:win` / `npm run build` / `npm run tauri:win` | EXE, MSI, MSIX and portable ZIP |
+| Windows EXE setup | `npm run dist:exe` / `npm run tauri:exe` | `src-tauri/target/release/bundle/nsis/Snapleaf_<version>_x64-setup.exe` |
+| Windows MSI | `npm run dist:msi` / `npm run tauri:msi` | `src-tauri/target/release/bundle/msi/Snapleaf_<version>_x64_en-US.msi` |
+| Windows MSIX (Store) | `npm run dist:msix` / `npm run tauri:msix` | `src-tauri/target/msix/Snapleaf_<version>.0_x64.msix` |
+| Windows portable | `npm run dist:portable` / `npm run tauri:portable` | `src-tauri/target/release/bundle/portable/Snapleaf_<version>_x64-portable.zip` |
+| macOS | `npm run tauri:mac` | Tauri DMG in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/` |
+| Linux | `npm run tauri:linux` | Tauri AppImage in `src-tauri/target/release/bundle/appimage/` |
+| Linux DEB | `npm run tauri:linux:deb` | Tauri DEB in `src-tauri/target/release/bundle/deb/` |
+| Linux RPM | `npm run tauri:linux:rpm` | Tauri RPM in `src-tauri/target/release/bundle/rpm/` |
+| Linux all | `npm run tauri:linux:all` | AppImage, DEB and RPM |
+| Linux ARM64 | `npm run tauri:linux:arm64` | AppImage for `aarch64-unknown-linux-gnu` |
 
-`npm run dist:linux:all` builds AppImage, RPM, and DEB in one electron-builder run.
+Tauri installs the required Rust crates on first build. Windows produces four formats:
 
-`npm run dist` remains an alias for the Windows build.
+- **EXE setup** — per-machine installer with offline WebView2 embedding, silent `/S`
+  support, automatic running-app close and legacy Electron cleanup. Any user can run it
+  without a certificate.
+- **MSI** — per-machine WiX installer with the same offline WebView2 setup and a stable
+  upgrade code. Any user can run it without a certificate.
+- **Portable ZIP** — extract and run `Snapleaf.exe`; no installation and no certificate.
+- **MSIX** — Microsoft Store package built with the Windows SDK `MakeAppx`. The
+  `dist:msix` output is unsigned for Partner Center upload (Store re-signs it during
+  certification). For local direct installation use `npm run msix:dev`, which creates and
+  trusts a matching development certificate, signs the package and installs it.
 
-The macOS DMG is a single **universal** build — the same file runs on Intel and Apple Silicon.
-Linux does not have one universal package format:
+The MSIX manifest, identity, assets and Store listing metadata live in `src-tauri/msix/`,
+`store/listing.json` and [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md). Before
+uploading, copy the three Product identity values from Partner Center into
+`src-tauri/msix/msix.config.json` (or the `SNAPLEAF_MSIX_*` environment overrides).
 
-- **AppImage** is a single portable file that runs on most distributions without installing.
-- **RPM** is the native package for Fedora, RHEL, CentOS, Rocky Linux, AlmaLinux, and openSUSE.
-- **DEB** is the native package for Debian, Ubuntu, Linux Mint, and Pop!_OS.
-
-Install the native package with your distribution's package manager:
-
-```bash
-VERSION=$(node -p "require('./package.json').version")
-sudo dnf install "./dist/Snapleaf-${VERSION}-x86_64.rpm"      # Fedora / RHEL family
-sudo zypper install "./dist/Snapleaf-${VERSION}-x86_64.rpm"   # openSUSE
-sudo apt install "./dist/Snapleaf-${VERSION}-amd64.deb"       # Debian / Ubuntu family
-```
-
-All Linux packages are architecture-specific: use the x64 commands on Intel/AMD machines and
-the ARM64 command on ARM machines. A single executable cannot run across Windows, macOS, and
-Linux; each platform needs its own artifact above.
+GitHub Actions runs the same checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+version consistency, typecheck, unit tests, Rust formatting, and all Windows package
+formats. A pushed `v*` tag attaches the EXE, MSI, MSIX and portable ZIP to the GitHub
+release.
 
 Build on the matching operating system:
 
-- **macOS**: run `npm run dist:mac` on a Mac. Electron cannot create a DMG on Windows or Linux.
-  The build is unsigned by default, so macOS Gatekeeper will warn on first launch. The
-  universal merge keeps `uiohook-napi`'s per-architecture prebuilds intact via
-  `mac.x64ArchFiles`; do not remove that setting.
-- **Linux**: run `npm run dist:linux` on Linux, or in a Linux container/CI. AppImage symlinks
-  cannot be created reliably from a Windows host.
-- **Windows**: run `npm run dist:win` on Windows. An unpacked build is available at
-  `dist/win-unpacked/Snapleaf.exe`.
+- **macOS**: run `npm run tauri:mac` on a Mac. The build is unsigned by default, so macOS
+  Gatekeeper warns on first launch.
+- **Linux**: run `npm run tauri:linux` on Linux, or in a Linux container/CI. AppImage symlinks
+  cannot be created reliably from a Windows host. `tauri:linux:arm64` also needs the
+  `aarch64-unknown-linux-gnu` Rust target and an AArch64 linker/sysroot (or build it on an
+  ARM64 Linux host).
+- **Windows**: run `npm run dist:win` to build all four formats. The unpacked executable
+  is at `src-tauri/target/release/snapleaf.exe`.
 
-Building the Linux package from a Windows machine? Follow
-[docs/BUILD-LINUX-WSL.md](docs/BUILD-LINUX-WSL.md) for the WSL setup and commands.
+If Start/search or taskbar pinning still shows the old Electron icon, remove a stale
+`Electron.lnk` or duplicate `Snapleaf.lnk` from `%APPDATA%\Microsoft\Windows\Start Menu\Programs`,
+then restart Explorer or sign out. The EXE setup removes the old Electron installation
+automatically; the Store MSIX uses the `Snapleaf.exe` execution alias and keeps the
+`tools.snapleaf.app` login item pointed at it.
 
-If Start/search or taskbar pinning still shows **Electron** with the default icon, a stale
-Start-menu shortcut is claiming Snapleaf's AppUserModelID. Remove any old `Electron.lnk` or
-duplicate `Snapleaf.lnk` from `%APPDATA%\Microsoft\Windows\Start Menu\Programs`, then restart
-Explorer or sign out. New installers remove the stale same-scope shortcut automatically, and
-dev builds now use a separate AppUserModelID so they cannot collide with the installed app.
+### Migrating from the Electron build
+
+Run the EXE setup (`Snapleaf_<version>_x64-setup.exe`) or MSI to upgrade from the old
+Electron desktop install; both preserve `%APPDATA%\Snapleaf` captures, recordings, settings,
+library, logs and update state. The Microsoft Store MSIX is a separate package: uninstall
+the old Electron/classic build before installing the Store package to avoid two entries.
+The app is 6.0.0, higher than the final Electron build (5.0.0). See
+[docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md) for identity setup, submission,
+developer/website metadata and migration notes.
+
+### Windows SmartScreen and local testing
+
+- **EXE setup, MSI and portable ZIP** are direct/downloadable formats and do not need a
+  certificate to install or run. Because they are currently unsigned, Windows SmartScreen
+  may show **Windows protected your PC** on a fresh download; choose **More info → Run
+  anyway** only for a build you trust and compare its SHA-256. The portable ZIP needs no
+  installation at all.
+- **Microsoft Store MSIX** packages are signed by Microsoft Store during certification.
+  The unsigned package from `npm run dist:msix` is for Store upload only; Windows App
+  Installer rejects it locally with `0x800B010A` / “Publisher: Unknown”. For local MSIX
+  testing run `npm run msix:dev`, which creates/trusts a matching development certificate,
+  signs the package and installs it. Never distribute a self-signed package publicly. See
+  [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) and
+  [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md) for details.
+- **Local EXE setup note:** if a workspace carries a Low mandatory-integrity label and
+  Windows reports `NSIS Error: Error writing temporary file` when running the setup from
+  `src-tauri\target`, run `npm run installer:stage` and launch the copy it places in
+  Downloads. This does not affect the MSI, portable ZIP, MSIX or released downloads.
 
 ## Read an executable
 
@@ -272,10 +309,12 @@ https://api.github.com/repos/malikrajat/snapleaf/releases/latest
 
 A newer version produces an update card plus a Windows notification with **Update now**,
 **Remind me later**, and **Skip this version**. When the release carries a setup for this
-machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and starts the
-installer; a portable-only release is downloaded to your Downloads folder instead. Nothing
-is downloaded until you press the button. The first launch on a new version shows a
-one-time **What's New** card from the bundled changelog or the release feed. See
+machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and runs the
+installer silently as an update (closing running Snapleaf processes and reopening it
+afterwards); a portable-only release is downloaded to your Downloads folder instead. Nothing
+is downloaded until you press the button. Microsoft Store MSIX builds skip this updater and
+show that updates are delivered by Microsoft Store. The first launch on a new version shows
+a one-time **What's New** card from the bundled changelog or the release feed. See
 [docs/UPDATE-FEED.md](docs/UPDATE-FEED.md) for the manifest format and publishing steps.
 
 ## Developer & references
@@ -295,24 +334,26 @@ managers, product owners, and project managers. The same details live in
 
 - Unit tests: `npm test` (settings, filename tokens, geometry, URL classification,
   update manifests).
-- Electron end-to-end: `node scripts/e2e.mjs` — launches a real Electron instance,
-  captures rectangle, ellipse, and lasso regions, adds numbered steps, erases one step,
-  exercises undo, opens the editor, draws an arrow, adds text, pixelates, tests clipboard
-  image output, opens Settings and the Developer references, verifies What's New, the
-  shortcut sheet and the diagnostics report, and exercises the update card with a local
-  feed. Screenshots are written to `analysis/` (ignored by git).
+- Tauri end-to-end: `npm run test:e2e` — launches a real Tauri window with WebView2 remote
+  debugging, captures a region, exercises the inline tools and selection shapes, opens the
+  editor, draws and erases annotations, copies and saves a PNG, crops, opens Gallery and
+  Settings, records and saves an MP4 with pause/resume, runs Windows OCR, verifies What's
+  New, the shortcut sheet and diagnostics, and exercises the update card with a local feed.
+  Screenshots and the MP4 are written to `analysis/` (ignored by git).
+- Packaged end-to-end: `npm run test:e2e:packaged` (after installing the built setup).
 - TypeScript: `npm run typecheck`.
+- Rust: `cargo check --release` from `src-tauri/`.
 
 ## Project layout
 
 ```
-src/main/        Electron main process: capture, tray, hotkeys, laser, storage, IPC
-src/preload/     Context-isolated bridge
-src/renderer/    React UI: overlay, editor, gallery, settings, laser
+src-tauri/       Tauri 2 host + Rust services: capture, recording, OCR, tray, hotkeys,
+                 laser, updates, library, settings, printing
+src/renderer/    React UI: overlay, editor, gallery, settings, live annotation
 src/shared/      Types, settings schema, formatting, geometry
-scripts/         Icon generation, Electron E2E, desktop screenshot helper
+scripts/         Icon generation, Tauri E2E, desktop screenshot helper
 docs/            Analysis, parity, REA setup, privacy, architecture, roadmap
-resources/       Original app icon
+resources/       Original app icon and the Windows OCR helper
 ```
 
 ## Known gaps
@@ -322,9 +363,11 @@ resources/       Original app icon
 - Rectangle/ellipse/lasso selection applies to capture. The full editor's Crop is still
   rectangular, and existing annotations can be erased but not moved or resized.
 - The UI is English-only; the language layer is ready for community translations.
-- In-app update download and install is implemented; signed delta updates are not, and
-  no code-signing certificate is configured yet.
-- The update feed has to list per-platform assets (or point directly at an installer) for
+- In-app update download and install is implemented; signed delta updates are not,
+  and no code-signing certificate is configured yet. See
+  [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
+- Microsoft Store MSIX builds handle updates through the Store and do not use the GitHub feed.
+- The optional standalone feed has to list per-platform assets (or point directly at a downloadable file) for
   the one-click install path; a plain release-page manifest still falls back to the browser.
 
 See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -418,7 +461,7 @@ installed copy.
 | ------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **deepwork**  | Cross-platform productivity application for focus sessions and deep work tracking | [![Website](https://img.shields.io/badge/Website-deepwork.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://deepwork.rajatmalik.dev/) [![Web App](https://img.shields.io/badge/Web_App-app.deepwork.rajatmalik.dev-success?logo=googlechrome&logoColor=white)](https://app.deepwork.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/deepwork/releases) |
 | **JsSandbox** | Free, open-source desktop JavaScript playground that runs your code as you type. Node.js, sandboxed browser and hybrid runtimes, TypeScript/JSX, in-app npm and optional bring-your-own-key AI. No account, no telemetry. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows-success?logo=windows&logoColor=white)](https://jsandbox.rajatmalik.dev/download.html) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/JsSandbox) |
-| **Snapleaf** | Local-first screenshot and screen-recording studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, record the selected area with live speech and drawing from the same overlay, then copy, save, download MP4/WebM or share via a local QR link. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
+| **Snapleaf** | Local-first screenshot and screen-recording studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, record the selected area with live speech and drawing from the same overlay, then copy, save or download MP4. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
 | **HabitPilot** | Local-first health and habit tracking with consent-gated AI — Tauri v2 desktop app + React/PWA, on-device webcam chew counting, deterministic analytics, and a Fastify AI gateway | [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/HabitPilot-main/releases) |
 ---
 
@@ -477,7 +520,7 @@ installed copy.
 | **canvas.rajatmalik.dev** | **Canvas Studio** — "Your words, art-directed." | [![Website](https://img.shields.io/badge/Website-canvas.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://canvas.rajatmalik.dev/) |
 | **checkrolefit.rajatmalik.dev** | **Role Fit Analyzer** — privacy-first, frontend-only web app that scores a resume against one job posting (0–100, with matched, partial and missing requirements) and builds a truthful, job-specific LaTeX PDF in the browser. No account, no upload server. | [![Website](https://img.shields.io/badge/Website-checkrolefit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://checkrolefit.rajatmalik.dev/) |
 | **jsandbox.rajatmalik.dev** | **JsSandbox** — free, open-source desktop JavaScript playground that runs your code as you type, with a download page for the Windows installer. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) |
-| **snapleaf.rajatmalik.dev** | **Snapleaf** - free, local-first screenshot and screen-recording studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction, in-overlay regional recording with audio and QR sharing. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
+| **snapleaf.rajatmalik.dev** | **Snapleaf** - free, local-first screenshot and screen-recording studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction, and in-overlay regional recording with audio. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
 
 ---
 

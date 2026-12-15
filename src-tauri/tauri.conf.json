@@ -1,0 +1,86 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Snapleaf",
+  "version": "6.0.0",
+  "identifier": "tools.snapleaf.app",
+  "build": {
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build:renderer",
+    "frontendDist": "../dist/renderer"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "home",
+        "title": "Snapleaf",
+        "url": "index.html",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 780,
+        "minHeight": 580,
+        "center": true,
+        "visible": false,
+        "create": false,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://snapleaf.localhost snapleaf:; media-src 'self' data: blob: http://snapleaf.localhost snapleaf:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:;",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "GraphicsAndDesign",
+    "publisher": "Rajat Malik",
+    "copyright": "Copyright © 2024-2026 Rajat Malik",
+    "homepage": "https://snapleaf.rajatmalik.dev/",
+    "shortDescription": "Fast, local-first screenshot and screen recording studio.",
+    "longDescription": "Snapleaf captures a region or full display, annotates it in place, records a region with live drawing and audio, extracts text offline, and keeps every capture local.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico",
+      "icons/icon.icns"
+    ],
+    "resources": {
+      "../CHANGELOG.md": "CHANGELOG.md",
+      "../resources/ocr-windows.ps1": "ocr-windows.ps1",
+      "../resources/icon.png": "icon.png",
+      "../resources/icon.ico": "icon.ico"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
+      "nsis": {
+        "template": "nsis/installer.nsi",
+        "installMode": "perMachine",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "startMenuFolder": "Snapleaf",
+        "installerHooks": "../resources/installer.nsh"
+      },
+      "wix": {
+        "language": "en-US",
+        "upgradeCode": "9ecec429-ee67-5ff6-bfb3-96970efe7897"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "infoPlist": "Info.plist"
+    },
+    "linux": {
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

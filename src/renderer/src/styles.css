@@ -2662,7 +2662,7 @@ input[type="color"] {
   width: 100vw;
   height: 100vh;
   cursor: crosshair;
-  pointer-events: auto;
+  pointer-events: none;
   touch-action: none;
   user-select: none;
 }

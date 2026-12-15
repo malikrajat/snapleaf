@@ -1,144 +1,82 @@
 {
   "name": "snapleaf",
-  "version": "5.0.0",
-  "description": "Fast, local-first screenshot and screen recording with annotation and sharing.",
-  "main": "./out/main/index.js",
+  "version": "6.0.0",
+  "description": "Fast, local-first screenshot and screen-recording studio with annotation, OCR, GIF export and Microsoft Store MSIX packaging.",
   "author": {
     "name": "Rajat Malik",
-    "url": "https://rajatmalik.dev/",
+    "email": "contact@rajatmalik.dev",
+    "url": "https://rajatmalik.dev/"
+  },
+  "publisher": "Rajat Malik",
+  "homepage": "https://snapleaf.rajatmalik.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/malikrajat/snapleaf.git"
+  },
+  "bugs": {
+    "url": "https://github.com/malikrajat/snapleaf/issues",
     "email": "contact@rajatmalik.dev"
   },
-  "homepage": "https://rajatmalik.dev/",
   "license": "MIT",
   "private": true,
-  "desktopName": "snapleaf.desktop",
+  "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "start": "electron-vite preview",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "dev": "tauri dev",
+    "dev:web": "vite",
+    "build": "npm run dist:win",
+    "build:renderer": "vite build",
+    "start": "tauri dev",
+    "typecheck": "tsc --noEmit -p tsconfig.web.json",
+    "test": "vitest run",
+    "version:bump": "node scripts/bump-version.mjs",
+    "version:check": "node scripts/bump-version.mjs --check",
+    "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1 && tauri icon resources/icon.png",
     "read:exe": "node scripts/read-exe.mjs",
     "read:exe:deep": "node scripts/read-exe.mjs --deep",
-    "test": "vitest run",
-    "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
     "dist": "npm run dist:win",
-    "dist:win": "npm run build && electron-builder --win nsis --publish never",
-    "build:exe": "npm run build && electron-builder --win nsis --publish never",
-    "dist:mac": "npm run build && electron-builder --mac dmg --universal --publish never",
-    "dist:linux": "npm run build && electron-builder --linux AppImage --x64 --publish never",
-    "dist:linux:rpm": "npm run build && electron-builder --linux rpm --x64 --publish never",
-    "dist:linux:deb": "npm run build && electron-builder --linux deb --x64 --publish never",
-    "dist:linux:all": "npm run build && electron-builder --linux AppImage rpm deb --x64 --publish never",
-    "dist:linux:arm64": "npm run build && electron-builder --linux AppImage --arm64 --publish never",
+    "dist:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1",
+    "dist:exe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Formats exe",
+    "dist:msi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Formats msi",
+    "dist:msix": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1",
+    "dist:portable": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Formats portable",
+    "msix:pack": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -SkipBuild",
+    "msix:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev-msix.ps1",
+    "installer:stage": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stage-installer.ps1",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --no-bundle",
+    "tauri:build:debug": "tauri build --debug --no-bundle",
+    "tauri:win": "npm run dist:win",
+    "tauri:msix": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1",
+    "tauri:exe": "npm run dist:exe",
+    "tauri:msi": "npm run dist:msi",
+    "tauri:portable": "npm run dist:portable",
+    "build:exe": "tauri build --no-bundle",
+    "tauri:mac": "tauri build --bundles dmg --target universal-apple-darwin",
+    "tauri:linux": "tauri build --bundles appimage",
+    "tauri:linux:deb": "tauri build --bundles deb",
+    "tauri:linux:rpm": "tauri build --bundles rpm",
+    "tauri:linux:all": "tauri build --bundles appimage,deb,rpm",
+    "tauri:linux:arm64": "tauri build --bundles appimage --target aarch64-unknown-linux-gnu",
     "test:e2e": "node scripts/e2e.mjs",
     "test:e2e:packaged": "node scripts/e2e-packaged.mjs"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.11.1",
     "gifenc": "^1.0.3",
     "lucide-react": "^1.78.0",
-    "node-screenshots": "0.2.8",
-    "qrcode": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "uiohook-napi": "1.5.5"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.11.5",
     "@types/node": "^24.10.0",
-    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^45.4.1",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^6.0.0",
     "playwright-core": "^1.65.1",
     "typescript": "^5.9.3",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
-  },
-  "build": {
-    "appId": "tools.snapleaf.app",
-    "productName": "Snapleaf",
-    "directories": {
-      "buildResources": "resources",
-      "output": "dist"
-    },
-    "files": [
-      "out/**/*",
-      "resources/**/*",
-      "package.json"
-    ],
-    "asar": true,
-    "npmRebuild": false,
-    "asarUnpack": [
-      "node_modules/uiohook-napi/**",
-      "node_modules/node-screenshots/**",
-      "node_modules/node-screenshots-*/**"
-    ],
-    "mac": {
-      "target": "dmg",
-      "icon": "resources/icon.png",
-      "category": "public.app-category.graphics-design",
-      "mergeASARs": true,
-      "x64ArchFiles": "**/uiohook-napi/prebuilds/**/*.node",
-      "artifactName": "Snapleaf-${version}-${arch}.${ext}",
-      "extendInfo": {
-        "NSMicrophoneUsageDescription": "Snapleaf uses the microphone only for the screen recording you start.",
-        "NSAudioCaptureUsageDescription": "Snapleaf can include system audio in the screen recording you start.",
-        "NSScreenCaptureUsageDescription": "Snapleaf records only the region you select on screen."
-      },
-      "files": [
-        "!**/node_modules/node-screenshots/**",
-        "!**/node_modules/node-screenshots-*/**"
-      ]
-    },
-    "linux": {
-      "target": "AppImage",
-      "icon": "resources/icon.png",
-      "category": "Graphics",
-      "syncDesktopName": true,
-      "artifactName": "Snapleaf-${version}-${arch}.${ext}"
-    },
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "resources/icon.ico",
-      "artifactName": "Snapleaf-${version}-Setup.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "Snapleaf",
-      "runAfterFinish": true,
-      "include": "installer.nsh"
-    },
-    "extraResources": [
-      {
-        "from": "resources/icon.png",
-        "to": "icon.png"
-      },
-      {
-        "from": "resources/icon.ico",
-        "to": "icon.ico"
-      },
-      {
-        "from": "CHANGELOG.md",
-        "to": "CHANGELOG.md"
-      },
-      {
-        "from": "resources/ocr-windows.ps1",
-        "to": "ocr-windows.ps1"
-      }
-    ]
   },
   "engines": {
     "node": ">=22.23.4"
@@ -146,11 +84,16 @@
   "keywords": [
     "screenshot",
     "snipping",
+    "screen-capture",
     "screen-recording",
     "annotation",
-    "electron",
+    "ocr",
+    "gif-recorder",
+    "tauri",
     "windows",
+    "microsoft-store",
+    "msix",
     "local-first",
-    "sharing"
+    "privacy"
   ]
 }

@@ -1728,6 +1728,19 @@ export function SettingsPage() {
 
               <div className="settings-card">
                 <h3>Application updates</h3>
+                {updateResult?.status === 'store' ? (
+                  <div className="update-check-result is-current">
+                    <Info size={15} />
+                    <div>
+                      <strong>Updates from Microsoft Store</strong>
+                      <span>
+                        Snapleaf updates are installed automatically by Microsoft Store. This
+                        build does not use a GitHub update feed.
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                <>
                 <Switch
                   checked={draft.updates.checkOnLaunch}
                   onChange={(value) => patch('updates', { checkOnLaunch: value })}
@@ -1767,13 +1780,15 @@ export function SettingsPage() {
                   The manifest format, in-app install and checksum fields are documented in
                   docs/UPDATE-FEED.md.
                 </p>
+                </>
+                )}
               </div>
 
               <div className="settings-card">
                 <h3>Files & diagnostics</h3>
                 <p className="settings-note">
                   <Info size={14} />
-                  Diagnostics name the build, platform, Electron version, hotkey state and the last
+                  Diagnostics name the build, platform, Tauri runtime, hotkey state and the last
                   300 local log lines. No screenshot or image data is included.
                 </p>
                 <div className="path-list">
@@ -1914,7 +1929,7 @@ export function SettingsPage() {
               </div>
               <dl className="about-grid">
                 <div><dt>Version</dt><dd>{APP_VERSION}</dd></div>
-                <div><dt>Electron</dt><dd>{info?.electron ?? '—'}</dd></div>
+                <div><dt>Runtime</dt><dd>{info?.electron ?? '—'}</dd></div>
                 <div><dt>Platform</dt><dd>{info?.platform ?? '—'}</dd></div>
               </dl>
               <p className="about-copy">
@@ -2337,6 +2352,17 @@ function UpdateStatus({
   onDownload: () => Promise<void>;
   onCancel: () => Promise<void>;
 }) {
+  if (result?.status === 'store') {
+    return (
+      <div className="update-check-result is-current">
+        <Info size={15} />
+        <div>
+          <strong>Updates from Microsoft Store</strong>
+          <span>Snapleaf updates are installed automatically by Microsoft Store.</span>
+        </div>
+      </div>
+    );
+  }
   if (!result || result.checkedAt === 0) {
     return <p className="update-check-status">Not checked yet.</p>;
   }
@@ -2390,9 +2416,9 @@ function UpdateStatus({
                     : progress.state === 'verifying'
                       ? 'Checking the download…'
                       : progress.state === 'installing'
-                        ? 'Starting the installer…'
+                        ? 'Starting the update…'
                         : progress.state === 'started'
-                          ? 'Installer started'
+                          ? 'Update started'
                           : progress.state === 'downloaded'
                             ? 'Download complete'
                             : 'Update'}
@@ -2492,7 +2518,8 @@ function UpdateStatus({
     ahead: `This build (${result.currentVersion}) is newer than the latest published release.`,
     skipped: 'This version is skipped. Future versions will still be offered.',
     reminded: 'A reminder is scheduled for later.',
-    disabled: 'Automatic update checks are turned off.'
+    disabled: 'Automatic update checks are turned off.',
+    store: 'Updates are delivered automatically by Microsoft Store.'
   };
   return (
     <p className={`update-check-status is-${result.status}`}>
@@ -2516,6 +2543,8 @@ function updateSummary(result: UpdateCheckResult | null): string {
       return 'A reminder is scheduled for later.';
     case 'disabled':
       return 'Automatic update checks are off.';
+    case 'store':
+      return 'Updates are delivered automatically by Microsoft Store.';
     case 'error':
       return result.error ?? 'The update check could not answer.';
   }

@@ -1,0 +1,39 @@
+{
+  "identity": {
+    "name": "RajatMalik.Snapleaf",
+    "publisher": "CN=Rajat Malik",
+    "publisherDisplayName": "Rajat Malik"
+  },
+  "developer": {
+    "name": "Rajat Malik",
+    "role": "Creator, designer and developer",
+    "website": "https://rajatmalik.dev/",
+    "productWebsite": "https://snapleaf.rajatmalik.dev/",
+    "email": "contact@rajatmalik.dev",
+    "github": "https://github.com/malikrajat/snapleaf",
+    "support": "https://github.com/malikrajat/snapleaf/issues",
+    "privacyPolicy": "https://github.com/malikrajat/snapleaf/blob/main/docs/PRIVACY.md"
+  },
+  "application": {
+    "id": "Snapleaf",
+    "displayName": "Snapleaf",
+    "executable": "Snapleaf.exe",
+    "description": "Fast, local-first screenshot and screen recording studio with annotation, OCR and GIF export.",
+    "backgroundColor": "#0B1220",
+    "language": "en-us"
+  },
+  "targetDeviceFamily": {
+    "name": "Windows.Desktop",
+    "minVersion": "10.0.17763.0",
+    "maxVersionTested": "10.0.26100.0"
+  },
+  "executionAlias": "Snapleaf.exe",
+  "store": {
+    "license": "MIT",
+    "pricing": "Free",
+    "category": "Multimedia design",
+    "subcategory": "Photo & video production",
+    "listingFile": "store/listing.json",
+    "signing": "Microsoft Store re-signs submitted MSIX packages during certification"
+  }
+}

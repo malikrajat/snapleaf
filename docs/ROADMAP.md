@@ -31,6 +31,8 @@ These are the deliberate follow-ups after the verified 1.0.0 core.
 
 ## Sharing
 
+The 6.0 build is local-only. Sharing is a future feature, not a hidden server:
+
 - Link expiration and one-time links.
 - Upload tokens, per-link passwords, and rate limits.
 - Optional S3/Cloudflare R2/Imgur adapters with explicit user configuration.
@@ -47,7 +49,7 @@ These are the deliberate follow-ups after the verified 1.0.0 core.
 
 ## Quality
 
-- Visual regression snapshots for overlay/editor/share pages.
+- Visual regression snapshots for overlay, editor and gallery pages.
 - Multi-monitor and mixed-DPI CI fixtures.
 - Load tests for large 8K captures and long galleries.
 - Crash reporting that is opt-in and local-only.
@@ -55,7 +57,8 @@ These are the deliberate follow-ups after the verified 1.0.0 core.
 
 ## Known constraints
 
-- The local server is an intentionally small LAN service, not a hardened public host.
-- PNG optimization is a Chromium re-encode, not OptiPNG/pngquant.
+- Native recording is Windows-only in this build (WGC + WASAPI + Media Foundation).
+- PNG optimization is a native codec re-encode, not OptiPNG/pngquant.
 - Only English is shipped.
-- The app is currently Windows-targeted.
+- The Windows build is the verified target; macOS/Linux hosts are kept buildable with
+  graceful fallbacks for recording.
