@@ -34,12 +34,12 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
   "version": "6.0.0",
   "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v6.0.0",
   "notes": "Native Tauri 2 + Rust release with Windows Graphics Capture recording, preserved settings and library, and in-place Electron migration.",
-  "publishedAt": "2026-12-13T10:00:00Z",
+  "publishedAt": "2026-12-15T10:00:00Z",
   "assets": [
     {
       "name": "Snapleaf_6.0.0_x64-setup.exe",
       "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_x64-setup.exe",
-      "size": 2600000,
+      "size": 301877068,
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "platform": "windows",
       "kind": "installer"
@@ -113,9 +113,12 @@ Draft releases are ignored.
   folder, so a tampered manifest cannot run an arbitrary file. Every attempt
   writes to a fresh name in that folder when the previous one still exists or
   is locked by Windows, so a retry never tries to overwrite a running setup.
-- On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
-  installer can replace the app. macOS opens the disk image; Linux starts the
-  AppImage or hands a `.deb`/`.rpm` to the desktop installer.
+- On Windows, Snapleaf elevates and starts the NSIS setup silently with
+  `/S /UPDATE /R`, waits two seconds, and closes so the installer can replace
+  the app and reopen it. The installer stops any running Snapleaf process
+  automatically, and the Windows setup embeds the offline WebView2 runtime so
+  installation never needs internet access. macOS opens the disk image; Linux
+  starts the AppImage or hands a `.deb`/`.rpm` to the desktop installer.
 - After the version changes, the first launch shows a **What's New** card built
   from the feed or the bundled `CHANGELOG.md`.
 

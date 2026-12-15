@@ -135,8 +135,9 @@ Neither workflow requires saving first. Both write the same final image.
 
 ## Quick start (development)
 
-Requirements: Windows 10/11 with WebView2, Node.js 22.23.4+ (tested with Node 24.15.0),
-npm, the Rust toolchain, and the Microsoft C++ build tools.
+Requirements: Windows 10/11 (the setup installs WebView2 offline when missing),
+Node.js 22.23.4+ (tested with Node 24.15.0), npm, the Rust toolchain, and the
+Microsoft C++ build tools.
 
 ```powershell
 npm install
@@ -166,10 +167,15 @@ Build installers per platform:
 | Linux all | `npm run dist:linux:all` | AppImage, DEB and RPM |
 | Linux ARM64 | `npm run dist:linux:arm64` | AppImage for `aarch64-unknown-linux-gnu` |
 
-Tauri installs the required Rust crates on first build and downloads the NSIS toolchain for
-Windows bundling. The Windows installer is per-machine (`C:\Program Files\Snapleaf`); it
-detects and removes a previous Electron Snapleaf installation without touching
-`%APPDATA%\Snapleaf`.
+Tauri installs the required Rust crates on first build and downloads the NSIS toolchain and
+the offline WebView2 installer for Windows bundling. The Windows installer is per-machine
+(`C:\Program Files\Snapleaf`); it detects and removes a previous Electron Snapleaf
+installation without touching `%APPDATA%\Snapleaf`, installs WebView2 offline when missing,
+and stops a running Snapleaf process automatically. It supports silent installation with
+`/S`, `/silent`, `/quiet` or `/qn` (for example
+`Snapleaf_6.0.0_x64-setup.exe /S /UPDATE`) with no user prompts. Because the offline
+WebView2 installer is embedded, the setup is roughly 288 MB; the Snapleaf payload itself
+remains about 2.6 MB and already-installed WebView2 runtimes are reused.
 
 > **Running a local build:** a workspace can carry a Low mandatory-integrity label. A setup
 > run directly from `src-tauri\target\...` then inherits that label and NSIS can fail with
@@ -285,8 +291,9 @@ https://api.github.com/repos/malikrajat/snapleaf/releases/latest
 
 A newer version produces an update card plus a Windows notification with **Update now**,
 **Remind me later**, and **Skip this version**. When the release carries a setup for this
-machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and starts the
-installer; a portable-only release is downloaded to your Downloads folder instead. Nothing
+machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and runs the
+installer silently as an update (closing running Snapleaf processes and reopening it
+afterwards); a portable-only release is downloaded to your Downloads folder instead. Nothing
 is downloaded until you press the button. The first launch on a new version shows a
 one-time **What's New** card from the bundled changelog or the release feed. See
 [docs/UPDATE-FEED.md](docs/UPDATE-FEED.md) for the manifest format and publishing steps.

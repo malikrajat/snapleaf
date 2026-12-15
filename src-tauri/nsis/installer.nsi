@@ -490,6 +490,21 @@ Function .onInit
     ${EndIf}
   !endif
 
+  ; Accept the common automation/Store silent switches in addition to NSIS's
+  ; native /S, so unattended installs never wait for a wizard page.
+  ${GetOptions} $CMDLINE "/silent" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/quiet" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/qn" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
@@ -653,11 +668,12 @@ SectionEnd
 Section Install
   SetOutPath $INSTDIR
 
+  ; Stop any running Snapleaf automatically; never prompt to close it.
+  !insertmacro SnapleafStopRunningApp
+
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
-
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -775,6 +791,20 @@ Function un.onInit
     !insertmacro MULTIUSER_UNINIT
   !endif
 
+  ; Match the installer's silent aliases for unattended uninstalls.
+  ${GetOptions} $CMDLINE "/silent" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/quiet" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+  ${GetOptions} $CMDLINE "/qn" $0
+  ${IfNot} ${Errors}
+    SetSilent silent
+  ${EndIf}
+
   !insertmacro MUI_UNGETLANGUAGE
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -789,12 +819,12 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  ; Stop any running Snapleaf automatically; never prompt to close it.
+  !insertmacro SnapleafStopRunningApp
 
   !ifmacrodef NSIS_HOOK_PREUNINSTALL
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
-
-  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

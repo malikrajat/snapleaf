@@ -8,6 +8,31 @@
 
 !define LEGACY_UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\e9c29514-c4fa-5ad8-af7e-572bd70c8938"
 
+; Stops Snapleaf without asking the user. Silent installers, Store validation
+; runs and in-app updates cannot show a "close the app first" prompt, so kill
+; every running Snapleaf process and wait for the executable handle to release
+; before copying files over it.
+!macro SnapleafStopRunningApp
+  !define UniqueID ${__LINE__}
+  StrCpy $R7 0
+  snapleaf_stop_loop_${UniqueID}:
+    nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
+    Pop $R0
+    ${If} $R0 <> 0
+      Goto snapleaf_stopped_${UniqueID}
+    ${EndIf}
+    DetailPrint "Closing running ${PRODUCTNAME} process..."
+    nsExec::Exec 'taskkill /F /IM "${MAINBINARYNAME}.exe" /T'
+    Pop $0
+    Sleep 350
+    IntOp $R7 $R7 + 1
+    ${If} $R7 < 12
+      Goto snapleaf_stop_loop_${UniqueID}
+    ${EndIf}
+  snapleaf_stopped_${UniqueID}:
+  !undef UniqueID
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   StrCpy $R9 ""
   ReadRegStr $R9 HKLM "${LEGACY_UNINSTALL_KEY}" "UninstallString"
@@ -15,12 +40,7 @@
     ReadRegStr $R9 HKCU "${LEGACY_UNINSTALL_KEY}" "UninstallString"
   ${EndIf}
   ${If} $R9 != ""
-    ; A running Electron app holds Snapleaf.exe open while this installer is
-    ; often launched from that same app. End it before the legacy uninstaller
-    ; runs, then give the process a moment to release its files.
-    nsExec::Exec 'taskkill /F /IM Snapleaf.exe'
-    Pop $0
-    Sleep 800
+    ;; SnapleafStopRunningApp already ended the running app before this hook.
     ExecWait '$R9 /S' $0
     ; The legacy uninstaller removes its own directory. Recreate the output
     ; path so the Tauri files can be copied into the same location.

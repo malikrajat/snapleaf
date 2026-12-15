@@ -39,6 +39,15 @@ installations receive it through the normal update feed.
 - **An update-safe installer path.** The NSIS setup detects the legacy
   Electron uninstall key, preserves `%APPDATA%\Snapleaf`, and can be launched
   by both the old Electron updater and the new in-app updater.
+- **A silent, unattended installer.** The Windows setup accepts `/S`,
+  `/silent`, `/quiet` and `/qn` for fully silent installs and uninstalls. It
+  stops any running Snapleaf process automatically instead of showing a
+  "close the app first" prompt, so Store validation, managed deployment and
+  scripted installs need no user interaction. In-app updates run the setup
+  silently as an update and reopen Snapleaf afterwards.
+- **Offline WebView2 runtime.** The Windows setup embeds Microsoft's offline
+  WebView2 Evergreen installer, so first-time installation works without an
+  internet connection and without downloading a bootstrapper.
 - **A release pipeline and version check.** GitHub Actions checks every versioned
   file, typechecks, runs the unit tests and Rust formatting, builds the Windows
   NSIS setup, and attaches it to the GitHub release for a `v*` tag.
@@ -99,9 +108,12 @@ installations receive it through the normal update feed.
 
 ### Performance and footprint
 
-- **Lightweight install.** The NSIS setup is about 2.6 MB instead of shipping a
-  full Electron/Chromium runtime; WebView2 is already part of Windows 10/11 and
-  is only installed separately when missing. Less disk space, less to update.
+- **Lightweight app, offline-first setup.** The Snapleaf payload itself is
+  about 2.6 MB instead of a bundled Electron/Chromium runtime. The Windows
+  setup carries Microsoft's offline WebView2 Evergreen installer so it works
+  without internet and skips WebView2 when the machine already has it; the
+  installed app and tray footprint stay lean because WebView2 is a shared
+  system runtime rather than an Electron stack inside Snapleaf.
 - **Lower memory use.** There is no Electron main process or bundled browser
   stack. The UI renders in the shared system WebView2 process, while capture,
   image encoding, OCR, recording, printing and updates stay in native Rust
@@ -143,7 +155,11 @@ installations receive it through the normal update feed.
   metadata, update state and the update feed are preserved.
 - The installer self-elevates for the per-machine upgrade. The old Electron
   updater can still start the downloaded setup (asInvoker manifest + UAC
-  relaunch).
+  relaunch). Running Snapleaf is closed automatically before files are copied.
+- The Windows setup now bundles Microsoft's offline WebView2 Evergreen
+  installer, so the setup is about 288 MB instead of about 2.6 MB; installing
+  no longer needs internet access, and existing WebView2 installations are
+  reused. The Snapleaf application payload itself stays about 2.6 MB.
 - WebView2's per-profile UI cache (live-annotation toolbar offsets and recent
   color lists) starts fresh; app data is untouched.
 

@@ -1525,6 +1525,40 @@ fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+#[cfg(target_os = "windows")]
+fn shell_execute_runas(path: &Path, args: &str) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::PCWSTR;
+
+    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let file: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let params: Vec<u16> = args.encode_utf16().chain(std::iter::once(0)).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR(std::ptr::null()),
+            SW_SHOWNORMAL,
+        )
+    };
+    let code = result.0 as isize;
+    if code <= 32 {
+        Err(format!(
+            "The installer could not be started (Windows error {code})."
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn launch_installer(path: &Path) -> Result<(), String> {
     if !path.starts_with(std::env::temp_dir().join(UPDATE_FOLDER)) {
         return Err("Refusing to run a file outside the update folder.".into());
@@ -1534,10 +1568,10 @@ fn launch_installer(path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        // The per-machine NSIS installer carries an administrator manifest.
-        // CreateProcess (std::process::Command) cannot elevate and would fail
-        // with error 740, so hand it to ShellExecute through the `open` crate.
-        open::that(path).map_err(|error| error.to_string())
+        // Run the per-machine NSIS setup silently, as an update, and restart
+        // Snapleaf afterwards. ShellExecute with the `runas` verb elevates in
+        // one step (CreateProcess cannot show UAC and fails with error 740).
+        shell_execute_runas(path, "/S /UPDATE /R")
     }
     #[cfg(target_os = "macos")]
     {

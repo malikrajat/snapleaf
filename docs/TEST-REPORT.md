@@ -13,7 +13,7 @@ App version: 6.0.0
 | `npm test` | 10 files, 63 tests pass |
 | `cargo fmt --check` | pass |
 | `cargo check --release` | pass (no warnings) |
-| `npm run dist:win` | pass; `Snapleaf_6.0.0_x64-setup.exe` produced |
+| `npm run dist:win` | pass; `Snapleaf_6.0.0_x64-setup.exe` produced (~288 MB, offline WebView2 embedded, silent flags and auto-stop macro included) |
 | Debug Tauri E2E (`node scripts/e2e.mjs`) | pass |
 | Packaged release E2E (`node scripts/e2e-packaged.mjs`) | pass against the 6.0.0 release exe, including an old `snapleaf://` library record through the packaged protocol |
 | GitHub Actions CI | workflow added; installer/signing jobs not executed in this local session |

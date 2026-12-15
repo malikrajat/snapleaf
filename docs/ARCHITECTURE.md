@@ -134,11 +134,18 @@ previous Electron updater launches the downloaded setup with `CreateProcess`,
 which cannot request elevation. The patched installer keeps an `asInvoker`
 manifest and relaunches itself through `ExecShell "runas"` when it is not
 administrator, so the same download works from the old updater and from the
-new Tauri updater. `resources/installer.nsh` removes a legacy Electron install,
-removes its root Start-menu shortcut, writes the `tools.snapleaf.app`
-AppUserModelID, keeps an existing `tools.snapleaf.app` login item pointed at the
-new binary, and preserves `%APPDATA%\Snapleaf` unless the user explicitly checks
-“delete app data” in the uninstaller.
+new Tauri updater. `resources/installer.nsh` stops a running Snapleaf process
+automatically (no close prompt), removes a legacy Electron install, removes its
+root Start-menu shortcut, writes the `tools.snapleaf.app` AppUserModelID, keeps
+an existing `tools.snapleaf.app` login item pointed at the new binary, and
+preserves `%APPDATA%\Snapleaf` unless the user explicitly checks “delete app
+data” in the uninstaller.
+
+The installer is unattended-friendly: `/S` plus `/silent`, `/quiet` and `/qn`
+skip every page, and both install and uninstall kill running Snapleaf processes
+before touching files. `bundle.windows.webviewInstallMode` uses Tauri's
+`offlineInstaller` with `silent: true`, so the setup embeds Microsoft's offline
+WebView2 Evergreen installer and first-time installation needs no internet.
 
 ## Update checks
 
@@ -148,9 +155,11 @@ keeps the last result in `update-state.json` for six hours. The renderer subscri
 never on the capture overlay.
 
 When a release carries a setup, **Update now** streams it to `%TEMP%\snapleaf-update` with
-progress, verifies the optional SHA-256, and launches it through ShellExecute (so UAC can
-elevate the per-machine installer). Only HTTPS GitHub release hosts or the manifest's own
-origin are accepted, and only a file written to Snapleaf's own temp folder can run. Portable
+progress, verifies the optional SHA-256, and launches it through ShellExecute with the
+`runas` verb and `/S /UPDATE /R` (so UAC elevates the per-machine installer, it runs
+silently, and Snapleaf reopens afterwards). Only HTTPS GitHub release hosts or the
+manifest's own origin are accepted, and only a file written to Snapleaf's own temp folder
+can run. Portable
 releases are revealed in Downloads, never executed. **Remind me later** stores a 24-hour
 reminder; **Skip this version** stores the version. After a version change, a one-time
 What's New card is built from the release feed or bundled `CHANGELOG.md`. See
