@@ -52,15 +52,6 @@ pub fn decode_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     image::load_from_memory(bytes).map_err(|error| format!("Image could not be decoded: {error}"))
 }
 
-pub fn image_size(bytes: &[u8]) -> Result<(u32, u32), String> {
-    let image = decode_image(bytes)?;
-    let (width, height) = (image.width(), image.height());
-    if width == 0 || height == 0 {
-        return Err("Image could not be decoded".into());
-    }
-    Ok((width, height))
-}
-
 pub fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
     let mut cursor = std::io::Cursor::new(Vec::new());
     image
@@ -152,14 +143,6 @@ pub fn extension_for(format: &str) -> &'static str {
         "jpg"
     } else {
         "png"
-    }
-}
-
-pub fn mime_for(format: &str) -> &'static str {
-    if format == "jpeg" || format == "jpg" {
-        "image/jpeg"
-    } else {
-        "image/png"
     }
 }
 

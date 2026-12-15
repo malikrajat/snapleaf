@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use tauri::http::{Response, StatusCode, header};
 
@@ -125,19 +125,4 @@ fn hex(byte: u8) -> Option<u8> {
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
     }
-}
-
-pub fn capture_url(filename: &str) -> String {
-    #[cfg(target_os = "windows")]
-    {
-        format!("http://snapleaf.localhost/capture/{filename}")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        format!("snapleaf://capture/{filename}")
-    }
-}
-
-pub fn uploads_dir() -> PathBuf {
-    paths().uploads.clone()
 }

@@ -355,17 +355,6 @@ pub fn virtual_bounds(displays: &[DisplayInfo]) -> Rect {
     }
 }
 
-pub fn physical_size(display: &DisplayInfo) -> (u32, u32) {
-    (
-        (display.bounds.width as f64 * display.scale_factor)
-            .round()
-            .max(1.0) as u32,
-        (display.bounds.height as f64 * display.scale_factor)
-            .round()
-            .max(1.0) as u32,
-    )
-}
-
 pub fn physical_size_from_bounds(bounds: &Rect, scale: f64) -> (u32, u32) {
     (
         (bounds.width as f64 * scale).round().max(1.0) as u32,

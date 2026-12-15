@@ -12,7 +12,7 @@ App version: 6.0.0
 | `npm run typecheck` | pass |
 | `npm test` | 10 files, 63 tests pass |
 | `cargo fmt --check` | pass |
-| `cargo check --release` | pass (24 dead-code warnings) |
+| `cargo check --release` | pass (no warnings) |
 | `npm run dist:win` | pass; `Snapleaf_6.0.0_x64-setup.exe` produced |
 | Debug Tauri E2E (`node scripts/e2e.mjs`) | pass |
 | Packaged release E2E (`node scripts/e2e-packaged.mjs`) | pass against the 6.0.0 release exe, including an old `snapleaf://` library record through the packaged protocol |
@@ -56,11 +56,10 @@ by git).
 - Build/run the macOS and Linux bundles on their native hosts; native recording
   is intentionally Windows-only.
 
-## Known warnings
+## Build notes
 
-`cargo check` reports 24 unused-item warnings for helpers and parity shims kept
-in the native host (for example legacy URL helpers and recorder accessors).
-They are non-fatal and do not affect the release build; the Win32 unsafe-block
-warnings have been fixed. The app deliberately keeps `debug = 0` in development
+`cargo check` and the release build pass with no warnings. Unused helpers and
+parity shims from the Electron migration were removed, and the Win32 unsafe-block
+warnings are fixed. The app deliberately keeps `debug = 0` in development
 profiles so the bundled MSVC toolchain can compile `ring` without the D8050
 debug-record failure.

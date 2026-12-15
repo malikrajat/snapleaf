@@ -174,21 +174,6 @@ impl RecordingControl {
             failure: Mutex::new(None),
         })
     }
-
-    pub fn elapsed(&self) -> Duration {
-        let paused = self.paused_total.lock().to_owned();
-        let active_pause = self
-            .pause_started
-            .lock()
-            .map(|started| started.elapsed())
-            .unwrap_or_default();
-        self.last_frame
-            .lock()
-            .map(|first| first.elapsed())
-            .unwrap_or_default()
-            .saturating_sub(paused)
-            .saturating_sub(active_pause)
-    }
 }
 
 #[cfg(target_os = "windows")]
@@ -781,14 +766,6 @@ impl RecordingService {
 
     pub fn is_active(&self) -> bool {
         self.session.lock().is_some()
-    }
-
-    pub fn is_recording(&self) -> bool {
-        self.session
-            .lock()
-            .as_ref()
-            .map(|session| session.phase == "recording" || session.phase == "starting")
-            .unwrap_or(false)
     }
 
     pub fn permissions(&self) -> RecordingPermissionReport {
@@ -1500,24 +1477,6 @@ impl RecordingService {
 
     pub fn set_capture_thread(&self, handle: std::thread::JoinHandle<()>) {
         self.attach_thread(handle);
-    }
-
-    pub fn update_flags(&self) {
-        let session = self.session.lock();
-        let Some(session) = session.as_ref() else {
-            return;
-        };
-        if let Some(failure) = session.control.failure.lock().clone() {
-            logger::error_meta("Recording failed", json!({ "error": failure }));
-        }
-    }
-
-    pub fn duration_ms(&self) -> u64 {
-        self.session
-            .lock()
-            .as_ref()
-            .map(|session| session.started_at.elapsed().as_millis() as u64)
-            .unwrap_or(0)
     }
 
     pub fn status(&self) -> Value {

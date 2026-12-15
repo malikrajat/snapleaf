@@ -3,7 +3,6 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::display::DisplayInfo;
-use crate::logger;
 use crate::settings::SettingsStore;
 
 const ROUTES: &[&str] = &[
@@ -603,14 +602,4 @@ pub fn release_overlays(app: &AppHandle) {
             let _ = window.destroy();
         }
     }
-}
-
-pub fn close_all(app: &AppHandle) {
-    for window in app.webview_windows().into_values() {
-        let _ = window.destroy();
-    }
-}
-
-pub fn log_window_error(context: &str, error: impl std::fmt::Display) {
-    logger::warn_meta(context, serde_json::json!({ "error": error.to_string() }));
 }

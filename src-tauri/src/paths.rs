@@ -119,16 +119,6 @@ pub fn paths() -> &'static AppPaths {
     PATHS.get_or_init(build_paths)
 }
 
-pub fn user_data() -> &'static Path {
-    &paths().user_data
-}
-
-pub fn ensure_parent(path: &Path) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-}
-
 /// Locate a file shipped with the app in development and in every bundle layout.
 pub fn resource_file(name: &str) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();

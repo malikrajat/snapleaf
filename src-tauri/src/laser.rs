@@ -22,7 +22,6 @@ struct LaserConfig {
 
 struct State {
     config: LaserConfig,
-    started: bool,
     active: bool,
     suspended: bool,
     blocked: bool,
@@ -151,7 +150,6 @@ pub struct LaserService {
     state: Mutex<State>,
     generation: AtomicU64,
     disposed: AtomicBool,
-    settings: Arc<SettingsStore>,
 }
 
 impl LaserService {
@@ -159,7 +157,6 @@ impl LaserService {
         Arc::new(Self {
             state: Mutex::new(State {
                 config: parse_config(&settings),
-                started: false,
                 active: false,
                 suspended: false,
                 blocked: false,
@@ -170,7 +167,6 @@ impl LaserService {
             }),
             generation: AtomicU64::new(0),
             disposed: AtomicBool::new(false),
-            settings,
         })
     }
 
@@ -223,30 +219,6 @@ impl LaserService {
                 }),
             );
             let _ = window.set_ignore_cursor_events(true);
-        }
-    }
-
-    pub fn refresh_window(&self, app: &AppHandle) {
-        let config = self.state.lock().config.clone();
-        if !config.enabled || config.keys.is_empty() {
-            return;
-        }
-        let bounds = display::virtual_bounds(&display::all_displays(app));
-        if let Ok(window) = crate::windowing::ensure_laser(app, &bounds) {
-            let _ = window.emit("laser:event", serde_json::json!({ "type": "clear" }));
-            let _ = window.emit(
-                "laser:event",
-                serde_json::json!({
-                    "type": "config",
-                    "color": config.color,
-                    "width": config.width,
-                    "fadeMs": config.fade_ms
-                }),
-            );
-            if self.state.lock().active {
-                let _ = window.set_ignore_cursor_events(false);
-                crate::windowing::show_inactive(&window);
-            }
         }
     }
 

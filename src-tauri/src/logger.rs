@@ -57,16 +57,8 @@ pub fn info_meta(message: &str, meta: Value) {
     write("INFO", message, Some(meta));
 }
 
-pub fn warn(message: &str) {
-    write("WARN", message, None);
-}
-
 pub fn warn_meta(message: &str, meta: Value) {
     write("WARN", message, Some(meta));
-}
-
-pub fn error(message: &str) {
-    write("ERROR", message, None);
 }
 
 pub fn error_meta(message: &str, meta: Value) {

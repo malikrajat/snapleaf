@@ -103,9 +103,6 @@ struct Session {
 }
 
 struct AutoScroll {
-    owner: String,
-    display_id: i64,
-    region: SelectionRect,
     stop: Arc<AtomicBool>,
 }
 
@@ -116,7 +113,6 @@ struct Inner {
     busy: bool,
     prewarm_pending: bool,
     auto_scroll: Option<AutoScroll>,
-    last_capture_source: &'static str,
     last_release_generation: u64,
 }
 
@@ -129,10 +125,6 @@ pub struct CaptureService {
 
 fn delay(ms: u64) {
     std::thread::sleep(Duration::from_millis(ms));
-}
-
-fn same_display(left: &DisplayInfo, right: &DisplayInfo) -> bool {
-    left.id == right.id
 }
 
 fn physical_rect(display: &DisplayInfo) -> Rect {
@@ -212,25 +204,6 @@ fn capture_display_now(app: &AppHandle, display: &DisplayInfo) -> Result<Display
     })
 }
 
-fn crop_region(
-    image: &image::RgbaImage,
-    display: &DisplayInfo,
-    region: &SelectionRect,
-) -> Result<image::RgbaImage, String> {
-    let physical = physical_rect(display);
-    let ratio_x = image.width() as f64 / physical.width.max(1) as f64;
-    let ratio_y = image.height() as f64 / physical.height.max(1) as f64;
-    let x = ((region.x * ratio_x).round() as i64).clamp(0, image.width().saturating_sub(1) as i64)
-        as u32;
-    let y = ((region.y * ratio_y).round() as i64).clamp(0, image.height().saturating_sub(1) as i64)
-        as u32;
-    let width = ((region.width * ratio_x).round() as i64)
-        .clamp(1, image.width().saturating_sub(x) as i64) as u32;
-    let height = ((region.height * ratio_y).round() as i64)
-        .clamp(1, image.height().saturating_sub(y) as i64) as u32;
-    Ok(image::imageops::crop_imm(image, x, y, width, height).to_image())
-}
-
 impl CaptureService {
     pub fn new(settings: Arc<SettingsStore>, library: Arc<Library>) -> Arc<Self> {
         Arc::new(Self {
@@ -241,7 +214,6 @@ impl CaptureService {
                 busy: false,
                 prewarm_pending: false,
                 auto_scroll: None,
-                last_capture_source: "native",
                 last_release_generation: 0,
             }),
             settings,
@@ -798,17 +770,6 @@ impl CaptureService {
         })
     }
 
-    pub fn capture_display_data_url(
-        &self,
-        app: &AppHandle,
-        display_id: i64,
-    ) -> Result<(String, DisplayInfo), String> {
-        let display = display::display_by_id(app, display_id)
-            .unwrap_or_else(|| display::display_at(app, display::cursor_point(app)));
-        let capture = capture_display_now(app, &display)?;
-        Ok((capture.data_url, capture.display))
-    }
-
     pub fn select_display(
         &self,
         app: &AppHandle,
@@ -888,12 +849,7 @@ impl CaptureService {
             }
             self.stop_auto_scroll();
             let stop = Arc::new(AtomicBool::new(false));
-            self.inner.lock().auto_scroll = Some(AutoScroll {
-                owner: label.to_string(),
-                display_id: display.id,
-                region: request.region.clone(),
-                stop: stop.clone(),
-            });
+            self.inner.lock().auto_scroll = Some(AutoScroll { stop: stop.clone() });
             let app = app.clone();
             let owner = label.to_string();
             let display = display.clone();
@@ -934,10 +890,6 @@ impl CaptureService {
         if let Some(auto) = self.inner.lock().auto_scroll.take() {
             auto.stop.store(true, Ordering::Relaxed);
         }
-    }
-
-    pub fn dismiss(self: &Arc<Self>, app: &AppHandle) {
-        self.cancel_session(app);
     }
 
     pub fn notify(&self, title: &str, body: &str, reveal: Option<PathBuf>) {

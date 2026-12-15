@@ -200,32 +200,8 @@ impl SettingsStore {
         self.boolean(&["general", "notifications"], true)
     }
 
-    pub fn recording_format(&self) -> String {
-        self.string(&["recording", "format"], "mp4")
-    }
-
     pub fn recording_quality(&self) -> String {
         self.string(&["recording", "quality"], "source")
-    }
-
-    pub fn recording_fps(&self) -> u32 {
-        if self.number(&["recording", "fps"], 30.0) >= 60.0 {
-            60
-        } else {
-            30
-        }
-    }
-
-    pub fn recording_audio_source(&self) -> String {
-        self.string(&["recording", "audioSource"], "microphone")
-    }
-
-    pub fn recording_mic_id(&self) -> String {
-        self.string(&["recording", "micDeviceId"], "")
-    }
-
-    pub fn recording_mic_label(&self) -> String {
-        self.string(&["recording", "micDeviceLabel"], "")
     }
 
     pub fn capture_last_region(&self) -> Option<Value> {
@@ -254,13 +230,6 @@ impl SettingsStore {
 
     pub fn annotations_enabled(&self) -> bool {
         self.boolean(&["annotate", "enabled"], true)
-    }
-
-    pub fn annotate_settings(&self) -> Value {
-        self.get()
-            .get("annotate")
-            .cloned()
-            .unwrap_or_else(|| json!({}))
     }
 
     pub fn updates(&self) -> Map<String, Value> {

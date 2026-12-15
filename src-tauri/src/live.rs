@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -55,7 +55,6 @@ struct Drag {
     size: (f64, f64),
     collapsed: bool,
     stop: Arc<AtomicBool>,
-    safety: Instant,
 }
 
 struct Inner {
@@ -123,10 +122,6 @@ impl LiveService {
             settings,
             library,
         })
-    }
-
-    pub fn is_active(&self) -> bool {
-        self.inner.lock().active
     }
 
     pub fn toggle(self: &Arc<Self>, app: &AppHandle) -> bool {
@@ -547,7 +542,6 @@ impl LiveService {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             stop: stop.clone(),
-            safety: Instant::now(),
         });
         let _ = crate::windowing::show_annotate_drag(app);
         crate::windowing::move_annotate_drag(app, (pointer.0 as i32, pointer.1 as i32));
