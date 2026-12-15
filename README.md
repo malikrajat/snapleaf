@@ -4,6 +4,11 @@
 
 **Current release: 6.0.0** — the Tauri 2 + Rust desktop host.
 
+**Website:** <https://snapleaf.rajatmalik.dev/> · **Creator & developer:**
+[Rajat Malik](https://rajatmalik.dev/) · **Support:**
+<https://github.com/malikrajat/snapleaf/issues> · **Microsoft Store package:**
+MSIX (`src-tauri/target/msix/Snapleaf_6.0.0.0_x64.msix`)
+
 Snapleaf is a local-first screenshot and screen-recording studio for Windows, built with
 Tauri 2 and Rust. It recreates the workflow people know from classic screenshot tools —
 press a hotkey, drag a region, annotate, then copy, save — with a clearer editor, a
@@ -135,7 +140,8 @@ Neither workflow requires saving first. Both write the same final image.
 
 ## Quick start (development)
 
-Requirements: Windows 10/11 (the setup installs WebView2 offline when missing),
+Requirements: Windows 10 version 1809+ / Windows 11 with Microsoft Edge WebView2 Runtime
+(included with Windows 11 and delivered by Windows Update on Windows 10),
 Node.js 22.23.4+ (tested with Node 24.15.0), npm, the Rust toolchain, and the
 Microsoft C++ build tools.
 
@@ -155,78 +161,90 @@ npm run typecheck
 npm test
 ```
 
-Build installers per platform:
+Build packages per platform:
 
 | Platform | Command | Output |
 | --- | --- | --- |
-| Windows | `npm run dist:win` | Tauri NSIS setup in `src-tauri/target/release/bundle/nsis/` |
-| macOS | `npm run dist:mac` | Tauri DMG in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/` |
-| Linux | `npm run dist:linux` | Tauri AppImage in `src-tauri/target/release/bundle/appimage/` |
-| Linux DEB | `npm run dist:linux:deb` | Tauri DEB in `src-tauri/target/release/bundle/deb/` |
-| Linux RPM | `npm run dist:linux:rpm` | Tauri RPM in `src-tauri/target/release/bundle/rpm/` |
-| Linux all | `npm run dist:linux:all` | AppImage, DEB and RPM |
-| Linux ARM64 | `npm run dist:linux:arm64` | AppImage for `aarch64-unknown-linux-gnu` |
+| Windows (all: EXE, MSI, MSIX, portable) | `npm run dist:win` / `npm run build` / `npm run tauri:win` | EXE, MSI, MSIX and portable ZIP |
+| Windows EXE setup | `npm run dist:exe` / `npm run tauri:exe` | `src-tauri/target/release/bundle/nsis/Snapleaf_<version>_x64-setup.exe` |
+| Windows MSI | `npm run dist:msi` / `npm run tauri:msi` | `src-tauri/target/release/bundle/msi/Snapleaf_<version>_x64_en-US.msi` |
+| Windows MSIX (Store) | `npm run dist:msix` / `npm run tauri:msix` | `src-tauri/target/msix/Snapleaf_<version>.0_x64.msix` |
+| Windows portable | `npm run dist:portable` / `npm run tauri:portable` | `src-tauri/target/release/bundle/portable/Snapleaf_<version>_x64-portable.zip` |
+| macOS | `npm run tauri:mac` | Tauri DMG in `src-tauri/target/universal-apple-darwin/release/bundle/dmg/` |
+| Linux | `npm run tauri:linux` | Tauri AppImage in `src-tauri/target/release/bundle/appimage/` |
+| Linux DEB | `npm run tauri:linux:deb` | Tauri DEB in `src-tauri/target/release/bundle/deb/` |
+| Linux RPM | `npm run tauri:linux:rpm` | Tauri RPM in `src-tauri/target/release/bundle/rpm/` |
+| Linux all | `npm run tauri:linux:all` | AppImage, DEB and RPM |
+| Linux ARM64 | `npm run tauri:linux:arm64` | AppImage for `aarch64-unknown-linux-gnu` |
 
-Tauri installs the required Rust crates on first build and downloads the NSIS toolchain and
-the offline WebView2 installer for Windows bundling. The Windows installer is per-machine
-(`C:\Program Files\Snapleaf`); it detects and removes a previous Electron Snapleaf
-installation without touching `%APPDATA%\Snapleaf`, installs WebView2 offline when missing,
-and stops a running Snapleaf process automatically. It supports silent installation with
-`/S`, `/silent`, `/quiet` or `/qn` (for example
-`Snapleaf_6.0.0_x64-setup.exe /S /UPDATE`) with no user prompts. Because the offline
-WebView2 installer is embedded, the setup is roughly 288 MB; the Snapleaf payload itself
-remains about 2.6 MB and already-installed WebView2 runtimes are reused.
+Tauri installs the required Rust crates on first build. Windows produces four formats:
 
-> **Running a local build:** a workspace can carry a Low mandatory-integrity label. A setup
-> run directly from `src-tauri\target\...` then inherits that label and NSIS can fail with
-> **“Error writing temporary file”** because it cannot write under `%TEMP%`. Run
-> `npm run installer:stage` and launch the copy it places in Downloads. That copy has the
-> normal Medium integrity label. This affects local builds only; a released download does
-> not carry the workspace label.
+- **EXE setup** — per-machine installer with offline WebView2 embedding, silent `/S`
+  support, automatic running-app close and legacy Electron cleanup. Any user can run it
+  without a certificate.
+- **MSI** — per-machine WiX installer with the same offline WebView2 setup and a stable
+  upgrade code. Any user can run it without a certificate.
+- **Portable ZIP** — extract and run `Snapleaf.exe`; no installation and no certificate.
+- **MSIX** — Microsoft Store package built with the Windows SDK `MakeAppx`. The
+  `dist:msix` output is unsigned for Partner Center upload (Store re-signs it during
+  certification). For local direct installation use `npm run msix:dev`, which creates and
+  trusts a matching development certificate, signs the package and installs it.
+
+The MSIX manifest, identity, assets and Store listing metadata live in `src-tauri/msix/`,
+`store/listing.json` and [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md). Before
+uploading, copy the three Product identity values from Partner Center into
+`src-tauri/msix/msix.config.json` (or the `SNAPLEAF_MSIX_*` environment overrides).
 
 GitHub Actions runs the same checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
-version consistency, typecheck, unit tests, Rust formatting, and the Windows NSIS
-build. A pushed `v*` tag attaches the setup to the GitHub release. The Windows job
-signs the app and installer when the optional `WINDOWS_CERTIFICATE_BASE64` and
-`WINDOWS_CERTIFICATE_PASSWORD` repository secrets are configured; without them it
-produces the same unsigned setup described below.
+version consistency, typecheck, unit tests, Rust formatting, and all Windows package
+formats. A pushed `v*` tag attaches the EXE, MSI, MSIX and portable ZIP to the GitHub
+release.
 
 Build on the matching operating system:
 
-- **macOS**: run `npm run dist:mac` on a Mac. The build is unsigned by default, so macOS
+- **macOS**: run `npm run tauri:mac` on a Mac. The build is unsigned by default, so macOS
   Gatekeeper warns on first launch.
-- **Linux**: run `npm run dist:linux` on Linux, or in a Linux container/CI. AppImage symlinks
-  cannot be created reliably from a Windows host. `dist:linux:arm64` also needs the
+- **Linux**: run `npm run tauri:linux` on Linux, or in a Linux container/CI. AppImage symlinks
+  cannot be created reliably from a Windows host. `tauri:linux:arm64` also needs the
   `aarch64-unknown-linux-gnu` Rust target and an AArch64 linker/sysroot (or build it on an
   ARM64 Linux host).
-- **Windows**: run `npm run dist:win` on Windows. The unpacked executable is at
-  `src-tauri/target/release/snapleaf.exe`.
+- **Windows**: run `npm run dist:win` to build all four formats. The unpacked executable
+  is at `src-tauri/target/release/snapleaf.exe`.
 
 If Start/search or taskbar pinning still shows the old Electron icon, remove a stale
 `Electron.lnk` or duplicate `Snapleaf.lnk` from `%APPDATA%\Microsoft\Windows\Start Menu\Programs`,
-then restart Explorer or sign out. The Tauri installer removes the old root shortcut and
-installs its own Start-menu shortcut with the `tools.snapleaf.app` AppUserModelID.
+then restart Explorer or sign out. The EXE setup removes the old Electron installation
+automatically; the Store MSIX uses the `Snapleaf.exe` execution alias and keeps the
+`tools.snapleaf.app` login item pointed at it.
 
-### Upgrading from the Electron build
+### Migrating from the Electron build
 
-Run the new `Snapleaf_<version>_x64-setup.exe`. It is per-machine, self-elevates through
-the standard UAC prompt, removes the previous Electron installation and its root Start-menu
-shortcut, and installs into `C:\Program Files\Snapleaf` without touching
-`%APPDATA%\Snapleaf`. The custom template keeps the downloaded setup launchable by the old
-Electron updater (which uses `CreateProcess` and cannot directly elevate an administrator
-manifest). This release is 6.0.0, higher than the final Electron build (5.0.0), so
-existing users receive it through the update card.
+Run the EXE setup (`Snapleaf_<version>_x64-setup.exe`) or MSI to upgrade from the old
+Electron desktop install; both preserve `%APPDATA%\Snapleaf` captures, recordings, settings,
+library, logs and update state. The Microsoft Store MSIX is a separate package: uninstall
+the old Electron/classic build before installing the Store package to avoid two entries.
+The app is 6.0.0, higher than the final Electron build (5.0.0). See
+[docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md) for identity setup, submission,
+developer/website metadata and migration notes.
 
-### Windows SmartScreen
+### Windows SmartScreen and local testing
 
-The installer is not code-signed yet, so Windows may show **Windows protected your PC**
-on a fresh download. That is SmartScreen reacting to an unsigned file with no download
-reputation — not a virus detection and not a Tauri error. Choose **More info → Run
-anyway** only for a setup you built or downloaded from this repository's release page,
-and compare its SHA-256 with the release notes. The old Electron installer was unsigned
-too; it could open without the prompt when it was run directly from a local build with
-no Mark-of-the-Web. See [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) for the certificate
-and cloud-signing options and for the verification commands.
+- **EXE setup, MSI and portable ZIP** are direct/downloadable formats and do not need a
+  certificate to install or run. Because they are currently unsigned, Windows SmartScreen
+  may show **Windows protected your PC** on a fresh download; choose **More info → Run
+  anyway** only for a build you trust and compare its SHA-256. The portable ZIP needs no
+  installation at all.
+- **Microsoft Store MSIX** packages are signed by Microsoft Store during certification.
+  The unsigned package from `npm run dist:msix` is for Store upload only; Windows App
+  Installer rejects it locally with `0x800B010A` / “Publisher: Unknown”. For local MSIX
+  testing run `npm run msix:dev`, which creates/trusts a matching development certificate,
+  signs the package and installs it. Never distribute a self-signed package publicly. See
+  [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) and
+  [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md) for details.
+- **Local EXE setup note:** if a workspace carries a Low mandatory-integrity label and
+  Windows reports `NSIS Error: Error writing temporary file` when running the setup from
+  `src-tauri\target`, run `npm run installer:stage` and launch the copy it places in
+  Downloads. This does not affect the MSI, portable ZIP, MSIX or released downloads.
 
 ## Read an executable
 
@@ -294,8 +312,9 @@ A newer version produces an update card plus a Windows notification with **Updat
 machine, Snapleaf downloads it with a progress bar, verifies the SHA-256, and runs the
 installer silently as an update (closing running Snapleaf processes and reopening it
 afterwards); a portable-only release is downloaded to your Downloads folder instead. Nothing
-is downloaded until you press the button. The first launch on a new version shows a
-one-time **What's New** card from the bundled changelog or the release feed. See
+is downloaded until you press the button. Microsoft Store MSIX builds skip this updater and
+show that updates are delivered by Microsoft Store. The first launch on a new version shows
+a one-time **What's New** card from the bundled changelog or the release feed. See
 [docs/UPDATE-FEED.md](docs/UPDATE-FEED.md) for the manifest format and publishing steps.
 
 ## Developer & references
@@ -347,7 +366,8 @@ resources/       Original app icon and the Windows OCR helper
 - In-app update download and install is implemented; signed delta updates are not,
   and no code-signing certificate is configured yet. See
   [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md).
-- The update feed has to list per-platform assets (or point directly at an installer) for
+- Microsoft Store MSIX builds handle updates through the Store and do not use the GitHub feed.
+- The optional standalone feed has to list per-platform assets (or point directly at a downloadable file) for
   the one-click install path; a plain release-page manifest still falls back to the browser.
 
 See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/ROADMAP.md).

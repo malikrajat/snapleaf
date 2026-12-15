@@ -30,8 +30,8 @@ retain their own licenses.
 | chrono / uuid / dirs | Time, IDs, paths | MIT / Apache-2.0 |
 | windows-registry (winreg) | PrintScreen setting and autostart | MIT |
 | Tesseract (optional) | OCR fallback on macOS/Linux | Apache-2.0 |
-| NSIS | Windows installer | zlib/libpng |
-| WiX (optional, Tauri MSI) | MSI packaging | MS-RL |
+| NSIS | Windows EXE setup packaging | zlib/libpng |
+| WiX Toolset | Windows MSI packaging | MS-RL |
 
 Windows OCR uses the operating system's `Windows.Media.Ocr` API, not a bundled third-party
 engine. Microsoft, Windows, and WebView2 are trademarks of Microsoft Corporation. Lightshot

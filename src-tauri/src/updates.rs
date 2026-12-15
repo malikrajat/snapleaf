@@ -590,7 +590,24 @@ impl UpdateService {
         }
     }
 
+    fn store_result() -> UpdateCheckResult {
+        UpdateCheckResult {
+            status: "store".into(),
+            current_version: APP_VERSION.into(),
+            checked_at: now_ms(),
+            platform: platform_name().into(),
+            update: None,
+            release: None,
+            install_asset: None,
+            download_asset: None,
+            error: None,
+        }
+    }
+
     pub fn status(&self) -> UpdateCheckResult {
+        if crate::package::is_packaged() {
+            return Self::store_result();
+        }
         let inner = self.inner.lock();
         if let Some(result) = &inner.last_result {
             return result.clone();
@@ -632,6 +649,9 @@ impl UpdateService {
     }
 
     fn perform_check(&self, app: &AppHandle, manual: bool) -> Result<UpdateCheckResult, String> {
+        if crate::package::is_packaged() {
+            return Ok(self.finish(app, Self::store_result()));
+        }
         let preferences = self.settings.updates();
         if !manual
             && !preferences
@@ -913,6 +933,12 @@ impl UpdateService {
     }
 
     pub fn install(&self, app: &AppHandle) -> UpdateProgress {
+        if crate::package::is_packaged() {
+            return self.fail_progress(
+                app,
+                "Snapleaf updates are delivered automatically by Microsoft Store.".into(),
+            );
+        }
         if self.is_busy() {
             return self.progress();
         }
@@ -938,6 +964,12 @@ impl UpdateService {
     }
 
     pub fn download(&self, app: &AppHandle) -> UpdateProgress {
+        if crate::package::is_packaged() {
+            return self.fail_progress(
+                app,
+                "Snapleaf updates are delivered automatically by Microsoft Store.".into(),
+            );
+        }
         if self.is_busy() {
             return self.progress();
         }
@@ -1568,9 +1600,10 @@ fn launch_installer(path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        // Run the per-machine NSIS setup silently, as an update, and restart
-        // Snapleaf afterwards. ShellExecute with the `runas` verb elevates in
-        // one step (CreateProcess cannot show UAC and fails with error 740).
+        // Standalone (non-Store) builds can still run a downloaded update
+        // setup silently and reopen Snapleaf afterwards. ShellExecute with the
+        // `runas` verb elevates in one step (CreateProcess cannot show UAC and
+        // fails with error 740). Store MSIX builds skip this path entirely.
         shell_execute_runas(path, "/S /UPDATE /R")
     }
     #[cfg(target_os = "macos")]

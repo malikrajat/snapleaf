@@ -13,6 +13,7 @@ mod live;
 mod logger;
 mod notify;
 mod ocr;
+mod package;
 mod paths;
 mod print;
 mod protocol;

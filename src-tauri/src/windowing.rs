@@ -535,7 +535,7 @@ pub fn hide_for_capture(app: &AppHandle) -> Vec<WebviewWindow> {
     if let Some(laser) = existing(app, "laser") {
         let _ = laser.emit("laser:event", serde_json::json!({ "type": "clear" }));
         let _ = laser.set_ignore_cursor_events(true);
-        let _ = laser.hide();
+        hide_window(&laser);
     }
     let mut hidden = Vec::new();
     for window in normal_windows(app) {

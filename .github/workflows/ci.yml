@@ -1,9 +1,9 @@
 name: CI
 
-# Snapleaf is Windows-first: the installer job runs on windows-latest, while
+# Snapleaf is Windows-first: the packaging job runs on windows-latest, while
 # the cheap checks run on Linux. A push to main or the current 6.x line builds
-# an installer and keeps it as a run artifact. A v* tag additionally publishes
-# the setup on the GitHub release page.
+# the Windows EXE setup, MSI, MSIX and portable ZIP and keeps them as a run
+# artifact. A v* tag additionally attaches every package to the GitHub release.
 on:
   push:
     branches:
@@ -64,15 +64,15 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
-  windows-installer:
-    name: Windows NSIS installer
+  windows-packages:
+    name: Windows EXE, MSI, MSIX and portable
     runs-on: windows-latest
     env:
-      # Optional Authenticode secrets. When the certificate is absent the same
-      # build runs unsigned, exactly as it does locally. Keep these in GitHub
-      # repository secrets, never in the repository.
-      WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
-      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      # Optional Partner Center product identity overrides. When unset the
+      # values from src-tauri/msix/msix.config.json are used for MSIX.
+      SNAPLEAF_MSIX_IDENTITY_NAME: ${{ secrets.SNAPLEAF_MSIX_IDENTITY_NAME }}
+      SNAPLEAF_MSIX_PUBLISHER: ${{ secrets.SNAPLEAF_MSIX_PUBLISHER }}
+      SNAPLEAF_MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.SNAPLEAF_MSIX_PUBLISHER_DISPLAY_NAME }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -100,82 +100,55 @@ jobs:
       - name: Check that every versioned file agrees
         run: npm run version:check
 
-      - name: Import the Authenticode certificate
-        if: env.WINDOWS_CERTIFICATE_BASE64 != ''
-        shell: pwsh
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'snapleaf.pfx'
-          [IO.File]::WriteAllBytes(
-            $pfx,
-            [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64)
-          )
-          $password = ConvertTo-SecureString `
-            $env:WINDOWS_CERTIFICATE_PASSWORD `
-            -AsPlainText `
-            -Force
-          $certificate = Import-PfxCertificate `
-            -FilePath $pfx `
-            -CertStoreLocation Cert:\CurrentUser\My `
-            -Password $password
-          Remove-Item $pfx -Force
-          "SNAPLEAF_CERT_THUMBPRINT=$($certificate.Thumbprint)" |
-            Out-File -FilePath $env:GITHUB_ENV -Append
-
-      # See docs/CODE-SIGNING.md. Without a certificate this remains the
-      # unsigned build; SmartScreen is expected for a fresh download.
-      - name: Build the unsigned NSIS installer
-        if: env.WINDOWS_CERTIFICATE_BASE64 == ''
+      # EXE (NSIS), MSI (WiX), MSIX (Store upload) and portable ZIP.
+      # The installers are unsigned for local/direct use; Microsoft Store
+      # re-signs the uploaded MSIX during certification.
+      - name: Build Windows packages
         run: npm run dist:win
 
-      - name: Build the signed NSIS installer
-        if: env.WINDOWS_CERTIFICATE_BASE64 != ''
+      - name: Verify Windows packages
         shell: pwsh
         run: |
-          $signing = @{
-            bundle = @{
-              windows = @{
-                certificateThumbprint = $env:SNAPLEAF_CERT_THUMBPRINT
-                digestAlgorithm = 'sha256'
-                timestampUrl = 'http://timestamp.digicert.com'
-                tsp = $true
-              }
-            }
-          } | ConvertTo-Json -Depth 8 -Compress
-          $env:TAURI_CONFIG = $signing
-          npm run dist:win
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify the Authenticode signatures
-        if: env.WINDOWS_CERTIFICATE_BASE64 != ''
-        shell: pwsh
-        run: |
-          $files = @(
-            'src-tauri\target\release\snapleaf.exe',
-            (Get-ChildItem 'src-tauri\target\release\bundle\nsis\*.exe' |
-              Select-Object -First 1).FullName
+          $patterns = @(
+            'src-tauri\target\release\bundle\nsis\*.exe',
+            'src-tauri\target\release\bundle\msi\*.msi',
+            'src-tauri\target\msix\*.msix',
+            'src-tauri\target\release\bundle\portable\*.zip'
           )
-          foreach ($file in $files) {
-            $signature = Get-AuthenticodeSignature $file
-            if ($signature.Status -ne 'Valid') {
-              throw "$file is not validly signed: $($signature.Status)"
+          foreach ($pattern in $patterns) {
+            $files = @(Get-ChildItem $pattern -ErrorAction SilentlyContinue)
+            if ($files.Count -eq 0) { throw "Expected artifact not found: $pattern" }
+            foreach ($file in $files) {
+              Write-Host "$($file.Name): $($file.Length) bytes"
             }
-            Write-Host "Valid signature: $file ($($signature.SignerCertificate.Subject))"
           }
+          $metadataPath = 'src-tauri\target\msix\msix-build.json'
+          if (-not (Test-Path $metadataPath)) {
+            throw "MSIX build metadata was not written: $metadataPath"
+          }
+          $metadata = Get-Content $metadataPath -Raw | ConvertFrom-Json
+          Write-Host "MSIX identity: $($metadata.identityName) / $($metadata.publisher) / $($metadata.packageVersion) / $($metadata.architecture)"
+          Write-Host "MSIX SHA-256: $($metadata.sha256)"
 
-      - name: Upload the installer
+      - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:
           name: snapleaf-windows-x64
-          path: src-tauri/target/release/bundle/nsis/*.exe
+          path: |
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/msix/*.msix
+            src-tauri/target/msix/msix-build.json
+            src-tauri/target/release/bundle/portable/*.zip
           if-no-files-found: error
           retention-days: 7
 
   release:
-    name: Publish the installer
+    name: Publish the Windows packages
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - verify
-      - windows-installer
+      - windows-packages
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -200,13 +173,13 @@ jobs:
             exit 1
           fi
 
-      - name: Download the installer
+      - name: Download Windows packages
         uses: actions/download-artifact@v4
         with:
           name: snapleaf-windows-x64
           path: installers
 
-      - name: Attach the installer to the release
+      - name: Attach the Windows packages to the release
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}

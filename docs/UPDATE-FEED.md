@@ -1,14 +1,14 @@
 # Update feed
 
-Snapleaf checks a JSON update feed when it starts. If the feed advertises a
-newer version, the app shows an update card on Home, Gallery, and Settings, and
-posts a notification. The card can:
+Microsoft Store MSIX builds do **not** use this feed; they detect package
+identity and show that Microsoft Store delivers updates automatically. This
+document describes the optional release feed used by standalone/non-packaged
+development builds for release notes and optional downloadable releases.
 
-- **download and install** the new build inside the app when the release carries a
-  setup for this computer;
-- **download a portable build** to the Downloads folder and reveal it when there is
-  no installer;
-- fall back to the release page when there is no file for this platform.
+Standalone Snapleaf builds can check a JSON feed when they start. If the feed
+advertises a newer version, the app shows an update card on Home, Gallery, and
+Settings, and posts a notification. The card can fall back to the release page
+when no installerable file exists for this platform.
 
 Nothing is downloaded until the user presses **Update now** or **Download**.
 
@@ -36,14 +36,6 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
   "notes": "Native Tauri 2 + Rust release with Windows Graphics Capture recording, preserved settings and library, and in-place Electron migration.",
   "publishedAt": "2026-12-15T10:00:00Z",
   "assets": [
-    {
-      "name": "Snapleaf_6.0.0_x64-setup.exe",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_x64-setup.exe",
-      "size": 301877068,
-      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      "platform": "windows",
-      "kind": "installer"
-    },
     {
       "name": "Snapleaf_6.0.0_universal.dmg",
       "url": "https://github.com/malikrajat/snapleaf/releases/download/v6.0.0/Snapleaf_6.0.0_universal.dmg",
@@ -112,19 +104,21 @@ Draft releases are ignored.
 - An installer is started only when it was written by Snapleaf to its own temp
   folder, so a tampered manifest cannot run an arbitrary file. Every attempt
   writes to a fresh name in that folder when the previous one still exists or
-  is locked by Windows, so a retry never tries to overwrite a running setup.
-- On Windows, Snapleaf elevates and starts the NSIS setup silently with
-  `/S /UPDATE /R`, waits two seconds, and closes so the installer can replace
-  the app and reopen it. The installer stops any running Snapleaf process
-  automatically, and the Windows setup embeds the offline WebView2 runtime so
-  installation never needs internet access. macOS opens the disk image; Linux
-  starts the AppImage or hands a `.deb`/`.rpm` to the desktop installer.
+  is locked by Windows, so a retry never tries to overwrite a running file.
+- On non-Store Windows builds, Snapleaf can start a downloaded update setup
+  silently, wait two seconds, and close so the setup can replace the app and
+  reopen it. macOS opens the disk image; Linux starts the AppImage or hands a
+  `.deb`/`.rpm` to the desktop installer.
+- Microsoft Store MSIX builds detect package identity and skip this updater
+  entirely; Settings reports that Snapleaf updates are delivered automatically
+  by Microsoft Store, and no GitHub feed request is made.
 - After the version changes, the first launch shows a **What's New** card built
-  from the feed or the bundled `CHANGELOG.md`.
+  from the feed or the bundled `CHANGELOG.md` (Store builds still read the
+  cached state or bundled changelog).
 
 ## Publishing a release
 
-1. Build the installers and portable files.
+1. Build the Store MSIX package and any portable files.
 2. Compute a SHA-256 for each file if you are also maintaining a hand-written
    manifest.
 3. Publish a GitHub release and attach the files. The default feed reads the

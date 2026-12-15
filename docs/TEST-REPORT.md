@@ -1,6 +1,6 @@
 # Test report
 
-Date: 2026-12-13
+Date: 2026-12-15
 Runtime: Tauri 2.11.6 + WebView2 (Windows 11), Rust 1.85+
 App version: 6.0.0
 
@@ -13,10 +13,12 @@ App version: 6.0.0
 | `npm test` | 10 files, 63 tests pass |
 | `cargo fmt --check` | pass |
 | `cargo check --release` | pass (no warnings) |
-| `npm run dist:win` | pass; `Snapleaf_6.0.0_x64-setup.exe` produced (~288 MB, offline WebView2 embedded, silent flags and auto-stop macro included) |
-| Debug Tauri E2E (`node scripts/e2e.mjs`) | pass |
+| `npm run dist:win` | pass; produced `Snapleaf_6.0.0_x64-setup.exe` (287.9 MB, offline WebView2), `Snapleaf_6.0.0_x64_en-US.msi` (285.3 MB, offline WebView2), `Snapleaf_6.0.0.0_x64.msix` (3.1 MB, MakeAppx validation passed) and `Snapleaf_6.0.0_x64-portable.zip` (2.9 MB) |
+| `npm run dist:msix` | pass; `Snapleaf_6.0.0.0_x64.msix` (~3.1 MB, 12 payload files, SHA-256 `b6ed114c78ed63f6c58967737208c4adeccbde4f94cc825a5356e3ad6e3e93de`) |
+| Rust unit tests (`cargo test --lib`) | 3 passed (package identity, update path collisions, update filename sanitisation) |
+| Debug Tauri E2E (`node scripts/e2e.mjs`) | pass (before MSIX packaging changes) |
 | Packaged release E2E (`node scripts/e2e-packaged.mjs`) | pass against the 6.0.0 release exe, including an old `snapleaf://` library record through the packaged protocol |
-| GitHub Actions CI | workflow added; installer/signing jobs not executed in this local session |
+| GitHub Actions CI | workflow updated to build/upload EXE, MSI, MSIX and portable ZIP on `windows-latest`; not executed in this local session |
 
 The E2E harness launches a real Tauri/WebView2 window with remote debugging and
 drives the production React routes. It covers:
@@ -41,14 +43,25 @@ by git).
 
 ## Manual checks still recommended before release
 
-- Stage the installer with `npm run installer:stage` before running it locally.
-  Running the setup directly from this low-integrity workspace can fail with
-  NSIS “Error writing temporary file” because the setup inherits a Low integrity
-  label and cannot write under `%TEMP%`.
-- Run the NSIS installer on a machine with the old Electron build and confirm:
-  Program Files app replacement, Start-menu/taskbar icon, preserved
-  `%APPDATA%\Snapleaf` data, one Add/Remove Programs entry, and working login
-  startup.
+- Copy the three Partner Center **Product identity** values into
+  `src-tauri/msix/msix.config.json` (or the `SNAPLEAF_MSIX_*` environment
+  variables) before building the Store submission package, then rebuild with
+  `npm run dist:msix` and confirm `msix-build.json` and AppxManifest.xml match.
+- Test local direct installs from `npm run dist:win` without a certificate:
+  run `Snapleaf_6.0.0_x64-setup.exe` (and silent `/S`), run the MSI or
+  `msiexec /i`, and extract/run the portable ZIP. Verify start menu/taskbar
+  entries, preserved `%APPDATA%\Snapleaf` data, login startup, tray, global
+  hotkeys, capture/editor/Gallery, recording, OCR and print.
+- Test local MSIX sideload with `npm run msix:dev` (creates/trusts a development
+  cert matching `Identity/Publisher`, signs and installs the MSIX, avoiding
+  `0x800B010A`); verify the Start tile and `Snapleaf.exe` execution alias, then
+  run the Windows App Certification Kit.
+- Complete the Partner Center restricted-capability justification for
+  `runFullTrust` and `unvirtualizedResources` from `store/listing.json`.
+- Upload real current-build 1366×768+ screenshots and finish the age-rating
+  questionnaire (all content categories negative → Everyone / 3+).
+- Confirm developer/creator, website, support and privacy-policy metadata in
+  the Store listing match `store/listing.json` and `docs/MICROSOFT-STORE.md`.
 - Test microphone speech, mute/unmute mid-recording, and a real second monitor
   at a different DPI.
 - Test Windows notifications and the tray menu with the packaged build.

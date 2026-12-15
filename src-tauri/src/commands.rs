@@ -277,7 +277,11 @@ fn apply_autostart(app: &AppHandle, settings: &SettingsStore) {
         let _ = hkcu.delete_value("Snapleaf");
         let value_name = "tools.snapleaf.app";
         if enabled {
-            if let Ok(exe) = std::env::current_exe() {
+            // An MSIX install path changes with every Store update; use the
+            // stable AppExecutionAlias when the app has package identity.
+            if let Some(exe) =
+                crate::package::stable_launch_path().or_else(|| std::env::current_exe().ok())
+            {
                 let command = format!("\"{}\" --hidden", exe.display());
                 let _ = hkcu.set_value(value_name, &command.as_str());
             }

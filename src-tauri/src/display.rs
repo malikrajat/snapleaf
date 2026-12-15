@@ -264,6 +264,30 @@ pub fn display_at(app: &tauri::AppHandle, point: (i32, i32)) -> DisplayInfo {
         .unwrap_or_else(|| primary_display(app))
 }
 
+/// Converts a physical virtual-desktop point to the DIP coordinate space used
+/// by window layout calculations, using a precomputed display list.
+pub fn dip_point(displays: &[DisplayInfo], point: (i32, i32)) -> (i32, i32) {
+    for display in displays {
+        let physical_x = (display.bounds.x as f64 * display.scale_factor).round() as i32;
+        let physical_y = (display.bounds.y as f64 * display.scale_factor).round() as i32;
+        let physical_width = (display.bounds.width as f64 * display.scale_factor).round() as i32;
+        let physical_height = (display.bounds.height as f64 * display.scale_factor).round() as i32;
+        if point.0 >= physical_x
+            && point.0 < physical_x + physical_width
+            && point.1 >= physical_y
+            && point.1 < physical_y + physical_height
+        {
+            return (
+                display.bounds.x
+                    + ((point.0 - physical_x) as f64 / display.scale_factor).round() as i32,
+                display.bounds.y
+                    + ((point.1 - physical_y) as f64 / display.scale_factor).round() as i32,
+            );
+        }
+    }
+    point
+}
+
 pub fn cursor_point(app: &tauri::AppHandle) -> (i32, i32) {
     #[cfg(target_os = "windows")]
     {
@@ -273,27 +297,7 @@ pub fn cursor_point(app: &tauri::AppHandle) -> (i32, i32) {
         if unsafe { GetCursorPos(&mut point) }.is_ok() {
             // GetCursorPos is physical; place it on a display and convert to DIP.
             let displays = all_displays(app);
-            for display in &displays {
-                let physical_x = (display.bounds.x as f64 * display.scale_factor).round() as i32;
-                let physical_y = (display.bounds.y as f64 * display.scale_factor).round() as i32;
-                let physical_width =
-                    (display.bounds.width as f64 * display.scale_factor).round() as i32;
-                let physical_height =
-                    (display.bounds.height as f64 * display.scale_factor).round() as i32;
-                if point.x >= physical_x
-                    && point.x < physical_x + physical_width
-                    && point.y >= physical_y
-                    && point.y < physical_y + physical_height
-                {
-                    return (
-                        display.bounds.x
-                            + ((point.x - physical_x) as f64 / display.scale_factor).round() as i32,
-                        display.bounds.y
-                            + ((point.y - physical_y) as f64 / display.scale_factor).round() as i32,
-                    );
-                }
-            }
-            return (point.x, point.y);
+            return dip_point(&displays, (point.x, point.y));
         }
         let _ = app;
         (0, 0)

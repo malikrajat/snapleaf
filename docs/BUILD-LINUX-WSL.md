@@ -35,14 +35,14 @@ cd ~/snapleaf
 npm ci
 npm run typecheck
 npm test
-npm run dist:linux
+npm run tauri:linux
 ```
 
 Artifacts are written under `src-tauri/target/release/bundle/`:
 
 - `appimage/Snapleaf_*.AppImage`
 - `deb/Snapleaf_*.deb`
-- `rpm/Snapleaf_*.rpm` (with `npm run dist:linux:rpm`)
+- `rpm/Snapleaf_*.rpm` (with `npm run tauri:linux:rpm`)
 
 ## Common issues
 
@@ -72,7 +72,7 @@ Build on macOS with Xcode command-line tools and Rust:
 
 ```bash
 npm ci
-npm run dist:mac
+npm run tauri:mac
 ```
 
 The app is unsigned unless a signing identity is configured. macOS screen recording and

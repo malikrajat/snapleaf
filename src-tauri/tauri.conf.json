@@ -38,7 +38,7 @@
     "category": "GraphicsAndDesign",
     "publisher": "Rajat Malik",
     "copyright": "Copyright © 2024-2026 Rajat Malik",
-    "homepage": "https://rajatmalik.dev/",
+    "homepage": "https://snapleaf.rajatmalik.dev/",
     "shortDescription": "Fast, local-first screenshot and screen recording studio.",
     "longDescription": "Snapleaf captures a region or full display, annotates it in place, records a region with live drawing and audio, extracts text offline, and keeps every capture local.",
     "icon": [
@@ -67,6 +67,10 @@
         "installerIcon": "icons/icon.ico",
         "startMenuFolder": "Snapleaf",
         "installerHooks": "../resources/installer.nsh"
+      },
+      "wix": {
+        "language": "en-US",
+        "upgradeCode": "9ecec429-ee67-5ff6-bfb3-96970efe7897"
       }
     },
     "macOS": {

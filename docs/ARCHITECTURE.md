@@ -127,42 +127,54 @@ is `snapleaf://localhost/...`. `protocol.rs` accepts both the path form
 serves only a basename inside `captures/` or `uploads/`. The renderer CSP allows the custom
 scheme in both forms.
 
-## Installer migration
+## Windows packaging
 
-`src-tauri/nsis/installer.nsi` is a patched copy of Tauri's NSIS template. The
-previous Electron updater launches the downloaded setup with `CreateProcess`,
-which cannot request elevation. The patched installer keeps an `asInvoker`
-manifest and relaunches itself through `ExecShell "runas"` when it is not
-administrator, so the same download works from the old updater and from the
-new Tauri updater. `resources/installer.nsh` stops a running Snapleaf process
-automatically (no close prompt), removes a legacy Electron install, removes its
-root Start-menu shortcut, writes the `tools.snapleaf.app` AppUserModelID, keeps
-an existing `tools.snapleaf.app` login item pointed at the new binary, and
-preserves `%APPDATA%\Snapleaf` unless the user explicitly checks “delete app
-data” in the uninstaller.
+`npm run dist:win` (`scripts/build-windows.ps1`) builds all Windows formats from
+one release executable:
 
-The installer is unattended-friendly: `/S` plus `/silent`, `/quiet` and `/qn`
-skip every page, and both install and uninstall kill running Snapleaf processes
-before touching files. `bundle.windows.webviewInstallMode` uses Tauri's
-`offlineInstaller` with `silent: true`, so the setup embeds Microsoft's offline
-WebView2 Evergreen installer and first-time installation needs no internet.
+- **EXE setup** — Tauri NSIS installer with silent `/S`, `/silent`, `/quiet`,
+  `/qn` switches, automatic running-app close, legacy Electron removal, offline
+  WebView2 embedding (`bundle.windows.webviewInstallMode = offlineInstaller`)
+  and the `resources/installer.nsh` hooks. Do not edit `src-tauri/nsis/installer.nsi`
+  away from Tauri's compatible template or the older Electron updater cannot
+  launch the setup.
+- **MSI** — Tauri WiX installer with fixed `upgradeCode`
+  `9ecec429-ee67-5ff6-bfb3-96970efe7897`, en-US language, offline WebView2
+  embedding and per-machine installation.
+- **Portable ZIP** — `scripts/build-portable.ps1` packages `Snapleaf.exe`, bundle
+  resources and a short README for running without install or certificate.
+- **MSIX** — `scripts/build-msix.ps1` stages `Snapleaf.exe`, resources and
+  `Assets/`, renders `src-tauri/msix/AppxManifest.xml.template` from
+  `msix.config.json` (or `SNAPLEAF_MSIX_*` overrides), and packs
+  `Snapleaf_<version>.0_<arch>.msix` with Windows SDK `MakeAppx`.
+
+The MSIX manifest declares the Store product identity and metadata,
+`runFullTrust`, `unvirtualizedResources` with AppData/HKCU write virtualization
+disabled so `%APPDATA%\Snapleaf`, the HKCU Run login item and Print Screen setting
+remain compatible with existing Windows installs, plus a stable `Snapleaf.exe`
+AppExecutionAlias. `store/listing.json` carries the Store listing, website,
+support, privacy, developer/creator and restricted-capability justification
+metadata. See [MICROSOFT-STORE.md](MICROSOFT-STORE.md).
+
+Packaged Microsoft Store builds detect package identity with
+`GetCurrentPackageFullName`, skip the GitHub update feed, show that Microsoft
+Store handles updates, and point login startup at the stable execution alias
+instead of the versioned WindowsApps install folder. The manifest uses the shared
+system WebView2 Evergreen Runtime. Standalone/portable/EXE/MSI builds can still
+use the optional feed described in [UPDATE-FEED.md](UPDATE-FEED.md).
 
 ## Update checks
 
-`updates.rs` fetches a JSON update feed on launch (or on demand), compares versions, and
-keeps the last result in `update-state.json` for six hours. The renderer subscribes to
-`updates:changed` and `updates:progress`; the card appears on Home, Gallery and Settings,
-never on the capture overlay.
+For standalone/non-packaged development builds, `updates.rs` can fetch a JSON
+update feed on launch (or on demand), compare versions, and keep the last
+result in `update-state.json` for six hours. The renderer subscribes to
+`updates:changed` and `updates:progress`; the card appears on Home, Gallery and
+Settings, never on the capture overlay.
 
-When a release carries a setup, **Update now** streams it to `%TEMP%\snapleaf-update` with
-progress, verifies the optional SHA-256, and launches it through ShellExecute with the
-`runas` verb and `/S /UPDATE /R` (so UAC elevates the per-machine installer, it runs
-silently, and Snapleaf reopens afterwards). Only HTTPS GitHub release hosts or the
-manifest's own origin are accepted, and only a file written to Snapleaf's own temp folder
-can run. Portable
-releases are revealed in Downloads, never executed. **Remind me later** stores a 24-hour
-reminder; **Skip this version** stores the version. After a version change, a one-time
-What's New card is built from the release feed or bundled `CHANGELOG.md`. See
+A packaged Microsoft Store MSIX build returns status `store`, makes no GitHub
+update request, and displays the Microsoft Store update message instead of a
+download card. After a version change, a one-time What's New card can still be
+built from the cached release feed or bundled `CHANGELOG.md`. See
 [UPDATE-FEED.md](UPDATE-FEED.md).
 
 ## Storage

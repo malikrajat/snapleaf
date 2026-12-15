@@ -87,7 +87,7 @@ recordings, search, reveal, and delete behavior.
 | Language selection | 54 locales | **Partial** | English UI today; language plumbing for community translations |
 | Launch at login | Not in UI | **Better** | Settings toggle |
 | Single instance | Done | **Done** | Second launch focuses the dashboard |
-| Auto-update | Vendor updater | **Better** | Tauri/Rust manifest check, update card + one notification per version, Remind me later / Skip this version; downloads the matching installer in-app with progress, verifies SHA-256, starts the per-machine NSIS setup through ShellExecute, and shows a one-time What's New card. Portable-only releases are downloaded, never run |
+| Auto-update | Vendor updater | **Better** | Microsoft Store MSIX builds detect package identity and show that Microsoft Store delivers updates automatically (no GitHub update request). Standalone builds can still check a JSON release feed, verify SHA-256 and show a one-time What's New card. |
 | Telemetry | Google Analytics | **Better** | None |
 | Browser extension/plugin | Legacy NPAPI | **Different** | Standalone only |
 | macOS/Linux | Lightshot has a Mac build | **Partial** | Tauri host builds on macOS/Linux; Windows recording is the only platform-specific feature disabled there |

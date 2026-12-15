@@ -20,7 +20,7 @@ const candidates = [
 const appExe = candidates.find((candidate) => fs.existsSync(candidate));
 if (!appExe) {
   throw new Error(
-    'No packaged Snapleaf executable found. Install the NSIS build or set SNAPLEAF_E2E_EXE.'
+    'No packaged Snapleaf executable found. Build the MSIX package or release executable, or set SNAPLEAF_E2E_EXE.'
   );
 }
 const dataDir = path.join(os.tmpdir(), 'snapleaf-e2e-packaged');

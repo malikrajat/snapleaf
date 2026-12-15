@@ -56,7 +56,8 @@ future paste feature is explicitly used.
 
 ## Hardening ideas
 
-- Sign the installer before public distribution.
+- Microsoft Store MSIX packages are re-signed by the Store; classic installers
+  should be Authenticode-signed before public distribution.
 - Keep the default HTTPS update feed; a manual proxy should terminate TLS itself.
 - Use the provided uninstaller's optional “delete app data” checkbox to remove
   `%APPDATA%\Snapleaf` when handing the machine to someone else.

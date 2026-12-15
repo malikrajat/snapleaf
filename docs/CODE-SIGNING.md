@@ -1,171 +1,164 @@
-# Code signing and Windows SmartScreen
+# Microsoft Store signing and Windows packaging
 
-Snapleaf's Windows binaries are currently **unsigned**. A fresh download can therefore
-show:
+Snapleaf builds four Windows formats: **EXE setup**, **MSI**, **portable ZIP**
+and **Microsoft Store MSIX**. `npm run dist:win` builds all four; individual
+commands are `dist:exe`, `dist:msi`, `dist:portable` and `dist:msix`.
 
-> Windows protected your PC
-> Microsoft Defender SmartScreen prevented an unrecognized app from starting.
+For direct testing without a certificate:
 
-That dialog is about the **Authenticode signature and download reputation**, not about
-Tauri and not about a virus scan. The same unsigned Electron build could open without it
-when it was built and launched locally: a locally built file has no Mark-of-the-Web, while
-a downloaded file does, and SmartScreen reputation is tied to the exact file hash.
+- **EXE setup** (`dist:exe`) — run the generated setup file; SmartScreen may
+  show a warning because it is unsigned, but no certificate is required.
+- **MSI** (`dist:msi`) — run the `.msi` or `msiexec /i`; no certificate is
+  required.
+- **Portable ZIP** (`dist:portable`) — extract and run `Snapleaf.exe`; no
+  installation and no certificate.
 
-## Installing the current unsigned build
+The **MSIX** Store submission package from `npm run dist:msix` is uploaded
+**unsigned**:
 
-Only do this for a setup you built yourself or downloaded from the official release page.
+- Microsoft Store re-signs accepted MSIX packages with a Microsoft certificate
+  during certification.
+- You do not need a code-signing certificate, PFX, HSM or cloud signer for
+  Store submission.
+- The Store signature replaces any local signature after approval.
 
-1. Click **More info**.
-2. Check the file name.
-3. Click **Run anyway**.
-4. Compare the SHA-256 with the release notes:
+See [MICROSOFT-STORE.md](MICROSOFT-STORE.md) for identity, listing metadata,
+capabilities justification, website and developer details. The rest of the
+package identity and local-sideload sections below apply to MSIX.
+
+## Package identity before signing
+
+`Identity/Name`, `Identity/Publisher` and `Properties/PublisherDisplayName`
+must match the reserved product's values in **Partner Center → Product
+management → Product identity**. They are configured in
+`src-tauri/msix/msix.config.json` or through:
+
+```text
+SNAPLEAF_MSIX_IDENTITY_NAME
+SNAPLEAF_MSIX_PUBLISHER
+SNAPLEAF_MSIX_PUBLISHER_DISPLAY_NAME
+```
+
+The package manifest also declares:
+
+- `runFullTrust` — required for the full-trust Win32 desktop host.
+- `unvirtualizedResources` — keeps `%APPDATA%\Snapleaf`, HKCU Run and the
+  Print Screen setting compatible with existing Windows installs. Paste the
+  justification from `store/listing.json` into the Store submission options.
+
+## Local sideload testing only
+
+The output of `npm run dist:msix` is unsigned for Store submission. To install
+a locally built MSIX outside the Store you need a development certificate whose
+subject matches `Identity/Publisher`, and its root must be trusted on the test
+machine. Otherwise Windows App Installer reports `0x800B010A` (“The root
+certificate and all immediate certificates of the signature in the app package
+must be verified”) or shows **Publisher: Unknown**.
+
+The easiest path is the development helper:
 
 ```powershell
-Get-FileHash .\Snapleaf_6.0.0_x64-setup.exe -Algorithm SHA256
+npm run msix:dev
 ```
 
-The UAC prompt still says **Unknown publisher** because there is no certificate. The
-publisher, copyright and product metadata in Add/Remove Programs are set correctly; they
-are not a substitute for a signature.
+It auto-elevates once, creates/reuses a certificate with the manifest publisher
+subject (`CN=Rajat Malik` by default), trusts the public certificate in
+`Cert:\LocalMachine\Root` and `Cert:\LocalMachine\TrustedPeople`, signs the
+MSIX with SignTool, removes any previous local package and installs it with
+`Add-AppxPackage`. Use `powershell -File scripts/dev-msix.ps1 -SkipBuild` to
+skip the Cargo build, or `-NoInstall` to sign only. See
+[MICROSOFT-STORE.md](MICROSOFT-STORE.md#local-testing-fix-0x800b010a--publisher-unknown).
 
-Do not disable SmartScreen globally and do not run `Set-MpPreference` changes to bypass
-the warning.
-
-## What each signing option changes
-
-| Option | What Windows shows | Notes |
-| --- | --- | --- |
-| Nothing (today) | Yellow shield, _Unknown publisher_, SmartScreen on a fresh download | The current unsigned build |
-| Self-signed certificate | _Unknown publisher_ on other machines | Only trusted where its root is installed. Useful for testing the pipeline, never for public downloads |
-| OV certificate | Blue shield with the verified publisher name | Reputation still starts at zero, so SmartScreen can interrupt early downloads. Private key must be on a FIPS 140-2 Level 2 token or cloud HSM |
-| EV certificate | Blue shield with the verified publisher name, generally no SmartScreen interruption | Microsoft grants instant reputation. More expensive and also token/HSM based |
-| Azure Trusted Signing | Blue shield with the verified publisher name | Microsoft's cloud signer, short-lived certificates, no hardware token. Identity verification is required |
-
-The certificate must be issued in the name users should see. Timestamp every signature:
-without a timestamp, installers stop validating when the certificate expires.
-
-## Wiring a local certificate
-
-Import the certificate and private key into the Windows certificate store, then read its
-SHA-1 thumbprint:
+Manual equivalent:
 
 ```powershell
-Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert |
-  Format-List Subject, Thumbprint, NotAfter
+# Create a development certificate whose subject matches the manifest publisher
+$certificate = New-SelfSignedCertificate `
+  -Type CodeSigningCert `
+  -Subject 'CN=Rajat Malik' `
+  -KeyUsage DigitalSignature `
+  -FriendlyName 'Snapleaf MSIX development' `
+  -CertStoreLocation Cert:\CurrentUser\My
+$certificate | Format-List Subject, Thumbprint, NotAfter
+
+# Build and sign the package for local testing
+$env:SNAPLEAF_MSIX_THUMBPRINT = $certificate.Thumbprint
+npm run dist:msix
+
+# Trust the certificate (administrator) then install
+Export-Certificate -Cert $certificate -FilePath .\snapleaf-dev.cer
+Import-Certificate -FilePath .\snapleaf-dev.cer -CertStoreLocation Cert:\LocalMachine\Root
+Import-Certificate -FilePath .\snapleaf-dev.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+Add-AppxPackage .\src-tauri\target\msix\Snapleaf_6.0.0.0_x64.msix
 ```
 
-Add the thumbprint to `src-tauri/tauri.conf.json`:
-
-```json
-"bundle": {
-  "windows": {
-    "certificateThumbprint": "AB12...9F",
-    "digestAlgorithm": "sha256",
-    "timestampUrl": "http://timestamp.digicert.com",
-    "tsp": true
-  }
-}
-```
-
-Then rebuild:
+The build script also accepts a PFX for local testing:
 
 ```powershell
-npm run dist:win
+$env:SNAPLEAF_MSIX_PFX = 'C:\path\to\certificate.pfx'
+$env:SNAPLEAF_MSIX_PFX_PASSWORD = 'password'
+npm run dist:msix
 ```
 
-Tauri signs the app binary and the NSIS setup. The custom NSIS template in
-`src-tauri/nsis/installer.nsi` is compatible with Tauri's signing step; do not disable it
-to work around a signing error.
-
-## Wiring a cloud signer
-
-Cloud signers perform their own timestamping. Tauri accepts a custom command and replaces
-`%1` with each binary it bundles:
-
-```json
-"bundle": {
-  "windows": {
-    "digestAlgorithm": "sha256",
-    "signCommand": {
-      "cmd": "trusted-signing-cli",
-      "args": [
-        "-e", "https://weu.codesigning.azure.net",
-        "-a", "<account>",
-        "-c", "<profile>",
-        "-d", "Snapleaf",
-        "%1"
-      ]
-    }
-  }
-}
-```
-
-Keep credentials in the environment (`AZURE_TENANT_ID`, `AZURE_CLIENT_ID`,
-`AZURE_CLIENT_SECRET`) or CI secrets, never in the repository. For a one-off CI run, Tauri
-merges a JSON overlay from `TAURI_CONFIG`:
-
-```powershell
-$env:TAURI_CONFIG = '{"bundle":{"windows":{"signCommand":"trusted-signing-cli ... %1"}}}'
-npm run dist:win
-```
+The PFX or certificate subject must match `Identity/Publisher` in the manifest.
+Do not commit certificates or passwords. Use a timestamp URL only for CA-issued
+certificates (`SNAPLEAF_MSIX_TIMESTAMP_URL`); local self-signed certificates do
+not need one.
 
 ## Signing in CI
 
-The Windows job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) reads two
-optional repository secrets:
+The Windows job in [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)
+builds all Windows packages: EXE (NSIS), MSI (WiX), MSIX and portable ZIP.
+Optional secrets supply Partner Center product identity for MSIX without
+committing values:
 
-- `WINDOWS_CERTIFICATE_BASE64` — a password-protected `.pfx` encoded as base64
-- `WINDOWS_CERTIFICATE_PASSWORD` — the `.pfx` password
+- `SNAPLEAF_MSIX_IDENTITY_NAME`
+- `SNAPLEAF_MSIX_PUBLISHER`
+- `SNAPLEAF_MSIX_PUBLISHER_DISPLAY_NAME`
 
-When the certificate secret is present, the job imports it into the runner's certificate
-store, merges `certificateThumbprint`, `digestAlgorithm`, `timestampUrl` and `tsp` into the
-Tauri build through `TAURI_CONFIG`, and then fails if either the app or the setup is not
-validly signed. When the secret is absent, the job builds the same unsigned installer as
-before; this is why forks and local builds keep working without a certificate.
+The job uploads the packages and `msix-build.json` as the
+`snapleaf-windows-x64` artifact. Microsoft Store performs MSIX signing after
+certification; no certificate secret is needed for Store submission. EXE/MSI
+outputs are currently unsigned and intended for direct testing; add an
+Authenticode certificate or cloud signCommand later if you want to distribute
+them outside the Store without SmartScreen warnings.
 
-A certificate that cannot be exported as a `.pfx` (an EV token or a cloud HSM) should use
-the `signCommand` route instead; keep its credentials in CI secrets and add the command
-through the same `TAURI_CONFIG` overlay. The CI job never stores certificate material in
-the repository.
-
-## Verifying a build before publishing
+## Verifying packages before uploading
 
 ```powershell
-Get-AuthenticodeSignature .\Snapleaf_6.0.0_x64-setup.exe |
-  Format-List Status, StatusMessage, SignerCertificate
+Get-Content .\src-tauri\target\msix\msix-build.json
+Get-FileHash .\src-tauri\target\msix\Snapleaf_6.0.0.0_x64.msix -Algorithm SHA256
+Get-FileHash .\src-tauri\target\release\bundle\nsis\Snapleaf_6.0.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\src-tauri\target\release\bundle\msi\*.msi -Algorithm SHA256
+Get-FileHash .\src-tauri\target\release\bundle\portable\*.zip -Algorithm SHA256
 
-signtool verify /pa /v .\Snapleaf_6.0.0_x64-setup.exe
-
-(Get-Item .\Snapleaf_6.0.0_x64-setup.exe).VersionInfo |
-  Format-List CompanyName, ProductName, FileVersion, LegalCopyright
+# Inspect manifest identity and package layout
+& "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe" `
+  unpack /p .\src-tauri\target\msix\Snapleaf_6.0.0.0_x64.msix `
+  /d .\src-tauri\target\msix\inspect /o
+Get-Content .\src-tauri\target\msix\inspect\AppxManifest.xml
 ```
 
-`Status` must be `Valid`; `NotSigned` or `HashMismatch` means the build must not be
-published. Check both `snapleaf.exe` and the NSIS setup: they are separate files and one
-being signed does not prove the other is.
+Confirm:
 
-## macOS and Linux
+- `Identity Name`, `Identity Publisher` and `PublisherDisplayName` match
+  Partner Center exactly (including case, spaces and punctuation).
+- `Version` uses four parts with revision `0` (for example `6.0.0.0`) and is
+  higher than any previously submitted Store package.
+- `Properties/DisplayName` is `Snapleaf`.
+- The package contains `Snapleaf.exe`, `Assets/`, `CHANGELOG.md`,
+  `ocr-windows.ps1`, `icon.png` and `icon.ico`.
+- The local build is unsigned (`signed: false` in `msix-build.json`) for Store
+  upload. That is expected.
 
-macOS builds are unsigned and not notarized; Gatekeeper will block a downloaded `.app`
-until the user allows it in **System Settings → Privacy & Security**. Removing the
-quarantine flag is only appropriate for a file whose checksum has been verified:
+## Standalone binaries outside the Store
 
-```bash
-shasum -a 256 ~/Downloads/Snapleaf_6.0.0_universal.dmg
-xattr -dr com.apple.quarantine /Applications/Snapleaf.app
-```
-
-Linux AppImage/DEB/RPM builds are not signed. Publish a SHA-256 for every artifact and let
-users verify it before installing.
-
-## Current release status
-
-The 6.0.0 setup is unsigned:
-
-```text
-Get-AuthenticodeSignature Snapleaf_6.0.0_x64-setup.exe
-Status: NotSigned
-```
-
-This is a known release limitation, not a Tauri defect. Until a certificate or cloud
-signing identity is configured, the SmartScreen warning will remain for new downloads.
+EXE, MSI and portable ZIP builds work without a certificate for local testing
+and direct installation; Windows may show a SmartScreen warning because they
+are unsigned. Before wide public distribution outside the Store, sign the EXE
+and MSI with a CA-issued or cloud code-signing certificate and publish their
+SHA-256. The portable ZIP itself is not Authenticode-signed; publish its
+checksum and consider signing `Snapleaf.exe` before zipping if needed.
+Self-signed certificates are for local testing only. macOS and Linux builds
+remain unsigned; publish their checksums and follow the platform's normal
+Gatekeeper/package-signing process.

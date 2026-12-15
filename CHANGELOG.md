@@ -20,8 +20,9 @@ full-page capture, GIF export, offline OCR, regional recording, hotkeys and
 in-app updates. The difference is what sits underneath: no bundled browser
 runtime, a much smaller install, less RAM and CPU use while capturing or idling
 in the tray, and a native Rust path for the heavy work. This release is
-intentionally numbered above the last Electron build (5.0.0) so existing
-installations receive it through the normal update feed.
+intentionally numbered above the last Electron build (5.0.0), continues the
+same `tools.snapleaf.app` identity and keeps existing `%APPDATA%\Snapleaf`
+libraries, recordings and settings compatible.
 
 ### Added
 
@@ -36,26 +37,41 @@ installations receive it through the normal update feed.
 - **Migration for existing libraries.** Old `snapleaf://capture/...` records
   are normalized on load, and both that host form and
   `http://snapleaf.localhost/capture/...` resolve in the packaged app.
-- **An update-safe installer path.** The NSIS setup detects the legacy
-  Electron uninstall key, preserves `%APPDATA%\Snapleaf`, and can be launched
-  by both the old Electron updater and the new in-app updater.
-- **A silent, unattended installer.** The Windows setup accepts `/S`,
-  `/silent`, `/quiet` and `/qn` for fully silent installs and uninstalls. It
-  stops any running Snapleaf process automatically instead of showing a
-  "close the app first" prompt, so Store validation, managed deployment and
-  scripted installs need no user interaction. In-app updates run the setup
-  silently as an update and reopen Snapleaf afterwards.
-- **Offline WebView2 runtime.** The Windows setup embeds Microsoft's offline
-  WebView2 Evergreen installer, so first-time installation works without an
-  internet connection and without downloading a bootstrapper.
+- **All Windows package formats.** `npm run dist:win` builds EXE setup (NSIS
+  with offline WebView2, silent `/S` support, automatic running-app close and
+  legacy Electron cleanup), MSI (WiX with stable upgrade code and offline
+  WebView2), portable ZIP (extract and run without installation or
+  certificate), and Microsoft Store MSIX. Individual commands are
+  `dist:exe`, `dist:msi`, `dist:portable` and `dist:msix`; EXE/MSI/portable
+  work locally without a certificate.
+- **Microsoft Store MSIX packaging.** `npm run dist:msix` builds a Store-ready
+  MSIX with a complete `AppxManifest.xml`, Store tile assets, `Snapleaf.exe`
+  execution alias, package identity metadata, full-trust/unvirtualized resource
+  declarations, package build report, and a Store listing configuration
+  (`store/listing.json` plus [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md)).
+  Store-installed builds detect package identity, skip the GitHub updater, show
+  Microsoft Store update status, and keep login startup pointed at the stable
+  execution alias.
+- **Migration for classic installs.** The EXE/MSI keep the
+  `tools.snapleaf.app` identity and existing `%APPDATA%\Snapleaf` tree
+  compatible, remove legacy Electron installs, migrate legacy
+  `snapleaf://capture/...` library records, and keep the publisher, author,
+  website and support metadata in all packages and the Store listing.
 - **A release pipeline and version check.** GitHub Actions checks every versioned
-  file, typechecks, runs the unit tests and Rust formatting, builds the Windows
-  NSIS setup, and attaches it to the GitHub release for a `v*` tag.
-  `npm run version:check` keeps `package.json`, both lock files, Cargo, Tauri
-  and the release docs on the same number.
-- **A code-signing runbook.** [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md)
-  explains the current SmartScreen warning, certificate and cloud-signing
-  options, Tauri wiring, and the commands that verify a signed setup.
+  file, typechecks, runs the unit tests and Rust formatting, builds all Windows
+  packages (EXE, MSI, MSIX and portable ZIP), and attaches them to the GitHub
+  release for a `v*` tag. `npm run version:check` keeps `package.json`, both lock
+  files, Cargo, Tauri and the release docs on the same number.
+- **A Store signing and submission runbook.**
+  [docs/CODE-SIGNING.md](docs/CODE-SIGNING.md) and
+  [docs/MICROSOFT-STORE.md](docs/MICROSOFT-STORE.md) explain that Microsoft
+  Store re-signs MSIX uploads during certification, how local sideload signing
+  works, and how the Partner Center identity, listing metadata and restricted
+  capability justifications are configured.
+- **One-command local MSIX testing.** `npm run msix:dev` creates/reuses a
+  development code-signing certificate matching the manifest Publisher, trusts
+  its root, signs the MSIX with SignTool and installs it with Add-AppxPackage,
+  fixing the `0x800B010A` / “Publisher: Unknown” blocker before Store upload.
 
 ### Changed
 
@@ -67,18 +83,27 @@ installations receive it through the normal update feed.
 - The Windows recorder writes MP4. The Settings **WebM** option records MP4 in
   this build and the dock reports the actual container; the old MediaRecorder
   path is gone.
-- The installer is per-machine in `C:\Program Files\Snapleaf`, keeps the
-  `tools.snapleaf.app` AppUserModelID, update feed and `%APPDATA%\Snapleaf`
-  tree, and removes the previous Electron installation.
-- Login startup keeps the existing `tools.snapleaf.app` Run value instead of
-  creating a second entry.
-- Packaging and platform commands now call `tauri build`; the Electron Vite
+- Windows distribution now offers direct EXE setup, MSI and portable ZIP
+  installs for local testing/sharing alongside the full-trust Microsoft Store
+  MSIX. All formats keep the `tools.snapleaf.app` identity, publisher
+  `Rajat Malik`, app website and `%APPDATA%\Snapleaf` data layout.
+- Login startup keeps the existing `tools.snapleaf.app` Run value and, in the
+  packaged MSIX build, points it at the stable `Snapleaf.exe` AppExecutionAlias.
+- `npm run dist:win` builds all four formats; `dist:msix` emits
+  `Snapleaf_<version>.0_x64.msix` in `src-tauri/target/msix/` and the direct
+  formats emit under `src-tauri/target/release/bundle/`. The Electron Vite
   config and `src/main` / `src/preload` trees are removed.
 - The renderer keeps the same routes and look, including the Home dashboard,
   capture overlay, editor, Gallery, Settings and live-annotation surfaces.
 
 ### Fixed
 
+- **Laser pointer no longer traps the desktop.** Input hook callbacks hand
+  events to a worker thread instead of blocking Windows' low-level hook, a
+  physical-key watchdog releases the overlay if a key-up event is missed, the
+  transparent laser window stays click-through and is explicitly hidden on
+  release, and the laser canvas paints immediately on key-down/move so the red
+  line is visible without blocking control.
 - **Capture overlays never linger.** Confirm and cancel reset every overlay,
   stale decode callbacks cannot re-show a finished session, and native-shown
   windows hide reliably on Windows, so an old capture overlay no longer stays
@@ -95,25 +120,19 @@ installations receive it through the normal update feed.
   AAC track instead of dropping the audio stream.
 - **Tray and windows follow the app.** Left-click tray behavior, tooltip
   status, theme changes, and capture hide/restore now use the native host.
-- **Updates keep working behind proxies.** GitHub requests send a User-Agent,
-  the configured proxy is respected, the downloaded setup is verified when a
-  checksum is supplied, and the app exits cleanly after handing it off.
-- **Update retries never overwrite a locked setup.** Each download in
-  `%TEMP%\snapleaf-update` takes the first free file name (for example
-  `Snapleaf-6.0.0-Setup (2).exe`) and waits out short Windows sharing locks, so
-  a still-running or antivirus-scanned previous installer no longer fails with
-  `EBUSY` / os error 32.
-- **No duplicate startup entry.** The installer updates the legacy Run value
-  instead of adding a second `Snapleaf` entry.
+- **Standalone update checks keep working behind proxies.** GitHub requests
+  send a User-Agent, respect the configured proxy, verify a supplied SHA-256
+  and never overwrite a locked downloaded update file. Store MSIX builds skip
+  that path and show that Microsoft Store handles updates.
+- **No duplicate startup entry.** Startup uses the existing
+  `tools.snapleaf.app` Run value instead of adding a second `Snapleaf` entry,
+  and packaged builds target the stable execution alias.
 
 ### Performance and footprint
 
-- **Lightweight app, offline-first setup.** The Snapleaf payload itself is
-  about 2.6 MB instead of a bundled Electron/Chromium runtime. The Windows
-  setup carries Microsoft's offline WebView2 Evergreen installer so it works
-  without internet and skips WebView2 when the machine already has it; the
-  installed app and tray footprint stay lean because WebView2 is a shared
-  system runtime rather than an Electron stack inside Snapleaf.
+- **Lightweight MSIX package.** The Store package is about 3.1 MB instead of a
+  bundled Electron/Chromium runtime and uses the shared system WebView2
+  runtime, so the installed app and tray footprint stay lean.
 - **Lower memory use.** There is no Electron main process or bundled browser
   stack. The UI renders in the shared system WebView2 process, while capture,
   image encoding, OCR, recording, printing and updates stay in native Rust
@@ -130,10 +149,9 @@ installations receive it through the normal update feed.
   Node or a bundled Chromium runtime. Recording, GIF, full-page capture,
   device-enumeration and live-annotation UI remain lazy renderer chunks, so only
   the code needed for the current action loads.
-- **Smaller, safer updates.** Nothing downloads until you press **Update now** or
-  **Download**; the installer is fetched with progress, verified against its
-  SHA-256 when supplied, and retried under a fresh file name if Windows still
-  holds the previous setup.
+- **Store-managed updates.** MSIX builds detect package identity, skip the
+  GitHub update feed, show Microsoft Store update status, and make no update
+  network request; the Store delivers and signs updates automatically.
 
 ### Security
 
@@ -153,15 +171,23 @@ installations receive it through the normal update feed.
 
 - 6.0.0 is a major release; captures, recordings, settings, hotkeys, gallery
   metadata, update state and the update feed are preserved.
-- The installer self-elevates for the per-machine upgrade. The old Electron
-  updater can still start the downloaded setup (asInvoker manifest + UAC
-  relaunch). Running Snapleaf is closed automatically before files are copied.
-- The Windows setup now bundles Microsoft's offline WebView2 Evergreen
-  installer, so the setup is about 288 MB instead of about 2.6 MB; installing
-  no longer needs internet access, and existing WebView2 installations are
-  reused. The Snapleaf application payload itself stays about 2.6 MB.
-- WebView2's per-profile UI cache (live-annotation toolbar offsets and recent
-  color lists) starts fresh; app data is untouched.
+- For Microsoft Store submission, copy the three Partner Center Product identity
+  values (`Identity/Name`, `Identity/Publisher`, `PublisherDisplayName`) into
+  `src-tauri/msix/msix.config.json` or the `SNAPLEAF_MSIX_*` environment
+  variables before building the submission package. Microsoft Store re-signs
+  the uploaded MSIX during certification. The EXE setup, MSI and portable ZIP
+  are available for direct local testing without a certificate; SmartScreen may
+  warn because they are unsigned.
+- Classic Electron/desktop installs can upgrade with the EXE setup or MSI. The
+  Store MSIX is a separate package; uninstall the old build before installing
+  it to avoid duplicate entries. `%APPDATA%\Snapleaf` captures, recordings,
+  settings, library and update state are preserved, and the MSIX manifest
+  disables AppData/HKCU virtualization so Windows features and the user keep
+  seeing the same data.
+- The MSIX uses the shared system WebView2 Evergreen Runtime (included with
+  Windows 11 and delivered by Windows Update on Windows 10). WebView2's
+  per-profile UI cache (live-annotation toolbar offsets and recent color lists)
+  starts fresh; app data is untouched.
 
 ## [5.0.0] - 2026-12-10
 

@@ -176,6 +176,7 @@ export type UpdateStatus =
   | 'skipped'
   | 'reminded'
   | 'disabled'
+  | 'store'
   | 'error';
 export type UpdateDismissKind = 'later' | 'skip';
 
