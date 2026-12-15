@@ -110,7 +110,9 @@ Draft releases are ignored.
   check, but never as a pop-up. A failure does not replace an update card that is
   already showing.
 - An installer is started only when it was written by Snapleaf to its own temp
-  folder, so a tampered manifest cannot run an arbitrary file.
+  folder, so a tampered manifest cannot run an arbitrary file. Every attempt
+  writes to a fresh name in that folder when the previous one still exists or
+  is locked by Windows, so a retry never tries to overwrite a running setup.
 - On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
   installer can replace the app. macOS opens the disk image; Linux starts the
   AppImage or hands a `.deb`/`.rpm` to the desktop installer.

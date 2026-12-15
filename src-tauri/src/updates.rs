@@ -1045,11 +1045,12 @@ impl UpdateService {
         };
         let _ = fs::create_dir_all(&target_dir);
         let name = sanitize_file_name(&asset.name);
-        let target = if install {
-            target_dir.join(&name)
-        } else {
-            unique_path(&target_dir, &name)
-        };
+        // Always take a free path. A previous update attempt can leave its
+        // installer running (or briefly scanned by antivirus), and Windows
+        // locks that executable against being overwritten. Reusing the same
+        // `Snapleaf-x.y.z-Setup.exe` name then fails to open with a sharing
+        // violation, so retries get their own copy instead.
+        let target = unique_path(&target_dir, &name);
         self.set_progress(
             app,
             UpdateProgress {
@@ -1081,9 +1082,16 @@ impl UpdateService {
             );
         }
         let total = response.content_length().unwrap_or(asset.size.unwrap_or(0));
-        let mut file = match fs::File::create(&target) {
+        let mut file = match create_update_file(&target) {
             Ok(file) => file,
-            Err(error) => return self.fail_progress(app, error.to_string()),
+            Err(error) => {
+                let message = if is_sharing_violation(&error) {
+                    "Windows is still using a previous update installer. Close any open Snapleaf setup window and try again.".into()
+                } else {
+                    format!("Could not save the update to {}: {error}", target.display())
+                };
+                return self.fail_progress(app, message);
+            }
         };
         let mut received = 0u64;
         let mut last_report = 0u64;
@@ -1111,6 +1119,8 @@ impl UpdateService {
                 Ok(0) => break,
                 Ok(count) => {
                     if let Err(error) = file.write_all(&buffer[..count]) {
+                        drop(file);
+                        let _ = fs::remove_file(&target);
                         return self.fail_progress(app, error.to_string());
                     }
                     received += count as u64;
@@ -1138,7 +1148,11 @@ impl UpdateService {
                         );
                     }
                 }
-                Err(error) => return self.fail_progress(app, error.to_string()),
+                Err(error) => {
+                    drop(file);
+                    let _ = fs::remove_file(&target);
+                    return self.fail_progress(app, error.to_string());
+                }
             }
         }
         drop(file);
@@ -1174,7 +1188,10 @@ impl UpdateService {
                     let _ = fs::remove_file(&target);
                     return self.fail_progress(app, "The downloaded installer did not match the release checksum, so it was not run.".into());
                 }
-                Err(error) => return self.fail_progress(app, error),
+                Err(error) => {
+                    let _ = fs::remove_file(&target);
+                    return self.fail_progress(app, error);
+                }
             }
         }
         if !install {
@@ -1443,6 +1460,34 @@ fn sanitize_file_name(value: &str) -> String {
     }
 }
 
+/// Creates the download file, waiting briefly if Windows reports a transient
+/// sharing or lock violation (often an antivirus scanner holding the file).
+fn create_update_file(path: &Path) -> std::io::Result<fs::File> {
+    let mut attempt = 0;
+    loop {
+        match fs::File::create(path) {
+            Ok(file) => return Ok(file),
+            Err(error) if attempt < 5 && is_sharing_violation(&error) => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(120 * attempt));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn is_sharing_violation(error: &std::io::Error) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        matches!(error.raw_os_error(), Some(32) | Some(33))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = error;
+        false
+    }
+}
+
 fn unique_path(directory: &Path, name: &str) -> PathBuf {
     let first = directory.join(name);
     if !first.exists() {
@@ -1510,5 +1555,40 @@ fn launch_installer(path: &Path) -> Result<(), String> {
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
         }
         open::that(path).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installer_path_skips_existing_files() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("snapleaf-updates-test-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir)
+            .unwrap_or_else(|error| panic!("could not create {}: {error}", dir.display()));
+        let first = dir.join("Snapleaf-6.0.0-Setup.exe");
+        fs::write(&first, b"old").unwrap();
+
+        let next = unique_path(&dir, "Snapleaf-6.0.0-Setup.exe");
+        assert_eq!(next, dir.join("Snapleaf-6.0.0-Setup (2).exe"));
+        assert_ne!(next, first);
+
+        fs::write(&next, b"new").unwrap();
+        let third = unique_path(&dir, "Snapleaf-6.0.0-Setup.exe");
+        assert_eq!(third, dir.join("Snapleaf-6.0.0-Setup (3).exe"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitized_names_cannot_escape_the_update_folder() {
+        assert_eq!(sanitize_file_name("..\\..\\evil.exe"), "evil.exe");
+        assert_eq!(
+            sanitize_file_name("C:\\Temp\\Snapleaf Setup.exe"),
+            "Snapleaf Setup.exe"
+        );
     }
 }

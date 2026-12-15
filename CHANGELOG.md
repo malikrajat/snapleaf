@@ -5,11 +5,22 @@ All notable changes to Snapleaf are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [6.0.0] - 2026-12-13
+## [6.0.0] - 2026-12-15
 
-Snapleaf 6 is the Tauri release. The React UI, routes, visual design and
-`%APPDATA%\Snapleaf` data stay the same; the Electron 45 runtime is gone. The
-version is intentionally above the last Electron build (5.0.0) so existing
+**Snapleaf 6 is a native rebuild of the app you already use: same interface and
+workflow, now lighter, faster and quieter in the background.** The React UI,
+routes, visual design and `%APPDATA%\Snapleaf` data are unchanged, but Electron
+45, bundled Chromium and Node are gone. Snapleaf now runs on **Tauri 2 + system
+WebView2 + Rust**, with screen capture, recording, OCR, hotkeys, live
+annotation, tray, printing and updates handled by a native host.
+
+Everything from Snapleaf 5 comes along — the Home dashboard, inline capture
+overlay, studio editor, Gallery, Settings, live annotation and presenter tools,
+full-page capture, GIF export, offline OCR, regional recording, hotkeys and
+in-app updates. The difference is what sits underneath: no bundled browser
+runtime, a much smaller install, less RAM and CPU use while capturing or idling
+in the tray, and a native Rust path for the heavy work. This release is
+intentionally numbered above the last Electron build (5.0.0) so existing
 installations receive it through the normal update feed.
 
 ### Added
@@ -18,6 +29,7 @@ installations receive it through the normal update feed.
   loopback and Media Foundation now produce H.264/AAC MP4 directly, with
   microphone/system-audio mixing, 48 kHz stereo resampling, pause/resume,
   live level and byte telemetry, and GIF export from the finished recording.
+  No browser MediaRecorder, no round trip through the UI process.
 - **Native host services.** Screen capture, live annotation and laser,
   global hotkeys, the Print Screen takeover, tray, notifications, clipboard,
   print, OCR and updates now run in Rust instead of Electron's main process.
@@ -40,6 +52,9 @@ installations receive it through the normal update feed.
 
 - Desktop host: Electron 45 / Chromium / Node → **Tauri 2 + system WebView2 +
   Rust**.
+- **The whole 5.0 feature set is preserved** — live annotation, presenter
+  tools, full-page capture, GIF downloads, offline OCR, regional recording,
+  the editor and local Gallery all work on the new native host.
 - The Windows recorder writes MP4. The Settings **WebM** option records MP4 in
   this build and the dock reports the actual container; the old MediaRecorder
   path is gone.
@@ -55,6 +70,10 @@ installations receive it through the normal update feed.
 
 ### Fixed
 
+- **Capture overlays never linger.** Confirm and cancel reset every overlay,
+  stale decode callbacks cannot re-show a finished session, and native-shown
+  windows hide reliably on Windows, so an old capture overlay no longer stays
+  stuck or reappears over the desktop.
 - **Home comes back.** Closing Home to the tray and reopening it, or launching
   Snapleaf a second time, now unminimizes/shows the existing window or
   recreates Home instead of leaving an invisible background process.
@@ -70,19 +89,39 @@ installations receive it through the normal update feed.
 - **Updates keep working behind proxies.** GitHub requests send a User-Agent,
   the configured proxy is respected, the downloaded setup is verified when a
   checksum is supplied, and the app exits cleanly after handing it off.
+- **Update retries never overwrite a locked setup.** Each download in
+  `%TEMP%\snapleaf-update` takes the first free file name (for example
+  `Snapleaf-6.0.0-Setup (2).exe`) and waits out short Windows sharing locks, so
+  a still-running or antivirus-scanned previous installer no longer fails with
+  `EBUSY` / os error 32.
 - **No duplicate startup entry.** The installer updates the legacy Run value
   instead of adding a second `Snapleaf` entry.
 
-### Performance
+### Performance and footprint
 
-- Capture, image encoding, OCR and recording leave the WebView process and run
-  in the Rust host.
-- Recording is encoded natively on its own capture/audio/encoder path, so the
-  overlay and editor stay responsive while a recording runs.
-- Recording, GIF, full-page capture and device-enumeration UI remain lazy
-  renderer chunks; only the code needed for the current action loads.
-- The NSIS payload is about 2.6 MB (WebView2 is installed separately when the
-  machine does not already have it), replacing the Electron runtime bundle.
+- **Lightweight install.** The NSIS setup is about 2.6 MB instead of shipping a
+  full Electron/Chromium runtime; WebView2 is already part of Windows 10/11 and
+  is only installed separately when missing. Less disk space, less to update.
+- **Lower memory use.** There is no Electron main process or bundled browser
+  stack. The UI renders in the shared system WebView2 process, while capture,
+  image encoding, OCR, recording, printing and updates stay in native Rust
+  memory instead of crossing Node IPC.
+- **Lower CPU use at idle.** Tray, hotkeys, windows and timers run in an
+  event-driven native host with no Node event loop. Overlays are hidden/released
+  after a capture, live-annotation animations stop when idle, and only visible
+  effects schedule frames, so Snapleaf sits quietly in the tray.
+- **Faster, more responsive capture and recording.** Capture, encoding, OCR and
+  recording leave the WebView process and run in the Rust host. The Windows
+  recorder encodes natively on its own capture/audio/encoder path, keeping the
+  overlay and editor responsive while a recording runs.
+- **Starts lighter, loads only what you use.** Snapleaf starts without booting
+  Node or a bundled Chromium runtime. Recording, GIF, full-page capture,
+  device-enumeration and live-annotation UI remain lazy renderer chunks, so only
+  the code needed for the current action loads.
+- **Smaller, safer updates.** Nothing downloads until you press **Update now** or
+  **Download**; the installer is fetched with progress, verified against its
+  SHA-256 when supplied, and retried under a fresh file name if Windows still
+  holds the previous setup.
 
 ### Security
 
