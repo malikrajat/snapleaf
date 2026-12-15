@@ -318,6 +318,9 @@ export function OverlayPage() {
     const off = api.capture.onInit((value) => {
       if (alive) setInit(value);
     });
+    const offReset = api.capture.onReset(() => {
+      if (alive) setInit(null);
+    });
     api.capture
       .getOverlayInit()
       .then((value) => {
@@ -330,6 +333,7 @@ export function OverlayPage() {
     return () => {
       alive = false;
       off();
+      offReset();
     };
   }, []);
 

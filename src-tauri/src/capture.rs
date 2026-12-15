@@ -295,7 +295,7 @@ impl CaptureService {
                 continue;
             }
             if active {
-                let _ = window.hide();
+                crate::windowing::hide_window(window);
             } else {
                 let _ = window.show();
             }
@@ -479,9 +479,26 @@ impl CaptureService {
                 continue;
             }
             let app = app.clone();
+            let session_id = session_id.clone();
             std::thread::spawn(move || {
                 let _ = receiver.recv_timeout(Duration::from_millis(2500));
-                if let Some(window) = app.get_webview_window(&label) {
+                // The user may have confirmed or cancelled while this overlay
+                // was still decoding. Never re-show a window from a finished
+                // session; hold the lock so teardown cannot race the show.
+                let Some(service) = app.try_state::<Arc<CaptureService>>() else {
+                    return;
+                };
+                let Some(window) = app.get_webview_window(&label) else {
+                    return;
+                };
+                let inner = service.inner.lock();
+                let still_active = inner
+                    .session
+                    .as_ref()
+                    .map(|session| session.id == session_id)
+                    .unwrap_or(false)
+                    && inner.pending_inits.contains_key(&label);
+                if still_active {
                     crate::windowing::show_inactive(&window);
                 }
             });
@@ -563,39 +580,57 @@ impl CaptureService {
         label: &str,
         payload: OverlayConfirm,
     ) -> Result<(), String> {
-        let (display, hidden) = {
+        let prepared = {
             let inner = self.inner.lock();
-            let Some(session) = inner.session.as_ref() else {
-                return Err("Capture session has expired".into());
-            };
-            if session.id != payload.session_id {
-                return Err(format!(
-                    "Capture session has expired (window {label}, got {}, active {})",
-                    payload.session_id, session.id
-                ));
+            if let Some(session) = inner.session.as_ref() {
+                if session.id != payload.session_id {
+                    Err((
+                        true,
+                        format!(
+                            "Capture session has expired (window {label}, got {}, active {})",
+                            payload.session_id, session.id
+                        ),
+                    ))
+                } else {
+                    let label_matches = inner
+                        .pending_inits
+                        .get(label)
+                        .map(|init| init.display.id == payload.display_id)
+                        .unwrap_or(false);
+                    let display_matches = inner
+                        .pending_inits
+                        .values()
+                        .any(|init| init.display.id == payload.display_id);
+                    if !label_matches && !display_matches {
+                        Err((
+                            false,
+                            format!(
+                                "Capture window mismatch (window {label}, payload display {}, pending: {:?})",
+                                payload.display_id,
+                                inner.pending_inits.keys().collect::<Vec<_>>()
+                            ),
+                        ))
+                    } else if let Some(display) = session.displays.get(&payload.display_id).cloned()
+                    {
+                        Ok((display, session.hidden.clone()))
+                    } else {
+                        Err((false, "Unknown display".to_string()))
+                    }
+                }
+            } else {
+                Err((true, "Capture session has expired".to_string()))
             }
-            let label_matches = inner
-                .pending_inits
-                .get(label)
-                .map(|init| init.display.id == payload.display_id)
-                .unwrap_or(false);
-            let display_matches = inner
-                .pending_inits
-                .values()
-                .any(|init| init.display.id == payload.display_id);
-            if !label_matches && !display_matches {
-                return Err(format!(
-                    "Capture window mismatch (window {label}, payload display {}, pending: {:?})",
-                    payload.display_id,
-                    inner.pending_inits.keys().collect::<Vec<_>>()
-                ));
+        };
+        let (display, hidden) = match prepared {
+            Ok(value) => value,
+            Err((stale, error)) => {
+                if stale {
+                    // A stale overlay must never trap the desktop. Reset every
+                    // overlay window so the user is back to normal.
+                    self.cancel_session(app);
+                }
+                return Err(error);
             }
-            let display = session
-                .displays
-                .get(&payload.display_id)
-                .cloned()
-                .ok_or_else(|| "Unknown display".to_string())?;
-            (display, session.hidden.clone())
         };
         let result = self.process_capture(
             app,
@@ -606,39 +641,32 @@ impl CaptureService {
             "region",
             app.get_webview_window(label),
         );
-        self.finish_session(app, &hidden);
+        self.end_session(app, &hidden);
         result
     }
 
-    pub fn cancel(&self, app: &AppHandle, label: Option<&str>) {
-        if let Some(label) = label {
-            if !self.inner.lock().pending_inits.contains_key(label) {
-                return;
-            }
-        }
+    pub fn cancel(&self, app: &AppHandle, _label: Option<&str>) {
+        // Any overlay (even one from an already-finished session) closing must
+        // tear down the whole capture and bring every monitor back to normal.
         self.cancel_session(app);
     }
 
     fn cancel_session(&self, app: &AppHandle) {
-        self.stop_auto_scroll();
         let hidden = {
             let mut inner = self.inner.lock();
-            let Some(session) = inner.session.take() else {
-                return;
-            };
+            let hidden = inner
+                .session
+                .take()
+                .map(|session| session.hidden)
+                .unwrap_or_default();
             inner.pending_inits.clear();
             inner.ready.clear();
-            session.hidden
+            hidden
         };
-        crate::windowing::hide_overlays(app);
-        crate::windowing::restore_after_capture(&hidden);
-        if self.inner.lock().prewarm_pending {
-            self.prewarm(app);
-        }
-        self.schedule_overlay_release(app.clone());
+        self.end_session(app, &hidden);
     }
 
-    fn finish_session(&self, app: &AppHandle, hidden: &[WebviewWindow]) {
+    fn end_session(&self, app: &AppHandle, hidden: &[WebviewWindow]) {
         self.stop_auto_scroll();
         {
             let mut inner = self.inner.lock();
@@ -646,6 +674,7 @@ impl CaptureService {
             inner.pending_inits.clear();
             inner.ready.clear();
         }
+        emit_to_overlays(app, "capture:overlay-reset", json!({}));
         crate::windowing::hide_overlays(app);
         crate::windowing::restore_after_capture(hidden);
         if self.inner.lock().prewarm_pending {

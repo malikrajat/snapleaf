@@ -375,6 +375,26 @@ pub fn focus_window(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 
+/// Hide a window even when it was shown through a native Win32 call.
+///
+/// [`show_inactive`] uses `SetWindowPos(SWP_SHOWWINDOW)` so an inactive overlay
+/// does not steal focus. That bypasses tao's cached visibility flag, which
+/// turns a later `window.hide()` into a no-op and leaves the overlay stuck on
+/// screen. Issue a native `ShowWindow(SW_HIDE)` as well so both paths agree.
+pub fn hide_window(window: &WebviewWindow) {
+    let _ = window.hide();
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
+        if let Ok(handle) = window.hwnd() {
+            unsafe {
+                let _ = ShowWindow(HWND(handle.0), SW_HIDE);
+            }
+        }
+    }
+}
+
 pub fn show_annotate_pause(
     app: &AppHandle,
     display_id: Option<i64>,
@@ -548,7 +568,7 @@ pub fn hide_overlays(app: &AppHandle) {
     for window in app.webview_windows().into_values() {
         if window.label().starts_with("overlay-") {
             let _ = window.set_ignore_cursor_events(false);
-            let _ = window.hide();
+            hide_window(&window);
         }
     }
 }

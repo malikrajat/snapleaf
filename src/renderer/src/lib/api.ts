@@ -113,6 +113,7 @@ export const api: SnapleafApi = {
     startFullscreen: (action: CaptureAction) => invoke('capture_start_fullscreen', { action }),
     getOverlayInit: () => invoke<OverlayInit | null>('capture_get_overlay_init'),
     onInit: (callback) => subscribe('capture:overlay-push', callback),
+    onReset: (callback) => subscribe('capture:overlay-reset', () => callback()),
     selectDisplay: (displayId: number, fullscreen = true) =>
       invoke('capture_select_display', { displayId, fullscreen }),
     onSelectDisplay: (callback: (target: OverlayDisplayTarget) => void) =>
