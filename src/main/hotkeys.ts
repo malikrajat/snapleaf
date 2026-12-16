@@ -21,6 +21,108 @@ const LABELS: Record<HotkeyId, string> = {
   annotate: 'Live annotation'
 };
 
+const MODIFIER_TOKENS = new Set([
+  'command',
+  'cmd',
+  'control',
+  'ctrl',
+  'commandorcontrol',
+  'cmdorctrl',
+  'alt',
+  'option',
+  'altgr',
+  'shift',
+  'super',
+  'meta'
+]);
+
+const NAMED_KEYS = new Set([
+  'plus',
+  'space',
+  'spacebar',
+  'tab',
+  'capslock',
+  'numlock',
+  'scrolllock',
+  'backspace',
+  'delete',
+  'del',
+  'insert',
+  'ins',
+  'return',
+  'enter',
+  'up',
+  'down',
+  'left',
+  'right',
+  'home',
+  'end',
+  'pageup',
+  'pagedown',
+  'escape',
+  'esc',
+  'volumeup',
+  'volumedown',
+  'volumemute',
+  'medianexttrack',
+  'mediaprevioustrack',
+  'mediastop',
+  'mediaplaypause',
+  'printscreen',
+  'prtsc',
+  'snapshot',
+  'num0',
+  'num1',
+  'num2',
+  'num3',
+  'num4',
+  'num5',
+  'num6',
+  'num7',
+  'num8',
+  'num9',
+  'numdec',
+  'numadd',
+  'numsub',
+  'nummult',
+  'numdiv',
+  'numlock'
+]);
+
+function normalizeAcceleratorForDuplicateCheck(accelerator: string): string {
+  return accelerator.toLowerCase().replace(/\s+/g, '');
+}
+
+function isKnownKeyToken(token: string): boolean {
+  if (token.length === 1) return true;
+  const lower = token.toLowerCase();
+  if (NAMED_KEYS.has(lower)) return true;
+  if (/^f([1-9]|1[0-9]|2[0-4])$/.test(lower)) return true;
+  return false;
+}
+
+/**
+ * Returns a friendly validation message before Electron tries to register an
+ * accelerator. Structural mistakes are common while typing a shortcut and are
+ * otherwise reported as a generic "already used" error.
+ */
+function validateAccelerator(accelerator: string): string | null {
+  const parts = accelerator
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return 'Choose a shortcut';
+  let keyCount = 0;
+  for (const part of parts) {
+    if (MODIFIER_TOKENS.has(part.toLowerCase())) continue;
+    keyCount += 1;
+    if (!isKnownKeyToken(part)) return `Unsupported key: ${part}`;
+  }
+  if (keyCount === 0) return 'Choose a key for this shortcut';
+  if (keyCount > 1) return 'This shortcut has more than one key';
+  return null;
+}
+
 export class HotkeyManager {
   private statuses: HotkeyStatus[] = [];
   private suspended = false;
@@ -51,8 +153,20 @@ export class HotkeyManager {
         statuses.push({ id, accelerator: accel, enabled: true, registered: false, error: 'Choose a shortcut' });
         continue;
       }
+      const validationError = validateAccelerator(accel);
+      if (validationError) {
+        statuses.push({
+          id,
+          accelerator: accel,
+          enabled: true,
+          registered: false,
+          error: validationError
+        });
+        continue;
+      }
+      const usedKey = normalizeAcceleratorForDuplicateCheck(accel);
       if (isBarePrintScreen(accel) && context.systemOwnsPrintScreen) {
-        used.set(accel.toLowerCase(), id);
+        used.set(usedKey, id);
         statuses.push({
           id,
           accelerator: accel,
@@ -64,7 +178,7 @@ export class HotkeyManager {
         });
         continue;
       }
-      const other = used.get(accel.toLowerCase());
+      const other = used.get(usedKey);
       if (other) {
         statuses.push({
           id,
@@ -78,7 +192,7 @@ export class HotkeyManager {
       try {
         const registered = globalShortcut.register(accel, this.actions[id]);
         if (registered) {
-          used.set(accel.toLowerCase(), id);
+          used.set(usedKey, id);
           statuses.push({ id, accelerator: accel, enabled: true, registered: true });
         } else {
           statuses.push({
@@ -90,7 +204,14 @@ export class HotkeyManager {
           });
         }
       } catch (error) {
-        statuses.push({ id, accelerator: accel, enabled: true, registered: false, error: String(error) });
+        const message = error instanceof Error ? error.message : String(error);
+        statuses.push({
+          id,
+          accelerator: accel,
+          enabled: true,
+          registered: false,
+          error: `This shortcut could not be registered: ${message}`
+        });
       }
     }
 

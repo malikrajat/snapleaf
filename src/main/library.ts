@@ -4,6 +4,7 @@ import {
   copyFileSync,
   existsSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   unlinkSync,
@@ -25,9 +26,18 @@ function randomId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 }
 
+function canonicalPath(value: string): string {
+  try {
+    return realpathSync(value);
+  } catch {
+    return resolve(value);
+  }
+}
+
 function isInside(parent: string, child: string): boolean {
-  const root = resolve(parent) + sep;
-  return resolve(child).startsWith(root);
+  const root = canonicalPath(parent);
+  const target = canonicalPath(child);
+  return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
 export class Library extends EventEmitter {

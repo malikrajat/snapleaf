@@ -411,6 +411,8 @@ export interface SnapleafApi {
     startFullscreen(action: CaptureAction): Promise<void>;
     getOverlayInit(): Promise<OverlayInit | null>;
     onInit(callback: (init: OverlayInit | null) => void): () => void;
+    /** Fired on every overlay when any monitor ends or cancels the session. */
+    onReset(callback: () => void): () => void;
     selectDisplay(displayId: number, fullscreen?: boolean): Promise<void>;
     onSelectDisplay(callback: (target: OverlayDisplayTarget) => void): () => void;
     overlayReady(): void;
@@ -587,6 +589,7 @@ export const IPC = {
   captureOverlayInit: 'capture:overlay-init',
   captureOverlayReady: 'capture:overlay-ready',
   captureOverlayPush: 'capture:overlay-push',
+  captureOverlayReset: 'capture:overlay-reset',
   captureSelectDisplay: 'capture:select-display',
   captureOverlaySelect: 'capture:overlay-select',
   captureConfirm: 'capture:confirm',

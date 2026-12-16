@@ -23,11 +23,10 @@ interface Config {
 const DEFAULT_CONFIG: Config = { color: '#ff3b30', width: 4, fadeMs: 1500 };
 
 /**
- * Transparent laser canvas. While the activation chord is held the native window
- * is not click-through, so it claims every mouse event over the desktop. Stroke
- * points come from the global input hook in the main process, which keeps drawing
- * reliable even if the focused app captures the mouse or Chromium drops pointer
- * events; this layer only owns the transparent rendering surface.
+ * Transparent laser canvas. The native window stays click-through, and stroke
+ * points come from the global input hook in the main process, so the overlay
+ * never blocks desktop input. This layer only owns the transparent rendering
+ * surface; the window is shown while the chord is held and hidden on release.
  */
 export function LaserPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -89,13 +88,16 @@ export function LaserPage() {
         while (expired < stroke.samples.length && stroke.samples[expired].t < cutoff) expired += 1;
         if (expired) stroke.samples.splice(0, expired);
       }
-      strokes = strokes.filter((stroke) => stroke.active || stroke.samples.length > 1);
+      strokes = strokes.filter((stroke) => stroke.active || stroke.samples.length > 0);
 
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = config.color;
+      ctx.fillStyle = config.color;
       ctx.lineWidth = config.width;
+      const softEdge = Math.max(1, Math.min(config.fadeMs * 0.25, 300));
       for (const stroke of strokes) {
+        if (!stroke.samples.length) continue;
         for (let index = 1; index < stroke.samples.length; index += 1) {
           const from = stroke.samples[index - 1];
           const to = stroke.samples[index];
@@ -103,26 +105,40 @@ export function LaserPage() {
           // fadeMs after it was drawn, so the oldest part disappears first. Only
           // the last moments of a sample's life dim, so it does not pop out.
           const remaining = config.fadeMs - (now - to.t);
-          const softEdge = Math.min(config.fadeMs * 0.25, 300);
           ctx.globalAlpha = Math.max(0, Math.min(1, remaining / softEdge));
           ctx.beginPath();
           ctx.moveTo(from.x, from.y);
           ctx.lineTo(to.x, to.y);
           ctx.stroke();
         }
+        // Draw a dot for a single sample (initial press or stationary pointer)
+        // so the laser is visible even before the first movement segment.
+        if (stroke.samples.length === 1) {
+          const sample = stroke.samples[0];
+          const remaining = config.fadeMs - (now - sample.t);
+          ctx.globalAlpha = Math.max(0, Math.min(1, remaining / softEdge));
+          ctx.beginPath();
+          ctx.arc(sample.x, sample.y, Math.max(1.5, config.width / 2), 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.globalAlpha = 1;
 
-      // Keep repainting only while there is a visible line. A stroke with no
-      // samples paints nothing, so a stationary cursor does not keep the
-      // animation loop alive; the next stroke event wakes it again.
-      if (strokes.some((stroke) => stroke.samples.length > 1)) {
+      // Keep repainting while any visible stroke or fading dot remains.
+      if (strokes.some((stroke) => stroke.samples.length > 0)) {
         frame = window.requestAnimationFrame(paint);
       }
     };
 
     const wake = () => {
-      if (!frame) frame = window.requestAnimationFrame(paint);
+      // Paint synchronously on every event as well as scheduling the fade
+      // animation. Native window shows can be delayed relative to rAF, so
+      // synchronous painting guarantees a visible laser immediately.
+      if (frame) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      paint(performance.now());
     };
 
     const stopStroke = () => {
@@ -131,9 +147,9 @@ export function LaserPage() {
       wake();
     };
 
-    // Claim every default mouse behavior while the overlay owns the pointer.
-    // Stroke coordinates arrive from the global mouse hook in the main process,
-    // so drawing never depends on this window receiving pointer events.
+    // Suppress default mouse/selection behavior if the canvas ever receives an
+    // event. The native window is click-through, and stroke coordinates arrive
+    // from the global mouse hook in the main process.
     const swallow = (event: Event) => event.preventDefault();
     const onWheel = (event: WheelEvent) => event.preventDefault();
     const onResize = () => wake();
@@ -156,7 +172,7 @@ export function LaserPage() {
         case 'move':
           if (current) {
             const last = current.samples[current.samples.length - 1];
-            if (last.x !== event.x || last.y !== event.y) {
+            if (!last || last.x !== event.x || last.y !== event.y) {
               current.samples.push({ x: event.x, y: event.y, t: performance.now() });
               wake();
             }

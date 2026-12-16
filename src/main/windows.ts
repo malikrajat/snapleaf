@@ -92,7 +92,7 @@ export class WindowManager {
   private home: BrowserWindow | null = null;
   private settings: BrowserWindow | null = null;
   private gallery: BrowserWindow | null = null;
-  private editors = new Map<number, BrowserWindow>();
+  private editors = new Map<string, BrowserWindow>();
   private overlays = new Map<number, BrowserWindow>();
   private overlayKeys = new Map<number, string>();
   private overlayFailure: (() => void) | null = null;
@@ -217,6 +217,13 @@ export class WindowManager {
 
 
   showEditor(captureId: string): BrowserWindow {
+    const existing = this.editors.get(captureId);
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore();
+      existing.show();
+      existing.focus();
+      return existing;
+    }
     const area = screen.getPrimaryDisplay().workAreaSize;
     const width = Math.min(1380, Math.max(900, Math.round(area.width * 0.86)));
     const height = Math.min(940, Math.max(640, Math.round(area.height * 0.88)));
@@ -227,8 +234,10 @@ export class WindowManager {
       minHeight: 580,
       center: true
     }, 'normal');
-    this.editors.set(win.id, win);
-    win.on('closed', () => this.editors.delete(win.id));
+    this.editors.set(captureId, win);
+    win.on('closed', () => {
+      if (this.editors.get(captureId) === win) this.editors.delete(captureId);
+    });
     return win;
   }
 
@@ -303,7 +312,10 @@ export class WindowManager {
   hideOverlays(): void {
     for (const win of this.overlays.values()) {
       if (win.isDestroyed()) continue;
+      // Send both the legacy push-null reset and the explicit reset event so
+      // an overlay from an old session cannot keep stale UI or handlers.
       win.webContents.send(IPC.captureOverlayPush, null);
+      win.webContents.send(IPC.captureOverlayReset, {});
       // A recording leaves overlays click-through; reset before the window is
       // reused for the next screenshot.
       win.setIgnoreMouseEvents(false);
@@ -320,11 +332,11 @@ export class WindowManager {
     this.overlayKeys.clear();
   }
 
-  hideForCapture(): BrowserWindow[] {
+  async hideForCapture(): Promise<BrowserWindow[]> {
     const visible: BrowserWindow[] = [];
     // The laser layer is not part of allWindows(): it must not be restored after
-    // a capture. But if it is armed it sits above everything and claims input,
-    // so hide it explicitly before any capture overlay is shown.
+    // a capture. It is still click-through and explicitly hidden so it can
+    // never sit above the capture overlay.
     if (this.laser && !this.laser.isDestroyed()) {
       this.laser.webContents.send(IPC.laserEvent, { type: 'clear' });
       this.laser.setIgnoreMouseEvents(true);
@@ -336,6 +348,18 @@ export class WindowManager {
         visible.push(win);
         win.hide();
       }
+    }
+    // Wait until Windows actually stops compositing the hidden windows; a fixed
+    // delay alone can leave a ghost of Snapleaf in the screenshot on slow systems.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      if (visible.every((win) => win.isDestroyed() || !win.isVisible())) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    }
+    const stillVisible = visible.filter((win) => !win.isDestroyed() && win.isVisible());
+    if (stillVisible.length) {
+      log.warn('Some Snapleaf windows were still visible before capture', {
+        count: stillVisible.length
+      });
     }
     return visible;
   }
@@ -517,9 +541,9 @@ export class WindowManager {
   }
 
   /**
-   * The laser window is a transparent layer over every display. It starts
-   * click-through; the laser service turns pass-through off while its chord is
-   * held so the layer claims mouse input instead of the app underneath. It is
+   * The laser window is a transparent layer over every display. It is always
+   * click-through: stroke points come from the global input hook, so the window
+   * never needs to claim the pointer or block the desktop underneath. It is
    * deliberately not in allWindows(): capture hides and restores that list, and
    * the laser must never be shown again by a capture restore.
    */
@@ -569,7 +593,7 @@ export class WindowManager {
     return this.laser && !this.laser.isDestroyed() ? this.laser : null;
   }
 
-  /** Toggle whether the laser layer receives mouse input or passes it through. */
+  /** Keep the laser layer click-through; retained for explicit safety resets. */
   setLaserInputCaptured(captured: boolean): void {
     const win = this.getLaser();
     if (win) win.setIgnoreMouseEvents(!captured);

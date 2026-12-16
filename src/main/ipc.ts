@@ -158,6 +158,7 @@ export function registerIpc(deps: IpcDependencies): void {
       `captures folder: ${info.captures}`,
       `logs folder: ${info.logs}`,
       `log file: ${log.file()}`,
+      'support email: contact@rajatmalik.dev',
       '',
       'hotkeys:',
       ...(hotkeys.length

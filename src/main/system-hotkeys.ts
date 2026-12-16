@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { release } from 'node:os';
 import type { Settings } from '../shared/settings';
 import { usesBarePrintScreen } from '../shared/settings';
 import { appPaths } from './paths';
@@ -26,16 +25,6 @@ const REGISTRY_PATH = 'HKCU\\Control Panel\\Keyboard';
 const REGISTRY_VALUE = 'PrintScreenKeyForSnippingEnabled';
 const REGISTRY_ARGS = ['/v', REGISTRY_VALUE];
 
-/**
- * Windows 11 build 22621.1928 and later open Snipping Tool on Print Screen by
- * default, even when the per-user registry value has never been written.
- */
-function snippingToolOwnsPrintScreenByDefault(): boolean {
-  if (process.platform !== 'win32') return false;
-  const [, , build = '0'] = release().split('.');
-  return Number.parseInt(build, 10) >= 22621;
-}
-
 export function readPrintScreenPreference(): PrintScreenPreference {
   if (process.platform !== 'win32') return 'unset';
   try {
@@ -48,8 +37,8 @@ export function readPrintScreenPreference(): PrintScreenPreference {
     if (!match) return 'unset';
     return Number.parseInt(match[1], 16) === 0 ? 'classic' : 'snipping';
   } catch {
-    // A missing value (or an unavailable reg.exe) means Windows owns the
-    // default behavior; the caller decides what that means for its build.
+    // A missing value (or an unavailable reg.exe) is treated as Windows-owned
+    // so Print Screen takeover still works on Windows 11 defaults.
     return 'unset';
   }
 }
@@ -142,8 +131,10 @@ export class SystemHotkeyManager {
     let changed = false;
 
     if (takeover) {
-      const windowsOwnsIt =
-        current === 'snipping' || (current === 'unset' && snippingToolOwnsPrintScreenByDefault());
+      // A missing value is treated as Snipping Tool ownership (matching 6.x):
+      // Windows 11 uses that default and writing the classic value removes any
+      // ambiguity on older builds too.
+      const windowsOwnsIt = current === 'snipping' || current === 'unset';
       if (windowsOwnsIt) {
         if (!state) writeTakeoverState({ original: current });
         changed = writePrintScreenPreference('classic');
@@ -161,9 +152,7 @@ export class SystemHotkeyManager {
     }
 
     const effective = readPrintScreenPreference();
-    const systemOwnsPrintScreen =
-      effective === 'snipping' ||
-      (effective === 'unset' && snippingToolOwnsPrintScreenByDefault());
+    const systemOwnsPrintScreen = effective === 'snipping' || effective === 'unset';
 
     return { supported: true, systemOwnsPrintScreen, takeover, changed };
   }
