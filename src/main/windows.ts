@@ -8,6 +8,19 @@ function overlayKey(display: DisplayInfo): string {
   return `${x},${y},${width},${height},${display.scaleFactor}`;
 }
 
+/**
+ * Chromium's native Windows occlusion tracker treats an interactive topmost
+ * window as fully opaque and suspends painting of Chromium apps underneath it
+ * (videos freeze, animations stop). A layered window with alpha below 255 is
+ * excluded from that calculation, so keep the live-annotation layer at
+ * 254/255: visually unchanged, but the screen underneath keeps running.
+ */
+function markOverlayNonOccluding(win: BrowserWindow): void {
+  if (process.platform === 'win32' && !win.isDestroyed()) {
+    win.setOpacity(254 / 255);
+  }
+}
+
 const PRELOAD = join(__dirname, '../preload/index.js');
 const RENDERER_HTML = join(__dirname, '../renderer/index.html');
 const DEV_URL = process.env['ELECTRON_RENDERER_URL'];
@@ -622,6 +635,7 @@ export class WindowManager {
       ) {
         reusable.setBounds(bounds);
       }
+      markOverlayNonOccluding(reusable);
       return reusable;
     }
     const win = this.create('/annotate', {
@@ -646,6 +660,7 @@ export class WindowManager {
     }, 'overlay', false);
     win.setBounds(bounds);
     win.setIgnoreMouseEvents(true, { forward: true });
+    markOverlayNonOccluding(win);
     this.annotates.set(displayId, win);
     win.on('closed', () => {
       if (this.annotates.get(displayId) === win) this.annotates.delete(displayId);
