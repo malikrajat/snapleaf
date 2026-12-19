@@ -10,7 +10,7 @@ import {
   rmSync,
   statSync
 } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import type {
   ReleaseNotesInfo,
@@ -338,7 +338,10 @@ export class UpdateService {
     let response: Response;
     try {
       response = await net.fetch(feedUrl, {
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': updateUserAgent()
+        },
         signal: controller.signal,
         cache: 'no-store'
       });
@@ -544,9 +547,9 @@ export class UpdateService {
     const targetDir = install
       ? join(app.getPath('temp'), UPDATE_FOLDER)
       : app.getPath('downloads');
-    const target = install
-      ? join(targetDir, sanitizeFileName(asset.name))
-      : uniquePath(targetDir, sanitizeFileName(asset.name));
+    // Never overwrite an existing (possibly still-locked) installer or download.
+    // Each retry gets a fresh name such as `Snapleaf-6.0.0-Setup (2).exe`.
+    const target = uniquePath(targetDir, sanitizeFileName(asset.name));
 
     this.setProgress({
       state: 'downloading',
@@ -618,7 +621,11 @@ export class UpdateService {
         error instanceof Error && error.message
           ? error.message
           : 'The update could not be downloaded. Open the release page instead.';
-      log.warn('Update download failed', { message });
+      log.warn('Update download failed', {
+        message,
+        asset: asset.name,
+        install
+      });
       return this.failProgress(message);
     } finally {
       if (generation === this.downloadGeneration) this.downloadController = null;
@@ -630,7 +637,10 @@ export class UpdateService {
     this.downloadController = controller;
 
     const response = await net.fetch(asset.url, {
-      headers: { Accept: 'application/octet-stream' },
+      headers: {
+        Accept: 'application/octet-stream',
+        'User-Agent': updateUserAgent()
+      },
       signal: controller.signal,
       cache: 'no-store'
     });
@@ -648,7 +658,21 @@ export class UpdateService {
       Number(response.headers.get('content-length') ?? 0) || asset.size || 0;
     mkdirSync(dirname(target), { recursive: true });
 
-    const handle = await open(target, 'w');
+    let handle: FileHandle;
+    try {
+      handle = await openDownloadFile(target);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      log.warn('Could not open the update download file', { target, error: detail });
+      if (isSharingViolation(error)) {
+        throw new Error(
+          process.platform === 'win32'
+            ? 'Windows is still using a previous update installer. Close any open Snapleaf setup window and try again.'
+            : 'A previous update file is still in use. Close any open Snapleaf setup window and try again.'
+        );
+      }
+      throw error;
+    }
     const reader = response.body.getReader();
     let received = 0;
     this.lastProgressAt = 0;
@@ -833,6 +857,48 @@ export class UpdateService {
 // ─────────────────────────────────────────────────────────────────────────────
 // File helpers
 // ─────────────────────────────────────────────────────────────────────────────
+
+/** Identifies this app and platform to GitHub and custom update feeds. */
+function updateUserAgent(): string {
+  const platform =
+    process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux';
+  return `Snapleaf/${APP_VERSION} (${platform})`;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isSharingViolation(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as NodeJS.ErrnoException & { errno?: number };
+  return (
+    candidate.code === 'EBUSY' ||
+    candidate.code === 'EPERM' ||
+    candidate.code === 'EACCES' ||
+    candidate.errno === 32 ||
+    candidate.errno === 33
+  );
+}
+
+/** Opens a download target, waiting briefly for Windows antivirus/file locks. */
+async function openDownloadFile(target: string): Promise<FileHandle> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= 5; attempt += 1) {
+    try {
+      return await open(target, 'w');
+    } catch (error) {
+      lastError = error;
+      if (attempt < 5 && isSharingViolation(error)) {
+        log.warn('Update file is busy; retrying', { target, attempt: attempt + 1 });
+        await delay(120 * (attempt + 1));
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError;
+}
 
 /** Strips path separators and characters Windows cannot store in a name. */
 function sanitizeFileName(value: string): string {

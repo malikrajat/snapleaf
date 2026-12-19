@@ -22,8 +22,20 @@ export class SettingsStore extends EventEmitter {
       if (code !== 'ENOENT') log.warn('Could not read settings; using defaults', { error: String(error) });
     }
     const settings = normalizeSettings(raw);
-    if (!settings.save.directory) settings.save.directory = appPaths().defaultSaveDir;
-    if (!settings.recording.directory) settings.recording.directory = appPaths().defaultRecordingDir;
+    if (!settings.save.directory.trim()) {
+      if (settings.save.directory) {
+        log.warn('Save folder was blank; using the default folder', { value: settings.save.directory });
+      }
+      settings.save.directory = appPaths().defaultSaveDir;
+    }
+    if (!settings.recording.directory.trim()) {
+      if (settings.recording.directory) {
+        log.warn('Recording folder was blank; using the default folder', {
+          value: settings.recording.directory
+        });
+      }
+      settings.recording.directory = appPaths().defaultRecordingDir;
+    }
     if (raw === null) this.persist(settings);
     return settings;
   }
@@ -34,8 +46,20 @@ export class SettingsStore extends EventEmitter {
 
   update(raw: unknown): Settings {
     const next = normalizeSettings(raw);
-    if (!next.save.directory) next.save.directory = appPaths().defaultSaveDir;
-    if (!next.recording.directory) next.recording.directory = appPaths().defaultRecordingDir;
+    if (!next.save.directory.trim()) {
+      if (next.save.directory) {
+        log.warn('Save folder was blank; using the default folder', { value: next.save.directory });
+      }
+      next.save.directory = appPaths().defaultSaveDir;
+    }
+    if (!next.recording.directory.trim()) {
+      if (next.recording.directory) {
+        log.warn('Recording folder was blank; using the default folder', {
+          value: next.recording.directory
+        });
+      }
+      next.recording.directory = appPaths().defaultRecordingDir;
+    }
     this.settings = next;
     this.persist(next);
     this.emit('changed', this.get());

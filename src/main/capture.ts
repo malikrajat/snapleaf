@@ -429,9 +429,9 @@ export class CaptureService {
         }
         return;
       }
-      this.autoScrollWatch = setTimeout(tick, 400);
+      this.autoScrollWatch = setTimeout(tick, 180);
     };
-    this.autoScrollWatch = setTimeout(tick, 1200);
+    this.autoScrollWatch = setTimeout(tick, 180);
   }
 
   /**
@@ -475,7 +475,7 @@ export class CaptureService {
     this.busy = true;
     this.cancelOverlayRelease();
     const started = performance.now();
-    const hidden = this.windows.hideForCapture();
+    const hidden = await this.windows.hideForCapture();
     await delay(CAPTURE_SETTLE_MS);
     let captures: DisplayCapture[];
     try {
@@ -590,7 +590,7 @@ export class CaptureService {
     if (this.busy) return;
     this.preCapture?.();
     this.busy = true;
-    const hidden = this.windows.hideForCapture();
+    const hidden = await this.windows.hideForCapture();
     await delay(CAPTURE_SETTLE_MS);
     const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     try {
@@ -618,11 +618,35 @@ export class CaptureService {
 
   async confirm(senderId: number, payload: OverlayConfirm): Promise<void> {
     const session = this.session;
-    if (!session || session.id !== payload.sessionId) throw new Error('Capture session has expired');
+    if (!session || session.id !== payload.sessionId) {
+      log.warn('Ignoring stale capture confirmation and resetting overlays', {
+        activeSession: session?.id ?? null,
+        payloadSession: payload.sessionId,
+        displayId: payload.displayId
+      });
+      this.cancelSession('stale-confirm');
+      throw new Error('Capture session has expired');
+    }
     const init = this.pendingInits.get(senderId);
-    if (!init || init.display.id !== payload.displayId) throw new Error('Capture window mismatch');
+    if (!init || init.display.id !== payload.displayId) {
+      log.warn('Capture confirmation came from a mismatched overlay; resetting overlays', {
+        sessionId: session.id,
+        senderId,
+        displayId: payload.displayId,
+        expectedDisplayId: init?.display.id ?? null
+      });
+      this.cancelSession('confirm-mismatch');
+      throw new Error('Capture window mismatch');
+    }
     const display = session.displays.get(payload.displayId);
-    if (!display) throw new Error('Unknown display');
+    if (!display) {
+      log.warn('Capture confirmation referenced an unknown display; resetting overlays', {
+        sessionId: session.id,
+        displayId: payload.displayId
+      });
+      this.cancelSession('unknown-display');
+      throw new Error('Unknown display');
+    }
     const dialogParent = windowFromSender(senderId);
     try {
       // Keep the overlay alive until the action finishes. In particular, the
@@ -634,23 +658,26 @@ export class CaptureService {
   }
 
   cancel(senderId?: number): void {
-    if (senderId !== undefined) {
-      const init = this.pendingInits.get(senderId);
-      if (!init) return;
+    if (senderId !== undefined && !this.pendingInits.has(senderId)) {
+      log.info('Ignoring cancel from an old overlay and resetting the capture session', { senderId });
     }
-    this.cancelSession();
+    // Any overlay closing — even a stale one — must tear down the whole
+    // session so no monitor can be left covered by a stuck overlay.
+    this.cancelSession('cancelled');
   }
 
-  private cancelSession(): void {
+  private cancelSession(reason = 'cancelled'): void {
     this.clearAutoScroll();
     const session = this.session;
-    if (!session) return;
-    session.finishing = true;
-    this.windows.hideOverlays();
+    if (session) {
+      session.finishing = true;
+      log.info('Capture session cancelled', { sessionId: session.id, reason });
+    }
     this.session = null;
-    this.windows.restoreAfterCapture(session.hidden);
     for (const id of [...this.pendingInits.keys()]) this.pendingInits.delete(id);
     for (const id of [...this.pendingReady.keys()]) this.pendingReady.delete(id);
+    this.windows.hideOverlays();
+    if (session) this.windows.restoreAfterCapture(session.hidden);
     if (this.prewarmPending) this.prewarmOverlays();
     this.scheduleOverlayRelease();
   }
@@ -658,13 +685,15 @@ export class CaptureService {
   private finishSession(): void {
     this.clearAutoScroll();
     const session = this.session;
-    if (!session) return;
-    session.finishing = true;
-    this.windows.hideOverlays();
+    if (session) {
+      session.finishing = true;
+      log.info('Capture session finished', { sessionId: session.id });
+    }
     this.session = null;
-    this.windows.restoreAfterCapture(session.hidden);
     for (const id of [...this.pendingInits.keys()]) this.pendingInits.delete(id);
     for (const id of [...this.pendingReady.keys()]) this.pendingReady.delete(id);
+    this.windows.hideOverlays();
+    if (session) this.windows.restoreAfterCapture(session.hidden);
     if (this.prewarmPending) this.prewarmOverlays();
     this.scheduleOverlayRelease();
   }

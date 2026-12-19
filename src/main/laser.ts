@@ -5,6 +5,7 @@ import type { Settings } from '../shared/settings';
 import { IPC, type LaserEvent } from '../shared/types';
 import type { WindowManager } from './windows';
 import { log } from './logger';
+import { WindowsKeyStateProbe, resolveVirtualKeys } from './key-state';
 
 type LaserSettings = Settings['laser'];
 
@@ -12,6 +13,8 @@ type LaserSettings = Settings['laser'];
 const HIDE_GRACE_MS = 200;
 /** A pause longer than this separates two laser trails instead of joining them. */
 const STROKE_GAP_MS = 450;
+/** Check the physical chord while active so a missed key-up cannot leave a stuck overlay. */
+const WATCHDOG_INTERVAL_MS = 80;
 
 /** One rectangle covering every display, in device-independent pixels. */
 function allDisplaysBounds(): Electron.Rectangle {
@@ -43,18 +46,20 @@ function sameHotkey(a: readonly number[], b: readonly number[]): boolean {
 
 /**
  * Laser pointer: while the configured chord is held, a transparent overlay
- * claims the mouse over every display and left-button drags leave a temporary
- * line. While the chord is released the same window is click-through, so normal
- * clicks and text selection continue to work in the app underneath.
+ * paints temporary strokes over every display. The overlay window is always
+ * click-through; stroke points come from the global input hook, so the layer
+ * never claims or blocks the mouse in the app underneath.
  *
  * Activation uses global low-level keyboard hooks, so it works regardless of
  * which app has focus. The window is created and rendered at startup; arming
- * only toggles hit testing and visibility, which keeps the transition immediate.
+ * only toggles visibility, which keeps the transition immediate.
  */
 export class LaserService {
   private started = false;
   private suspended = false;
   private hotkey: number[] = [];
+  private hotkeyCodes: string[] = [];
+  private virtualKeys: number[] = [];
   private config: LaserSettings | null = null;
   private active = false;
   /** The chord went down during a region capture, so this press is ignored. */
@@ -63,6 +68,12 @@ export class LaserService {
   private drawing = false;
   private lastMoveAt = 0;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdog: ReturnType<typeof setInterval> | null = null;
+  private probe: WindowsKeyStateProbe | null = null;
+  private probeStarting = false;
+  private probeUnavailable = false;
+  private probeWarned = false;
+  private probePending = false;
 
   constructor(
     private readonly windows: WindowManager,
@@ -83,21 +94,28 @@ export class LaserService {
       this.stop();
       return;
     }
-    if (this.active && !sameHotkey(this.hotkey, nextHotkey)) this.deactivate();
+    if (this.active && !sameHotkey(this.hotkey, nextHotkey)) {
+      this.deactivate({ immediate: true, clearPressed: true });
+    }
     this.hotkey = nextHotkey;
+    this.hotkeyCodes = laser.hotkey.filter((code) => Boolean(laserKeyByCode(code)));
+    this.virtualKeys = resolveVirtualKeys(this.hotkeyCodes) ?? [];
     if (!this.started) {
       try {
         uIOhook.start();
         this.started = true;
       } catch (error) {
         this.hotkey = [];
+        this.hotkeyCodes = [];
+        this.virtualKeys = [];
         log.error('Laser pointer could not start input hooks', { error: String(error) });
         return;
       }
     }
+    this.startWatchdog();
     // Create the window ahead of time so the first stroke is never lost while it loads.
-    this.windows.ensureLaser(allDisplaysBounds());
-    if (this.active) this.sendConfig(this.windows.getLaser());
+    const win = this.windows.ensureLaser(allDisplaysBounds());
+    if (this.active) this.sendConfig(win);
   }
 
   /** Call after display changes so the laser window keeps covering every screen. */
@@ -106,12 +124,14 @@ export class LaserService {
     const win = this.windows.ensureLaser(allDisplaysBounds());
     if (!this.active) return;
     // The window may have been replaced, so re-arm the fresh one.
-    this.drawing = false;
-    this.lastMoveAt = 0;
+    this.clearHideTimer();
+    this.drawing = true;
+    this.lastMoveAt = performance.now();
     this.send(win, { type: 'clear' });
     this.sendConfig(win);
-    this.windows.setLaserInputCaptured(true);
+    this.windows.setLaserInputCaptured(false);
     win.showInactive();
+    this.send(win, { type: 'down', ...this.localPoint(win) });
   }
 
   /** Pause activation while a shortcut recorder is capturing keys. */
@@ -119,7 +139,8 @@ export class LaserService {
     this.suspended = true;
     this.pressed.clear();
     this.blocked = false;
-    this.deactivate();
+    this.deactivate({ immediate: true, clearPressed: true });
+    this.hideWindow();
   }
 
   resume(): void {
@@ -129,7 +150,17 @@ export class LaserService {
   }
 
   stop(): void {
-    this.deactivate();
+    this.clearHideTimer();
+    this.active = false;
+    this.drawing = false;
+    this.lastMoveAt = 0;
+    this.hotkey = [];
+    this.hotkeyCodes = [];
+    this.virtualKeys = [];
+    this.pressed.clear();
+    this.blocked = false;
+    this.stopWatchdog();
+    this.hideWindow();
     if (this.started) {
       try {
         uIOhook.stop();
@@ -138,15 +169,83 @@ export class LaserService {
       }
       this.started = false;
     }
-    this.hotkey = [];
-    this.pressed.clear();
-    this.blocked = false;
-    this.clearHideTimer();
-    this.hideWindow();
   }
 
   dispose(): void {
     this.stop();
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdog || process.platform !== 'win32') return;
+    this.watchdog = setInterval(() => {
+      void this.watchdogTick();
+    }, WATCHDOG_INTERVAL_MS);
+  }
+
+  private stopWatchdog(): void {
+    if (this.watchdog) {
+      clearInterval(this.watchdog);
+      this.watchdog = null;
+    }
+    this.probe?.stop();
+    this.probe = null;
+    this.probeStarting = false;
+    this.probePending = false;
+    this.probeUnavailable = false;
+    this.probeWarned = false;
+  }
+
+  private async watchdogTick(): Promise<void> {
+    if (
+      process.platform !== 'win32' ||
+      !this.active ||
+      this.suspended ||
+      this.virtualKeys.length === 0 ||
+      this.probeUnavailable
+    ) {
+      return;
+    }
+    if (!this.probe) this.probe = new WindowsKeyStateProbe();
+    if (!this.probe.isReady()) {
+      if (this.probeStarting) return;
+      this.probeStarting = true;
+      try {
+        const ok = await this.probe.start();
+        if (!ok) {
+          this.probeUnavailable = true;
+          if (!this.probeWarned) {
+            this.probeWarned = true;
+            log.warn('Laser key watchdog is unavailable; relying on input-hook release', {
+              reason: 'physical key-state helper could not start'
+            });
+          }
+        }
+      } catch (error) {
+        this.probeUnavailable = true;
+        if (!this.probeWarned) {
+          this.probeWarned = true;
+          log.warn('Laser key watchdog failed', { error: String(error) });
+        }
+      } finally {
+        this.probeStarting = false;
+      }
+      return;
+    }
+    if (this.probePending) return;
+    this.probePending = true;
+    try {
+      const down = await this.probe.check(this.virtualKeys);
+      if (down === false && this.active && !this.suspended) {
+        log.warn('Laser pointer chord is no longer physically down; releasing overlay', {
+          codes: [...this.hotkeyCodes]
+        });
+        this.deactivate({ immediate: true, clearPressed: true });
+      }
+    } catch (error) {
+      log.warn('Laser key watchdog check failed', { error: String(error) });
+    } finally {
+      this.probePending = false;
+    }
   }
 
   private handleKey(event: UiohookKeyboardEvent, down: boolean): void {
@@ -173,7 +272,8 @@ export class LaserService {
       return;
     }
 
-    // Releasing any key in the chord immediately gives the mouse back.
+    // Releasing any key in the chord immediately ends the active stroke; the
+    // trail fades out and the click-through window hides after the fade.
     if (this.active && !chordDown) this.deactivate();
     if (!chordDown) this.blocked = false;
   }
@@ -205,21 +305,27 @@ export class LaserService {
     const win = this.windows.ensureLaser(allDisplaysBounds());
     this.clearHideTimer();
     this.active = true;
-    this.drawing = false;
-    this.lastMoveAt = 0;
+    this.drawing = true;
+    this.lastMoveAt = performance.now();
     this.send(win, { type: 'clear' });
     this.sendConfig(win);
-    // Stop passing clicks through before the layer appears, so the first click
-    // is claimed by the overlay and cannot select text in the app underneath.
-    this.windows.setLaserInputCaptured(true);
+    // The laser is rendered from the global input hook; keep the window
+    // click-through at all times so it can never trap desktop input.
+    this.windows.setLaserInputCaptured(false);
     win.showInactive();
+    // Show a dot immediately when the chord is pressed, even before movement.
+    this.send(win, { type: 'down', ...this.localPoint(win) });
   }
 
-  private deactivate(): void {
-    if (!this.active) return;
+  private deactivate(options: { immediate?: boolean; clearPressed?: boolean } = {}): void {
+    if (!this.active) {
+      if (options.immediate) this.hideWindow();
+      return;
+    }
     this.active = false;
     this.drawing = false;
     this.lastMoveAt = 0;
+    if (options.clearPressed) this.pressed.clear();
     const win = this.windows.getLaser();
     if (win) {
       // End any in-progress stroke and let normal input through immediately,
@@ -227,10 +333,15 @@ export class LaserService {
       this.send(win, { type: 'up' });
       this.windows.setLaserInputCaptured(false);
     }
+    if (options.immediate) {
+      this.hideWindow();
+      return;
+    }
     this.scheduleHide();
   }
 
   private hideWindow(): void {
+    this.clearHideTimer();
     this.drawing = false;
     this.lastMoveAt = 0;
     const win = this.windows.getLaser();

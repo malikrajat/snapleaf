@@ -77,6 +77,7 @@ const api: SnapleafApi = {
     startFullscreen: (action: CaptureAction) => ipcRenderer.invoke(IPC.captureStartFullscreen, action),
     getOverlayInit: () => ipcRenderer.invoke(IPC.captureOverlayInit),
     onInit: (callback: (init: OverlayInit | null) => void) => on(IPC.captureOverlayPush, callback),
+    onReset: (callback: () => void) => on(IPC.captureOverlayReset, () => callback()),
     selectDisplay: (displayId: number, fullscreen = true) =>
       ipcRenderer.invoke(IPC.captureSelectDisplay, displayId, fullscreen),
     onSelectDisplay: (callback: (target: OverlayDisplayTarget) => void) =>

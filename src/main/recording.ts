@@ -194,9 +194,18 @@ export class RecordingService {
   }
 
   permissions(): RecordingPermissionReport {
+    const settings = this.deps.settings.get();
+    const osMicrophone = readPermission('microphone');
+    // Windows/Electron can leave the OS status as not-determined even after a
+    // successful probe; fall back to the remembered grant in that case.
+    const microphone =
+      (osMicrophone === 'unknown' || osMicrophone === 'not-determined') &&
+      settings.recording.micPermissionGranted
+        ? 'granted'
+        : osMicrophone;
     return {
       platform: platformName(),
-      microphone: readPermission('microphone'),
+      microphone,
       screen: readPermission('screen'),
       systemAudio: systemAudioSupport(),
       ...permissionGuidance()
