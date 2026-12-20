@@ -94,10 +94,9 @@ export async function startAutoScroll(
       const child = spawn(
         'powershell.exe',
         [
+          '-NoLogo',
           '-NoProfile',
           '-NonInteractive',
-          '-ExecutionPolicy',
-          'Bypass',
           '-WindowStyle',
           'Hidden',
           '-EncodedCommand',

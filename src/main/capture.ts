@@ -33,6 +33,7 @@ import { parseDataUrl } from './data-url';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import type { Library } from './library';
+import { rememberRevealPath } from './path-access';
 import { log } from './logger';
 import { printImage } from './print';
 import {
@@ -196,6 +197,18 @@ export class CaptureService {
     const displays = screen.getAllDisplays().map((display, index) => toDisplayInfo(display, index));
     this.windows.syncOverlays(displays);
     this.scheduleOverlayRelease();
+  }
+
+  /**
+   * Used by the software garbage collector: release warm overlay renderers
+   * only while no capture session is open. Returns the number destroyed.
+   */
+  releaseIdleResources(): number {
+    if (this.session || this.busy) return 0;
+    this.cancelOverlayRelease();
+    const released = this.windows.releaseOverlays();
+    if (this.prewarmPending) this.prewarmPending = false;
+    return released;
   }
 
   /** Free overlay renderers once no capture has happened for a while. */
@@ -914,6 +927,7 @@ export class CaptureService {
       counter += 1;
     }
     writeFileSync(candidate, payload);
+    rememberRevealPath(candidate);
     log.info('Image saved to folder', { path: candidate, bytes: payload.byteLength });
     return { canceled: false, path: candidate };
   }
@@ -960,6 +974,7 @@ export class CaptureService {
       : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { canceled: true };
     writeFileSync(result.filePath, payload);
+    rememberRevealPath(result.filePath);
     log.info('Screenshot saved', { path: result.filePath, bytes: payload.byteLength });
     return { canceled: false, path: result.filePath };
   }

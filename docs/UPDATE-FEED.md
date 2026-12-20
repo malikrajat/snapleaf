@@ -20,8 +20,9 @@ https://api.github.com/repos/malikrajat/snapleaf/releases/latest
 
 Snapleaf reads the latest published GitHub release for the project, so the
 version and the files always come from the same place. The URL can be changed
-under **Settings → Advanced → Application updates**. A different feed can also
-be injected for testing:
+under **Settings → Advanced → Application updates**. Packaged builds require an
+HTTPS feed. A local loopback HTTP feed can be injected for development/testing
+only (the environment override is ignored when packaged):
 
 ```powershell
 $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
@@ -85,7 +86,7 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 | `name` | Yes | File name, used to pick the platform and the temp path. |
 | `url` / `downloadUrl` / `browser_download_url` | Yes | HTTPS download URL. |
 | `size` | No | Byte count. A mismatch stops the install. |
-| `sha256` / `digest` | No | Lower-case SHA-256; `sha256:` prefixes are accepted. A mismatch stops the install. |
+| `sha256` / `digest` | Required for in-app install | Lower-case SHA-256; `sha256:` prefixes are accepted. A mismatch — or a missing digest when launching an installer — stops the install. |
 | `platform` | No | `windows`, `macos`, or `linux`. Inferred from the name when omitted. |
 | `kind` | No | `installer`, `portable`, or `other`. Inferred from the extension when omitted. |
 
@@ -104,24 +105,31 @@ Draft releases are ignored.
 - Manual checks from Settings ignore the reminder and skipped-version filters.
 - The notification is posted once per version and is skipped when
   **Settings → General → Notifications** is off.
-- Only `http` and `https` URLs are accepted from a manifest. In-app downloads must
-  be HTTPS and from GitHub's release hosts or the manifest's own origin.
+- Packaged builds require an HTTPS manifest feed (plain HTTP is limited to a
+  loopback dev/test server). In-app downloads must be HTTPS and from GitHub's
+  release hosts, `rajatmalik.dev`, or the manifest's own HTTPS origin. URLs
+  with credentials are rejected.
 - Network failures and invalid manifests are reported in Settings after a launch
   check, but never as a pop-up. A failure does not replace an update card that is
   already showing.
-- An installer is started only when it was written by Snapleaf to its own temp
-  folder, so a tampered manifest cannot run an arbitrary file.
-- On Windows, Snapleaf starts the NSIS setup and closes after two seconds so the
-  installer can replace the app. macOS opens the disk image; Linux starts the
-  AppImage or hands a `.deb`/`.rpm` to the desktop installer.
+- An installer is started only when the manifest provides a SHA-256 digest, the
+  downloaded bytes match it (re-checked immediately before launch), the file was
+  created exclusively by Snapleaf inside its own temp update folder, is not a
+  symlink, and has an allowed installer extension for the platform. Downloads are
+  capped at 1 GB.
+- On Windows, Snapleaf starts the NSIS `.exe` setup (or hands `.msi` to the OS)
+  and closes after two seconds so the installer can replace the app. macOS opens
+  `.dmg`/`.pkg`; Linux starts `.AppImage` or hands `.deb`/`.rpm` to the desktop
+  installer. Other file types are rejected.
 - After the version changes, the first launch shows a **What's New** card built
   from the feed or the bundled `CHANGELOG.md`.
 
 ## Publishing a release
 
-1. Build the installers and portable files.
-2. Compute a SHA-256 for each file if you are also maintaining a hand-written
-   manifest.
+1. Build the installers and portable files and sign them with the company
+   certificate.
+2. Compute a SHA-256 for each file and include it in every hand-written manifest
+   (required for in-app installer execution).
 3. Publish a GitHub release and attach the files. The default feed reads the
    latest non-draft, non-prerelease release automatically; no extra `latest.json`
    upload is needed.

@@ -16,3 +16,15 @@ export function revokeDisplayCapture(webContentsId: number): void {
 export function isDisplayCaptureAllowed(webContentsId: number | null | undefined): boolean {
   return Boolean(webContentsId && displayCaptureIds.has(webContentsId));
 }
+
+/** Drop grants that belong to webContents that no longer exist. */
+export function pruneDisplayCapture(validIds: ReadonlySet<number>): number {
+  let removed = 0;
+  for (const id of [...displayCaptureIds]) {
+    if (!validIds.has(id)) {
+      displayCaptureIds.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}

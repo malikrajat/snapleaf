@@ -10,8 +10,8 @@ settings store                    typed IPC API           Overlay picker
 capture service  ───────────────►                         Editor canvas
 recording service (lazy chunk)                            Gallery
 ocr service (Windows Media.Ocr / Tesseract)               Settings
-library (captures + uploads)                              Share page
-local HTTP server                                         Recording runs inside
+library (local captures)                                  Gallery
+software memory collector                                 Recording runs inside
 custom snapleaf:// protocol                               the capture overlay
 print / save / clipboard                                  the capture overlay
 ```
@@ -50,7 +50,7 @@ See [RECORDING.md](RECORDING.md).
    selection. They render as solid single-color strokes with no secondary outline.
    Numbered steps are ordinary annotations with a stable sequence number; the eraser
    removes only annotations whose geometry is hit.
-5. Inline Edit, Copy, Save, Share, or Print renders the annotated crop at native
+5. Inline Edit, Copy, Save, or Print renders the annotated crop at native
    resolution and sends one PNG data URL to main. Ellipse/lasso selections clip the bitmap,
    leaving transparent pixels outside the shape. Redraw starts a fresh selection.
    Selecting **Edit** opens the full editor with the flattened result.
@@ -183,44 +183,60 @@ built from the release feed or the bundled `CHANGELOG.md`. See
 ```
 %APPDATA%\Snapleaf\
   settings.json      validated defaults + user options
-  library.json       capture and upload metadata
+  library.json       capture metadata (re-validated against captures\ on load)
   system-hotkeys.json remembered pre-takeover Print Screen setting
+  update-state.json  cached release + seen-version bookkeeping
   captures\          editor/imported images
   recordings\        temporary recording chunks, deleted after save/discard
                      (GIF is generated from this file and saved as a .gif)
-  uploads\           shared images
-  logs\              local log
+  logs\              local log (rotated at 2 MB)
 ```
 
 Writes use a temporary file + rename. Deleting a record verifies that the file lives under
-its library directory before unlinking.
+its owning library directory before unlinking.
 
-## Local sharing server
+## Software memory management
 
-`UploadServer` is a plain Node `http` server:
+Electron's V8 and Blink/Oilpan collectors own JavaScript, DOM, canvas and media memory and run
+on their own schedules. `src/main/memory-manager.ts` adds a complementary app-level collector
+for external resources the engines do not manage:
 
-| Route | Purpose |
-| --- | --- |
-| `GET /` | HTML gallery |
-| `GET /p/:id` | Share page with Open Graph tags, download and copy |
-| `GET /i/:id` | Image bytes with immutable caching |
-| `POST /api/upload` | Image body upload (`image/png` or `image/jpeg`) |
-| `GET /api/images` | JSON inventory |
-| `DELETE /api/images/:id` | Loopback-only delete |
-| `GET /health` | Liveness |
+- asks renderer windows (via `memory:cleanup`) to drop recomputable caches registered through
+  `src/renderer/src/lib/renderer-gc.ts` (for example finished GIF bytes);
+- releases idle prewarmed overlay renderers when no capture is active;
+- removes abandoned temp recordings, `snapleaf-ocr-*` folders and old update downloads
+  (`src/main/stale-files.ts`), never touching paths protected by active services;
+- prunes permission grants for destroyed webContents;
+- clears Chromium's HTTP cache only under critical pressure.
 
-The server starts on `38473`, falls back to an ephemeral port if busy, and reports the
-chosen URLs to the UI. The public base URL only changes generated links.
+It runs at startup, samples memory every 60 s (unref'd timer), triggers on pressure thresholds
+from `src/shared/memory.ts`, coalesces concurrent runs, and can be triggered from
+**Settings → Advanced → Memory & cleanup** or `window.snapleaf.memory.collect()`. It never invokes
+`global.gc`, never fights V8/Blink, and never clears active recordings, captures, updates or live
+annotation documents.
+
+There is no local HTTP sharing server or upload directory in 7.0.
 
 ## Security boundaries
 
-- `contextIsolation: true`, `nodeIntegration: false`; renderers only see the typed preload.
-- Navigation and `window.open` are locked down; external URLs open in the system browser.
-- Renderer web permissions are denied.
-- `snapleaf://` serves only basename lookups inside `captures/` or `uploads/`.
-- Upload IDs are validated; HTML is escaped; uploaded pages send CSP and `nosniff`.
-- File deletion paths are checked against their owning directory.
-- The built-in server has no cloud auth; see [PRIVACY.md](PRIVACY.md).
+- Renderers run sandboxed (`sandbox: true`, `app.enableSandbox()`) with `contextIsolation: true`,
+  `nodeIntegration: false`, no webviews, and devTools off in packaged builds.
+- Navigation is locked to Snapleaf's own renderer document (or the dev server in development);
+  external `http`/`https`/`mailto` links open in the system browser after scheme validation.
+- IPC handlers validate the top-level sender frame and enforce per-route allowlists; payloads are
+  size-bounded and type-checked (`src/main/ipc.ts`, `src/main/windows.ts`).
+- Renderer web permissions are denied by default; audio/display capture grants are scoped to the
+  owning overlay/Settings/annotation webContents.
+- `snapleaf://` serves only validated image filenames inside `captures/`, checks real paths, and
+  sends `nosniff` plus an explicit image `Content-Type`.
+- File reveal/open APIs accept only app-owned or Snapleaf-produced paths (`path-access.ts`).
+- Library metadata is sanitized against the captures directory; imports are size-bounded and
+  written from the already-decoded buffer.
+- Updates require HTTPS (except loopback in development), trusted hosts, exclusive temp files,
+  SHA-256 digests for installers (re-checked before launch) and installer-extension allowlists.
+- Packaged builds enable Electron fuses (no `ELECTRON_RUN_AS_NODE`, no `NODE_OPTIONS`, no inspect
+  flags, ASAR-only app loading, embedded ASAR integrity, encrypted cookies).
+- See [SECURITY-AUDIT.md](SECURITY-AUDIT.md) and [PRIVACY.md](PRIVACY.md) for the full audit record.
 
 ## Testing
 

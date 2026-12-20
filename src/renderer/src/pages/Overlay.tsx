@@ -68,6 +68,7 @@ import {
   type TextAnnotation
 } from '../lib/annotations';
 import { api, errorMessage } from '../lib/api';
+import { registerMemoryCleanup } from '../lib/renderer-gc';
 import type { RecordingPipeline } from '../lib/recording-pipeline';
 import type { RecordingDeviceList } from '../lib/recording-devices';
 import type { ScrollCaptureSession } from '../lib/scroll-capture';
@@ -2258,12 +2259,28 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     return () => window.removeEventListener('mousemove', onMove);
   }, [audioPanelOpen, panel, recordPhase, scrollPhase, selection, setNativeInteractive, tool]);
 
+  // Software GC hook: drop recomputable finished-GIF bytes while an overlay is
+  // idle. Active GIF exports, recordings and stitched captures are untouched.
+  useEffect(
+    () =>
+      registerMemoryCleanup(() => {
+        const cached = recordGifBytesRef.current;
+        if (!cached || recordGifAbortRef.current) return 0;
+        recordGifBytesRef.current = null;
+        return cached.bytes.byteLength;
+      }),
+    []
+  );
+
   useEffect(() => {
     return () => {
+      const hadRecording = recordPhaseRef.current !== 'idle' || Boolean(recordResultRef.current);
       nativeInteractiveRef.current = true;
       api.capture.setInteractive(true);
       recordGifAbortRef.current?.abort();
       recordGifAbortRef.current = null;
+      recordGifBytesRef.current = null;
+      recordResultRef.current = null;
       scrollAutoTokenRef.current += 1;
       if (scrollAutoTimerRef.current !== null) {
         window.clearTimeout(scrollAutoTimerRef.current);
@@ -2273,7 +2290,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       void scrollRef.current?.cancel().catch(() => undefined);
       scrollRef.current = null;
       void pipelineRef.current?.dispose();
-      if (recordPhaseRef.current !== 'idle' || recordResultRef.current) {
+      pipelineRef.current = null;
+      if (hadRecording) {
         void api.recording.discard().catch(() => undefined);
       }
     };

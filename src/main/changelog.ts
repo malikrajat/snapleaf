@@ -15,11 +15,11 @@ export interface ChangelogEntry {
  * development and unpackaged builds read the repository file.
  */
 function candidates(): string[] {
-  return [
-    join(process.resourcesPath, 'CHANGELOG.md'),
-    join(app.getAppPath(), 'CHANGELOG.md'),
-    join(process.cwd(), 'CHANGELOG.md')
-  ];
+  const list = [join(process.resourcesPath, 'CHANGELOG.md'), join(app.getAppPath(), 'CHANGELOG.md')];
+  // A packaged app must not read a changelog from whatever directory it was
+  // launched in; keep the working-directory fallback for development only.
+  if (!app.isPackaged) list.push(join(process.cwd(), 'CHANGELOG.md'));
+  return list;
 }
 
 function readChangelog(): string {

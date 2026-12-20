@@ -8,9 +8,8 @@ import {
   Notification,
   shell
 } from 'electron';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
 import type { Settings } from '../shared/settings';
+import type { MemoryStats } from '../shared/memory';
 import { printImage } from './print';
 import type {
   AppInfo,
@@ -43,6 +42,8 @@ import type { Library } from './library';
 import type { UpdateService } from './updates';
 import type { RecordingService } from './recording';
 import type { OcrService } from './ocr';
+import { isOpenPathAllowed, isRevealPathAllowed } from './path-access';
+import { isSafeExternalUrl, isTrustedIpcSender, senderRoute } from './windows';
 import { appPaths } from './paths';
 import { log } from './logger';
 
@@ -53,6 +54,10 @@ interface IpcDependencies {
   library: Library;
   updates: UpdateService;
   ocr: OcrService;
+  memory: {
+    stats(): MemoryStats;
+    collect(reason?: string, level?: 'normal' | 'pressure' | 'critical'): Promise<MemoryStats>;
+  };
   iconPath: string;
   applySettings: (next: Settings, previous: Settings) => Promise<HotkeyStatus[]>;
   getHotkeyStatuses: () => HotkeyStatus[];
@@ -95,9 +100,35 @@ interface IpcDependencies {
   };
 }
 
-function handle(channel: string, fn: (...args: any[]) => unknown): void {
+const OVERLAY_ROUTES = ['/overlay'] as const;
+const EDITOR_ROUTES = ['/editor'] as const;
+const ANNOTATE_ROUTES = ['/annotate'] as const;
+const ANNOTATE_CONTROL_ROUTES = ['/annotate', '/annotate-paused'] as const;
+const RECORDING_PERMISSION_ROUTES = ['/overlay', '/settings'] as const;
+const CAPTURE_ENTRY_ROUTES = ['/home', '/gallery', '/settings'] as const;
+const UPDATE_ROUTES = ['/home', '/gallery', '/settings'] as const;
+const OCR_ROUTES = ['/overlay', '/editor'] as const;
+
+const MAX_IMAGE_DATA_URL_CHARS = 100 * 1024 * 1024;
+
+interface HandleOptions {
+  /** Only these renderer hash routes may call the channel. */
+  routes?: readonly string[];
+}
+
+function handle(
+  channel: string,
+  fn: (...args: any[]) => unknown,
+  options: HandleOptions = {}
+): void {
   ipcMain.handle(channel, async (event, ...args) => {
     try {
+      if (!isTrustedIpcSender(event)) {
+        throw new Error('Unauthorized window');
+      }
+      if (options.routes && !options.routes.includes(senderRoute(event))) {
+        throw new Error('This action is not available from this window');
+      }
       return await fn(event, ...args);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -123,7 +154,12 @@ function summarizeArgs(args: unknown[]): unknown {
 }
 
 function validateDataUrl(value: unknown): string {
-  if (typeof value !== 'string' || !/^data:image\/(?:png|jpeg);base64,/.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_IMAGE_DATA_URL_CHARS ||
+    !/^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value)
+  ) {
     throw new Error('Invalid image payload');
   }
   return value;
@@ -132,6 +168,39 @@ function validateDataUrl(value: unknown): string {
 function validateId(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{4,80}$/.test(value)) throw new Error('Invalid id');
   return value;
+}
+
+function finiteNumber(value: unknown, min: number, max: number, label: string): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`Invalid ${label}`);
+  }
+  return value;
+}
+
+function validateSelection(value: unknown): { x: number; y: number; width: number; height: number } {
+  if (!value || typeof value !== 'object') throw new Error('Invalid selection');
+  const raw = value as Record<string, unknown>;
+  return {
+    x: finiteNumber(raw.x, -1e6, 1e6, 'selection'),
+    y: finiteNumber(raw.y, -1e6, 1e6, 'selection'),
+    width: finiteNumber(raw.width, 0.01, 1e6, 'selection'),
+    height: finiteNumber(raw.height, 0.01, 1e6, 'selection')
+  };
+}
+
+function validateRegion(value: unknown, minSize = 0): { x: number; y: number; width: number; height: number } {
+  if (!value || typeof value !== 'object') throw new Error('Invalid region');
+  const raw = value as Record<string, unknown>;
+  return {
+    x: finiteNumber(raw.x, -1e6, 1e6, 'frame region'),
+    y: finiteNumber(raw.y, -1e6, 1e6, 'frame region'),
+    width: finiteNumber(raw.width, minSize, 1e6, 'frame region'),
+    height: finiteNumber(raw.height, minSize, 1e6, 'frame region')
+  };
+}
+
+function mb(bytes: number): string {
+  return `${Math.round(bytes / 1024 / 1024)} MB`;
 }
 
 export function registerIpc(deps: IpcDependencies): void {
@@ -146,6 +215,10 @@ export function registerIpc(deps: IpcDependencies): void {
     const info = appPaths();
     const hotkeys = deps.getHotkeyStatuses();
     const lines = log.recent(300);
+    const memory = deps.memory.stats();
+    const lastCleanup = memory.lastCollection
+      ? `${memory.lastCollection.reason}/${memory.lastCollection.level}, ${mb(memory.lastCollection.freedBytes)} temp files, ${memory.lastCollection.releasedOverlays} overlays`
+      : 'not run yet';
     return [
       'Snapleaf diagnostics',
       `when: ${new Date().toISOString()}`,
@@ -158,7 +231,9 @@ export function registerIpc(deps: IpcDependencies): void {
       `captures folder: ${info.captures}`,
       `logs folder: ${info.logs}`,
       `log file: ${log.file()}`,
-      'support email: contact@rajatmalik.dev',
+      `support email: contact@rajatmalik.dev`,
+      `memory: working set ${mb(memory.totalWorkingSetBytes)} · main rss ${mb(memory.process.rssBytes)} · heap ${mb(memory.process.heapUsedBytes)}`,
+      `last memory cleanup: ${lastCleanup}`,
       '',
       'hotkeys:',
       ...(hotkeys.length
@@ -195,16 +270,20 @@ export function registerIpc(deps: IpcDependencies): void {
   });
   handle(IPC.appClose, (event) => BrowserWindow.fromWebContents(event.sender)?.close());
   handle(IPC.appOpenExternal, async (_event, url: unknown) => {
-    if (typeof url !== 'string' || !/^(https?|mailto):/i.test(url)) throw new Error('Unsupported link');
-    await shell.openExternal(url);
+    if (typeof url !== 'string' || url.length > 2048 || !isSafeExternalUrl(url)) {
+      throw new Error('Unsupported link');
+    }
+    await shell.openExternal(url, { activate: false });
   });
   handle(IPC.appShowItem, (_event, path: unknown) => {
-    if (typeof path !== 'string' || !path) throw new Error('Invalid path');
-    if (existsSync(path) && !path.endsWith('\\') && !path.endsWith('/')) shell.showItemInFolder(path);
-    else void shell.openPath(path);
+    const current = settings.get();
+    if (!isRevealPathAllowed(path, [current.save.directory, current.recording.directory])) {
+      throw new Error('Path is outside Snapleaf folders');
+    }
+    shell.showItemInFolder(path);
   });
   handle(IPC.appOpenPath, async (_event, path: unknown) => {
-    if (typeof path !== 'string' || !path) throw new Error('Invalid path');
+    if (!isOpenPathAllowed(path)) throw new Error('Path is not a Snapleaf folder');
     return shell.openPath(path);
   });
   handle(IPC.appOpenSettings, () => {
@@ -253,110 +332,213 @@ export function registerIpc(deps: IpcDependencies): void {
     return next;
   });
 
-  handle(IPC.captureStartRegion, () => {
-    // If a capture overlay is already recording, startRegion focuses that same
-    // overlay instead of opening a second one.
-    return capture.startRegion();
-  });
-  handle(IPC.captureStartFullscreen, (_event, action: unknown) => {
-    if (deps.isRecordingActive()) throw new Error('Finish the recording first.');
-    if (!['edit', 'copy', 'save', 'print'].includes(String(action))) throw new Error('Invalid capture action');
-    return capture.startFullscreen(action as CaptureAction);
-  });
-  handle(IPC.captureOverlayInit, (event) => capture.getOverlayInit(event.sender.id));
-  handle(IPC.captureOverlayReady, (event) => capture.markOverlayReady(event.sender.id));
-  handle(IPC.captureConfirm, (event, payload: OverlayConfirm) => {
-    if (!payload || typeof payload !== 'object') throw new Error('Invalid capture payload');
-    validateDataUrl(payload.dataUrl);
-    if (!Number.isFinite(payload.displayId)) throw new Error('Invalid display');
-    if (!Number.isFinite(payload.width) || !Number.isFinite(payload.height)) throw new Error('Invalid dimensions');
-    if (!payload.selection || !Number.isFinite(payload.selection.x) || !Number.isFinite(payload.selection.y)) {
-      throw new Error('Invalid selection');
-    }
-    return capture.confirm(event.sender.id, payload);
-  });
-  handle(IPC.captureCancel, (event) => capture.cancel(event.sender.id));
-  handle(IPC.captureFocus, (event) => capture.focusOverlay(event.sender.id));
-  handle(IPC.captureInteractive, (event, interactive: unknown) => {
-    capture.setInteractive(event.sender.id, Boolean(interactive));
-  });
-  handle(IPC.captureRecordingMode, (event, active: unknown) => {
-    capture.setRecordingMode(event.sender.id, Boolean(active));
-  });
-  handle(IPC.captureFrame, (event, request: CaptureFrameRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid frame request');
-    if (!Number.isFinite(request.displayId)) throw new Error('Invalid display');
-    if (!request.region || !Number.isFinite(request.region.width) || !Number.isFinite(request.region.height)) {
-      throw new Error('Invalid frame region');
-    }
-    return capture.captureRegionFrame(event.sender.id, request);
-  });
-  handle(IPC.captureAutoScrollStart, (event, request: AutoScrollRequest) =>
-    capture.startAutoScroll(event.sender.id, request)
+  handle(
+    IPC.captureStartRegion,
+    () => {
+      // If a capture overlay is already recording, startRegion focuses that same
+      // overlay instead of opening a second one.
+      return capture.startRegion();
+    },
+    { routes: CAPTURE_ENTRY_ROUTES }
   );
-  handle(IPC.captureAutoScrollStop, (event) => capture.stopAutoScroll(event.sender.id));
-  handle(IPC.captureSelectDisplay, (event, displayId: unknown, fullscreen: unknown) => {
-    if (!Number.isFinite(displayId)) throw new Error('Invalid display');
-    return capture.selectDisplay(event.sender.id, Number(displayId), fullscreen !== false);
+  handle(
+    IPC.captureStartFullscreen,
+    (_event, action: unknown) => {
+      if (deps.isRecordingActive()) throw new Error('Finish the recording first.');
+      if (!['edit', 'copy', 'save', 'print'].includes(String(action))) throw new Error('Invalid capture action');
+      return capture.startFullscreen(action as CaptureAction);
+    },
+    { routes: CAPTURE_ENTRY_ROUTES }
+  );
+  handle(IPC.captureOverlayInit, (event) => capture.getOverlayInit(event.sender.id), {
+    routes: OVERLAY_ROUTES
   });
+  handle(IPC.captureOverlayReady, (event) => capture.markOverlayReady(event.sender.id), {
+    routes: OVERLAY_ROUTES
+  });
+  handle(
+    IPC.captureConfirm,
+    (event, payload: unknown) => {
+      if (!payload || typeof payload !== 'object') throw new Error('Invalid capture payload');
+      const raw = payload as Record<string, unknown>;
+      if (typeof raw.sessionId !== 'string' || raw.sessionId.length < 1 || raw.sessionId.length > 100) {
+        throw new Error('Invalid capture session');
+      }
+      if (!['edit', 'copy', 'save', 'print'].includes(String(raw.action))) {
+        throw new Error('Invalid capture action');
+      }
+      const dataUrl = validateDataUrl(raw.dataUrl);
+      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const width = finiteNumber(raw.width, 1, 100_000, 'dimensions');
+      const height = finiteNumber(raw.height, 1, 100_000, 'dimensions');
+      const selection = validateSelection(raw.selection);
+      const confirm: OverlayConfirm = {
+        sessionId: raw.sessionId,
+        displayId,
+        action: raw.action as CaptureAction,
+        width,
+        height,
+        dataUrl,
+        selection
+      };
+      return capture.confirm(event.sender.id, confirm);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(IPC.captureCancel, (event) => capture.cancel(event.sender.id), {
+    routes: OVERLAY_ROUTES
+  });
+  handle(IPC.captureFocus, (event) => capture.focusOverlay(event.sender.id), {
+    routes: OVERLAY_ROUTES
+  });
+  handle(
+    IPC.captureInteractive,
+    (event, interactive: unknown) => {
+      capture.setInteractive(event.sender.id, Boolean(interactive));
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureRecordingMode,
+    (event, active: unknown) => {
+      capture.setRecordingMode(event.sender.id, Boolean(active));
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureFrame,
+    (event, request: unknown) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid frame request');
+      const raw = request as Record<string, unknown>;
+      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const region = validateRegion(raw.region, 1);
+      const frameRequest: CaptureFrameRequest = { displayId, region };
+      return capture.captureRegionFrame(event.sender.id, frameRequest);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureAutoScrollStart,
+    (event, request: unknown) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid auto-scroll request');
+      const raw = request as Record<string, unknown>;
+      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const region = validateRegion(raw.region, 1);
+      const autoScroll: AutoScrollRequest = { displayId, region };
+      return capture.startAutoScroll(event.sender.id, autoScroll);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(IPC.captureAutoScrollStop, (event) => capture.stopAutoScroll(event.sender.id), {
+    routes: OVERLAY_ROUTES
+  });
+  handle(
+    IPC.captureSelectDisplay,
+    (event, displayId: unknown, fullscreen: unknown) => {
+      if (typeof displayId !== 'number' || !Number.isFinite(displayId)) throw new Error('Invalid display');
+      return capture.selectDisplay(event.sender.id, displayId, fullscreen !== false);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
 
-  handle(IPC.editorGetCapture, (_event, id: unknown) => library.getCapture(validateId(id)));
-  handle(IPC.editorGetImage, (_event, id: unknown) => {
-    const record = library.getCapture(validateId(id));
-    if (!record) throw new Error('Screenshot not found');
-    const image = nativeImage.createFromPath(record.path);
-    if (image.isEmpty()) throw new Error('Screenshot could not be decoded');
-    return image.toDataURL();
-  });
-  handle(IPC.editorSave, (event, request: SaveRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid save request');
-    validateDataUrl(request.dataUrl);
-    if (request.format !== 'png' && request.format !== 'jpeg') throw new Error('Invalid image format');
-    return capture.saveDataUrl(
-      request.dataUrl,
-      request.format,
-      Math.min(100, Math.max(30, Number(request.quality) || 90)),
-      request.suggestedName,
-      BrowserWindow.fromWebContents(event.sender)
-    );
-  });
-  handle(IPC.editorCopy, async (_event, dataUrl: unknown) => {
-    await capture.copyDataUrl(validateDataUrl(dataUrl), true);
-  });
-  handle(IPC.editorPrint, async (_event, dataUrl: unknown) => {
-    await printImage(validateDataUrl(dataUrl));
-  });
-  handle(IPC.editorClose, (event) => BrowserWindow.fromWebContents(event.sender)?.close());
+  handle(
+    IPC.editorGetCapture,
+    (_event, id: unknown) => library.getCapture(validateId(id)),
+    { routes: EDITOR_ROUTES }
+  );
+  handle(
+    IPC.editorGetImage,
+    (_event, id: unknown) => {
+      const record = library.getCapture(validateId(id));
+      if (!record) throw new Error('Screenshot not found');
+      const image = nativeImage.createFromPath(record.path);
+      if (image.isEmpty()) throw new Error('Screenshot could not be decoded');
+      return image.toDataURL();
+    },
+    { routes: EDITOR_ROUTES }
+  );
+  handle(
+    IPC.editorSave,
+    (event, request: SaveRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid save request');
+      const dataUrl = validateDataUrl(request.dataUrl);
+      if (request.format !== 'png' && request.format !== 'jpeg') throw new Error('Invalid image format');
+      return capture.saveDataUrl(
+        dataUrl,
+        request.format,
+        Math.min(100, Math.max(30, Number(request.quality) || 90)),
+        typeof request.suggestedName === 'string' ? request.suggestedName.slice(0, 160) : undefined,
+        BrowserWindow.fromWebContents(event.sender)
+      );
+    },
+    { routes: EDITOR_ROUTES }
+  );
+  handle(
+    IPC.editorCopy,
+    async (_event, dataUrl: unknown) => {
+      await capture.copyDataUrl(validateDataUrl(dataUrl), true);
+    },
+    { routes: EDITOR_ROUTES }
+  );
+  handle(
+    IPC.editorPrint,
+    async (_event, dataUrl: unknown) => {
+      await printImage(validateDataUrl(dataUrl));
+    },
+    { routes: EDITOR_ROUTES }
+  );
+  handle(
+    IPC.editorClose,
+    (event) => BrowserWindow.fromWebContents(event.sender)?.close(),
+    { routes: EDITOR_ROUTES }
+  );
 
-  handle(IPC.ocrLanguages, () => deps.ocr.languages());
-  handle(IPC.ocrRecognize, (_event, request: OcrRecognizeRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid OCR request');
-    const dataUrl = validateDataUrl(request.dataUrl);
-    const language = request.language;
-    if (language !== undefined && typeof language !== 'string') throw new Error('Invalid OCR language');
-    if (typeof language === 'string' && language.length > 32) throw new Error('Invalid OCR language');
-    return deps.ocr.recognize({ dataUrl, language: language || undefined });
+  handle(IPC.ocrLanguages, () => deps.ocr.languages(), { routes: OCR_ROUTES });
+  handle(
+    IPC.ocrRecognize,
+    (_event, request: OcrRecognizeRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid OCR request');
+      const dataUrl = validateDataUrl(request.dataUrl);
+      const language = request.language;
+      if (language !== undefined && typeof language !== 'string') throw new Error('Invalid OCR language');
+      if (typeof language === 'string' && !/^[A-Za-z0-9_-]{1,35}$/.test(language.trim())) {
+        throw new Error('Invalid OCR language');
+      }
+      return deps.ocr.recognize({ dataUrl, language: language || undefined });
+    },
+    { routes: OCR_ROUTES }
+  );
+  handle(
+    IPC.ocrCopyText,
+    (_event, text: unknown) => {
+      if (typeof text !== 'string' || !text.trim()) throw new Error('No text to copy');
+      if (text.length > 4_000_000) throw new Error('The extracted text is too large to copy');
+      deps.ocr.copyText(text);
+    },
+    { routes: OCR_ROUTES }
+  );
+  handle(
+    IPC.ocrSaveText,
+    (event, request: OcrSaveRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid text save request');
+      if (typeof request.text !== 'string' || !request.text.trim()) throw new Error('No text to save');
+      if (request.text.length > 4_000_000) throw new Error('The extracted text is too large to save');
+      if (request.suggestedName !== undefined && typeof request.suggestedName !== 'string') {
+        throw new Error('Invalid file name');
+      }
+      return deps.ocr.saveText(
+        {
+          text: request.text,
+          suggestedName: request.suggestedName?.slice(0, 160)
+        },
+        BrowserWindow.fromWebContents(event.sender)
+      );
+    },
+    { routes: OCR_ROUTES }
+  );
+  handle(IPC.ocrLanguageSettings, () => deps.ocr.openLanguageSettings(), {
+    routes: OCR_ROUTES
   });
-  handle(IPC.ocrCopyText, (_event, text: unknown) => {
-    if (typeof text !== 'string' || !text.trim()) throw new Error('No text to copy');
-    if (text.length > 4_000_000) throw new Error('The extracted text is too large to copy');
-    deps.ocr.copyText(text);
-  });
-  handle(IPC.ocrSaveText, (event, request: OcrSaveRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid text save request');
-    if (typeof request.text !== 'string' || !request.text.trim()) throw new Error('No text to save');
-    if (request.suggestedName !== undefined && typeof request.suggestedName !== 'string') {
-      throw new Error('Invalid file name');
-    }
-    return deps.ocr.saveText(
-      {
-        text: request.text,
-        suggestedName: request.suggestedName?.slice(0, 160)
-      },
-      BrowserWindow.fromWebContents(event.sender)
-    );
-  });
-  handle(IPC.ocrLanguageSettings, () => deps.ocr.openLanguageSettings());
 
   handle(IPC.libraryList, () => library.list());
   handle(IPC.libraryDeleteCapture, (_event, id: unknown) => library.deleteCapture(validateId(id)));
@@ -370,8 +552,7 @@ export function registerIpc(deps: IpcDependencies): void {
       title: 'Open an image',
       properties: ['openFile'],
       filters: [
-        { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] },
-        { name: 'All files', extensions: ['*'] }
+        { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'] }
       ]
     });
     if (result.canceled || !result.filePaths[0]) return null;
@@ -381,21 +562,30 @@ export function registerIpc(deps: IpcDependencies): void {
   });
   handle(IPC.libraryOpenCaptures, () => shell.openPath(appPaths().captures));
 
-  handle(IPC.updateCheck, (_event, manual: unknown) => updates.check(Boolean(manual)));
-  handle(IPC.updateStatus, () => updates.status());
-  handle(IPC.updateDismiss, (_event, kind: unknown) => {
-    if (kind !== 'later' && kind !== 'skip') throw new Error('Invalid update dismissal');
-    return updates.dismiss(kind);
+  handle(IPC.updateCheck, (_event, manual: unknown) => updates.check(Boolean(manual)), {
+    routes: UPDATE_ROUTES
   });
-  handle(IPC.updateOpen, () => updates.open());
-  handle(IPC.updateInstall, () => updates.install());
-  handle(IPC.updateDownload, () => updates.download());
-  handle(IPC.updateCancel, () => updates.cancel());
-  handle(IPC.updateCurrentProgress, () => updates.progress());
-  handle(IPC.updateWhatsNew, () => updates.whatsNew());
-  handle(IPC.updateMarkWhatsNewSeen, () => updates.markWhatsNewSeen());
-  handle(IPC.updateNotes, (_event, version: unknown) =>
-    updates.notes(typeof version === 'string' ? version : APP_VERSION)
+  handle(IPC.updateStatus, () => updates.status(), { routes: UPDATE_ROUTES });
+  handle(
+    IPC.updateDismiss,
+    (_event, kind: unknown) => {
+      if (kind !== 'later' && kind !== 'skip') throw new Error('Invalid update dismissal');
+      return updates.dismiss(kind);
+    },
+    { routes: UPDATE_ROUTES }
+  );
+  handle(IPC.updateOpen, () => updates.open(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateInstall, () => updates.install(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateDownload, () => updates.download(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateCancel, () => updates.cancel(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateCurrentProgress, () => updates.progress(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateWhatsNew, () => updates.whatsNew(), { routes: UPDATE_ROUTES });
+  handle(IPC.updateMarkWhatsNewSeen, () => updates.markWhatsNewSeen(), { routes: UPDATE_ROUTES });
+  handle(
+    IPC.updateNotes,
+    (_event, version: unknown) =>
+      updates.notes(typeof version === 'string' ? version.slice(0, 80) : APP_VERSION),
+    { routes: UPDATE_ROUTES }
   );
 
   handle(IPC.notifyShow, (_event, title: unknown, body: unknown) => {
@@ -408,134 +598,245 @@ export function registerIpc(deps: IpcDependencies): void {
     notification.show();
   });
 
-  handle(IPC.annotateToggle, () => deps.liveAnnotate.toggle());
-  handle(IPC.annotateStop, () => deps.liveAnnotate.stop());
-  handle(IPC.annotateCloseDecision, (event, decision: unknown) => {
-    if (decision !== 'clear' && decision !== 'keep' && decision !== 'cancel') {
-      throw new Error('Invalid close decision');
-    }
-    deps.liveAnnotate.closeDecision(event.sender.id, decision);
+  handle(IPC.annotateToggle, () => deps.liveAnnotate.toggle(), {
+    routes: ['/home', '/settings']
   });
-  handle(IPC.annotateGetInit, (event) => deps.liveAnnotate.getInit(event.sender.id));
-  handle(IPC.annotateSelectTool, (event, tool: unknown) => {
-    deps.liveAnnotate.selectTool(event.sender.id, tool);
+  handle(IPC.annotateStop, () => deps.liveAnnotate.stop(), {
+    routes: ANNOTATE_CONTROL_ROUTES
   });
-  handle(IPC.annotateMoveToolbar, (event, displayId: unknown) => {
-    deps.liveAnnotate.moveToolbar(event.sender.id, displayId);
+  handle(IPC.annotateResume, () => deps.liveAnnotate.resume(), {
+    routes: ANNOTATE_CONTROL_ROUTES
   });
-  handle(IPC.annotateToolbarDragBegin, (event, drag: unknown) =>
-    deps.liveAnnotate.beginToolbarDrag(event.sender.id, drag)
+  handle(
+    IPC.annotateCloseDecision,
+    (event, decision: unknown) => {
+      if (decision !== 'clear' && decision !== 'keep' && decision !== 'cancel') {
+        throw new Error('Invalid close decision');
+      }
+      deps.liveAnnotate.closeDecision(event.sender.id, decision);
+    },
+    { routes: ANNOTATE_ROUTES }
   );
-  handle(IPC.annotateToolbarDragEnd, (event, drag: unknown) => {
-    deps.liveAnnotate.endToolbarDrag(event.sender.id, drag);
+  handle(IPC.annotateGetInit, (event) => deps.liveAnnotate.getInit(event.sender.id), {
+    routes: ANNOTATE_ROUTES
   });
-  handle(IPC.annotateResume, () => deps.liveAnnotate.resume());
-  handle(IPC.annotateToolbarHover, (event, hover: unknown) => {
-    deps.liveAnnotate.setToolbarHover(event.sender.id, hover);
+  handle(
+    IPC.annotateSelectTool,
+    (event, tool: unknown) => {
+      deps.liveAnnotate.selectTool(event.sender.id, tool);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateMoveToolbar,
+    (event, displayId: unknown) => {
+      deps.liveAnnotate.moveToolbar(event.sender.id, displayId);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateToolbarDragBegin,
+    (event, drag: unknown) => deps.liveAnnotate.beginToolbarDrag(event.sender.id, drag),
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateToolbarDragEnd,
+    (event, drag: unknown) => {
+      deps.liveAnnotate.endToolbarDrag(event.sender.id, drag);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateToolbarHover,
+    (event, hover: unknown) => {
+      deps.liveAnnotate.setToolbarHover(event.sender.id, hover);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateHoldTool,
+    (event, tool: unknown) => {
+      deps.liveAnnotate.holdTool(event.sender.id, tool);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateSetPaused,
+    (event, paused: unknown) => {
+      deps.liveAnnotate.setPaused(event.sender.id, Boolean(paused));
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateSetLocked,
+    (event, locked: unknown) => {
+      deps.liveAnnotate.setLocked(event.sender.id, Boolean(locked));
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(IPC.annotateToggleSpotlight, (event) => deps.liveAnnotate.toggleSpotlight(event.sender.id), {
+    routes: ANNOTATE_ROUTES
   });
-  handle(IPC.annotateHoldTool, (event, tool: unknown) => {
-    deps.liveAnnotate.holdTool(event.sender.id, tool);
-  });
-  handle(IPC.annotateSetPaused, (event, paused: unknown) => {
-    deps.liveAnnotate.setPaused(event.sender.id, Boolean(paused));
-  });
-  handle(IPC.annotateSetLocked, (event, locked: unknown) => {
-    deps.liveAnnotate.setLocked(event.sender.id, Boolean(locked));
-  });
-  handle(IPC.annotateToggleSpotlight, (event) => deps.liveAnnotate.toggleSpotlight(event.sender.id));
   ipcMain.on(IPC.annotateDocument, (event, displayId: unknown, annotations: unknown) => {
+    if (!isTrustedIpcSender(event) || senderRoute(event) !== '/annotate') return;
+    if (typeof displayId !== 'number' || !Number.isFinite(displayId)) return;
     deps.liveAnnotate.setDocument(event.sender.id, displayId, annotations);
   });
-  handle(IPC.annotateMagnifierSource, (event) => deps.liveAnnotate.magnifierSource(event.sender.id));
-  handle(IPC.annotateSnapshotScreen, (event, point: unknown) => {
-    const target =
-      point &&
-      typeof point === 'object' &&
-      Number.isFinite((point as { x?: unknown }).x) &&
-      Number.isFinite((point as { y?: unknown }).y)
-        ? { x: Number((point as { x: number }).x), y: Number((point as { y: number }).y) }
-        : undefined;
-    return deps.liveAnnotate.snapshotScreen(event.sender.id, target);
+  handle(IPC.annotateMagnifierSource, (event) => deps.liveAnnotate.magnifierSource(event.sender.id), {
+    routes: ANNOTATE_ROUTES
   });
-  handle(IPC.annotateSaveSnapshot, (event, request: LiveAnnotateSnapshotRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
-    validateDataUrl(request.dataUrl);
-    return deps.liveAnnotate.saveSnapshot(event.sender.id, request);
-  });
-  handle(IPC.annotateSendToEditor, (event, request: LiveAnnotateSnapshotRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
-    validateDataUrl(request.dataUrl);
-    return deps.liveAnnotate.sendToEditor(event.sender.id, request);
-  });
-  handle(IPC.annotatePrintSnapshot, (event, dataUrl: unknown) => {
-    validateDataUrl(dataUrl);
-    return deps.liveAnnotate.printSnapshot(event.sender.id, dataUrl);
-  });
-  handle(IPC.annotateCopySnapshot, async (event, dataUrl: unknown) => {
-    await deps.liveAnnotate.copySnapshot(event.sender.id, dataUrl);
-  });
+  handle(
+    IPC.annotateSnapshotScreen,
+    (event, point: unknown) => {
+      const target =
+        point &&
+        typeof point === 'object' &&
+        Number.isFinite((point as { x?: unknown }).x) &&
+        Number.isFinite((point as { y?: unknown }).y)
+          ? { x: Number((point as { x: number }).x), y: Number((point as { y: number }).y) }
+          : undefined;
+      return deps.liveAnnotate.snapshotScreen(event.sender.id, target);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateSaveSnapshot,
+    (event, request: LiveAnnotateSnapshotRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
+      if (request.displayLabel !== undefined && typeof request.displayLabel !== 'string') {
+        throw new Error('Invalid snapshot request');
+      }
+      validateDataUrl(request.dataUrl);
+      return deps.liveAnnotate.saveSnapshot(event.sender.id, request);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateSendToEditor,
+    (event, request: LiveAnnotateSnapshotRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid snapshot request');
+      if (request.displayLabel !== undefined && typeof request.displayLabel !== 'string') {
+        throw new Error('Invalid snapshot request');
+      }
+      validateDataUrl(request.dataUrl);
+      return deps.liveAnnotate.sendToEditor(event.sender.id, request);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotatePrintSnapshot,
+    (event, dataUrl: unknown) => {
+      validateDataUrl(dataUrl);
+      return deps.liveAnnotate.printSnapshot(event.sender.id, dataUrl);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateCopySnapshot,
+    async (event, dataUrl: unknown) => {
+      validateDataUrl(dataUrl);
+      await deps.liveAnnotate.copySnapshot(event.sender.id, dataUrl);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
 
-  handle(IPC.recordingPermissions, async () => {
-    const recording = await deps.getRecording();
-    return recording.permissions();
-  });
-  handle(IPC.recordingRequestMicrophone, async (event) => {
-    const recording = await deps.getRecording();
-    return recording.requestMicrophoneAccess(event.sender.id);
-  });
-  handle(IPC.recordingMarkPermission, async (_event, kind: unknown, granted: unknown) => {
-    if (kind !== 'microphone' && kind !== 'screen') throw new Error('Invalid permission');
-    const recording = await deps.getRecording();
-    recording.markPermission(kind, Boolean(granted));
-  });
-  handle(IPC.recordingOpenSettings, async (_event, kind: unknown) => {
-    if (kind !== 'microphone' && kind !== 'screen' && kind !== 'system-audio') {
-      throw new Error('Invalid permission target');
-    }
-    const recording = await deps.getRecording();
-    return recording.openPrivacySettings(kind as RecordingPermissionKind);
-  });
-  handle(IPC.recordingBegin, async (event, request: RecordingStartRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid recording request');
-    const recording = await deps.getRecording();
-    return recording.begin(event.sender.id, request);
-  });
-  handle(IPC.recordingChunk, async (event, chunk: unknown) => {
-    const recording = await deps.getRecording();
-    return recording.appendChunk(event.sender.id, chunk);
-  });
-  handle(IPC.recordingFinish, async (event, request: RecordingFinishRequest) => {
-    if (!request || typeof request !== 'object') throw new Error('Invalid recording result');
-    const recording = await deps.getRecording();
-    return recording.finish(event.sender.id, request);
-  });
-  handle(IPC.recordingRead, async (event) => {
-    const recording = await deps.getRecording();
-    return recording.read(event.sender.id);
-  });
-  handle(IPC.recordingSave, async (event) => {
-    const recording = await deps.getRecording();
-    if (!recording.isActive()) throw new Error('No recording to save');
-    return recording.save(event.sender.id);
-  });
-  handle(IPC.recordingSaveGif, async (event, data: unknown) => {
-    const recording = await deps.getRecording();
-    if (!recording.isActive()) throw new Error('No recording to save');
-    return recording.saveGif(event.sender.id, data);
-  });
-  handle(IPC.recordingDiscard, async (event) => {
-    const recording = await deps.getRecording();
-    return recording.discard(event.sender.id);
-  });
+  handle(
+    IPC.recordingPermissions,
+    async () => {
+      const recording = await deps.getRecording();
+      return recording.permissions();
+    },
+    { routes: RECORDING_PERMISSION_ROUTES }
+  );
+  handle(
+    IPC.recordingRequestMicrophone,
+    async (event) => {
+      const recording = await deps.getRecording();
+      return recording.requestMicrophoneAccess(event.sender.id);
+    },
+    { routes: RECORDING_PERMISSION_ROUTES }
+  );
+  handle(
+    IPC.recordingMarkPermission,
+    async (_event, kind: unknown, granted: unknown) => {
+      if (kind !== 'microphone' && kind !== 'screen') throw new Error('Invalid permission');
+      const recording = await deps.getRecording();
+      recording.markPermission(kind, Boolean(granted));
+    },
+    { routes: RECORDING_PERMISSION_ROUTES }
+  );
+  handle(
+    IPC.recordingOpenSettings,
+    async (_event, kind: unknown) => {
+      if (kind !== 'microphone' && kind !== 'screen' && kind !== 'system-audio') {
+        throw new Error('Invalid permission target');
+      }
+      const recording = await deps.getRecording();
+      return recording.openPrivacySettings(kind as RecordingPermissionKind);
+    },
+    { routes: RECORDING_PERMISSION_ROUTES }
+  );
+  handle(
+    IPC.recordingBegin,
+    async (event, request: RecordingStartRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid recording request');
+      const recording = await deps.getRecording();
+      return recording.begin(event.sender.id, request);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingChunk,
+    async (event, chunk: unknown) => {
+      const recording = await deps.getRecording();
+      return recording.appendChunk(event.sender.id, chunk);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingFinish,
+    async (event, request: RecordingFinishRequest) => {
+      if (!request || typeof request !== 'object') throw new Error('Invalid recording result');
+      const recording = await deps.getRecording();
+      return recording.finish(event.sender.id, request);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingRead,
+    async (event) => {
+      const recording = await deps.getRecording();
+      return recording.read(event.sender.id);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingSave,
+    async (event) => {
+      const recording = await deps.getRecording();
+      if (!recording.isActive()) throw new Error('No recording to save');
+      return recording.save(event.sender.id);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingSaveGif,
+    async (event, data: unknown) => {
+      const recording = await deps.getRecording();
+      if (!recording.isActive()) throw new Error('No recording to save');
+      return recording.saveGif(event.sender.id, data);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingDiscard,
+    async (event) => {
+      const recording = await deps.getRecording();
+      return recording.discard(event.sender.id);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
 
-  handle(IPC.debugCaptureWindow, async (event, path: unknown) => {
-    if (typeof path !== 'string' || !path) throw new Error('Invalid path');
-    const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getFocusedWindow() ?? windows.allWindows()[0];
-    if (!win) throw new Error('No window to capture');
-    const image = await win.webContents.capturePage();
-    const target = resolve(path);
-    mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, image.toPNG());
-    return target;
-  });
+  handle(IPC.memoryStats, () => deps.memory.stats());
+  handle(IPC.memoryCollect, () => deps.memory.collect('manual', 'normal'));
 }

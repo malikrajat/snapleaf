@@ -38,6 +38,7 @@ import type {
   UpdateCheckResult,
   UpdateProgress
 } from '@shared/types';
+import type { MemoryStats } from '@shared/memory';
 import type {
   RecordingAudioSource,
   RecordingPermissionKind,
@@ -206,6 +207,8 @@ export function SettingsPage() {
   const [recordingReport, setRecordingReport] = useState<RecordingPermissionReport | null>(null);
   const [recordingReportError, setRecordingReportError] = useState<string | null>(null);
   const [recordingReportNonce, setRecordingReportNonce] = useState(0);
+  const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
+  const [cleaningMemory, setCleaningMemory] = useState(false);
 
   useEffect(() => {
     if (settings && !dirty) setDraft(settings);
@@ -240,6 +243,20 @@ export function SettingsPage() {
       alive = false;
     };
   }, [section, recordingReportNonce]);
+
+  useEffect(() => {
+    if (section !== 'advanced') return;
+    let alive = true;
+    api.memory
+      .stats()
+      .then((value) => {
+        if (alive) setMemoryStats(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [section]);
 
   useEffect(() => {
     if (!draft || !dirty) return;
@@ -329,6 +346,26 @@ export function SettingsPage() {
       await cancelUpdate();
     } catch (reason) {
       toast(errorMessage(reason), 'error');
+    }
+  };
+
+  const collectMemory = async () => {
+    if (cleaningMemory) return;
+    setCleaningMemory(true);
+    try {
+      const next = await api.memory.collect();
+      setMemoryStats(next);
+      const reclaimed = next.lastCollection?.freedBytes ?? 0;
+      toast(
+        reclaimed > 0
+          ? `Memory cleanup finished — ${formatBytes(reclaimed)} of temporary files reclaimed.`
+          : 'Memory cleanup finished.',
+        'success'
+      );
+    } catch (reason) {
+      toast(errorMessage(reason), 'error');
+    } finally {
+      setCleaningMemory(false);
     }
   };
 
@@ -1841,6 +1878,64 @@ export function SettingsPage() {
                   The manifest format, in-app install and checksum fields are documented in
                   docs/UPDATE-FEED.md.
                 </p>
+              </div>
+
+              <div className="settings-card">
+                <h3>Memory &amp; cleanup</h3>
+                <p className="settings-note">
+                  <Info size={14} />
+                  JavaScript and page memory is collected automatically by Chromium&apos;s V8 and
+                  Blink engines. Snapleaf&apos;s software collector complements them by releasing
+                  idle overlay renderers, temporary recording/OCR files, finished GIF buffers and
+                  stale previews without interrupting active work.
+                </p>
+                <div className="path-list">
+                  <div>
+                    <span>App working set</span>
+                    <code>{memoryStats ? formatBytes(memoryStats.totalWorkingSetBytes) : 'Measuring…'}</code>
+                  </div>
+                  <div>
+                    <span>Main process</span>
+                    <code>
+                      {memoryStats
+                        ? `${formatBytes(memoryStats.process.rssBytes)} RSS · ${formatBytes(memoryStats.process.heapUsedBytes)} heap`
+                        : '—'}
+                    </code>
+                  </div>
+                  <div>
+                    <span>System RAM free</span>
+                    <code>
+                      {memoryStats
+                        ? `${formatBytes(memoryStats.system.freeBytes)} of ${formatBytes(memoryStats.system.totalBytes)}`
+                        : '—'}
+                    </code>
+                  </div>
+                  <div>
+                    <span>Last cleanup</span>
+                    <code>
+                      {memoryStats?.lastCollection
+                        ? `${new Date(memoryStats.lastCollection.at).toLocaleTimeString()} · ${memoryStats.lastCollection.reason} · ${formatBytes(memoryStats.lastCollection.freedBytes)} temp files`
+                        : 'Not run yet'}
+                    </code>
+                  </div>
+                </div>
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="button ghost"
+                    onClick={() => void collectMemory()}
+                    disabled={cleaningMemory}
+                  >
+                    <Trash2 size={15} /> {cleaningMemory ? 'Cleaning…' : 'Clean up now'}
+                  </button>
+                  <button
+                    type="button"
+                    className="button ghost"
+                    onClick={() => void api.memory.stats().then(setMemoryStats).catch(() => undefined)}
+                  >
+                    <RefreshCw size={15} /> Refresh
+                  </button>
+                </div>
               </div>
 
               <div className="settings-card">

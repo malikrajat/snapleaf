@@ -1,5 +1,8 @@
 # Test report — Snapleaf 0.1.0
 
+> Historical report for the 0.x line. The local upload/share server described below was removed
+> in 7.0; see [SECURITY-AUDIT.md](SECURITY-AUDIT.md) for the current verification results.
+
 Date: 2026-11-23
 
 ## Environment

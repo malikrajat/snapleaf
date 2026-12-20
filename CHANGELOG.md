@@ -7,8 +7,17 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-20
+
 ### Added
 
+- **Software-level garbage collection.** Snapleaf's app-level resource collector
+  complements Chromium's V8/Blink garbage collectors without invoking or
+  conflicting with them. It reclaims idle prewarmed overlay renderers, abandoned
+  temp recording/OCR/update files, stale permission grants and recomputable
+  renderer caches (finished GIF buffers, stitched scroll canvases), at startup,
+  under memory pressure, and on demand from **Settings → Advanced → Memory &
+  cleanup** with live memory stats.
 - **A visible pause card.** Pausing live annotation now leaves a small
   always-on-top card with **Resume** and **End** buttons and the current
   shortcut, so a paused session no longer looks lost. **Resume** keeps the
@@ -30,6 +39,33 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Recording mute is now a labelled **Mute / Muted** control, available in the
   audio panel before recording starts and in the live dock. **Ctrl+M** toggles
   it while recording.
+- Hardened renderer sandboxing, navigation locks, strict CSP, per-window IPC
+  route authorization, path allowlists and Electron fuses in packaged builds.
+- Diagnostics now include a memory summary and the last software cleanup result.
+
+### Fixed
+
+- Released scroll-capture canvases, finished-GIF caches and overlay references
+  promptly instead of waiting for garbage collection timing.
+- Stopped the laser key-state helper process when the laser is idle.
+- Pruned stale display-capture and audio-probe permissions for closed windows.
+- Capped live-annotation mirrored documents and recording/import/update payload
+  sizes to prevent unbounded memory or disk use.
+- Avoided an overlay-release race that could look like a capture failure.
+
+### Security
+
+- Removed the arbitrary-path debug capture IPC and disabled packaged test file
+  hooks.
+- Restricted `shell.openPath` / `showItemInFolder` to Snapleaf-owned paths.
+- Required HTTPS update feeds in packaged builds and a verified SHA-256 checksum
+  (re-checked before launch) for in-app installer execution; added exclusive
+  temp-file creation, symlink rejection, installer extension allowlists and
+  download size limits.
+- Validated image data URLs, library metadata, OCR language tags, protocol
+  filenames and IPC payloads; hardened logging against injection.
+- Updated build-tooling transitive dependencies; `npm audit` reports zero
+  vulnerabilities.
 
 ## [5.0.0] - 2026-12-10
 

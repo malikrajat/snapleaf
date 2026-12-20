@@ -26,7 +26,9 @@ function waitForImage(win: BrowserWindow): Promise<boolean> {
 }
 
 export async function printImage(dataUrl: string): Promise<void> {
-  const html = `<!doctype html><html><head><meta charset="utf-8"/><title>Print screenshot</title>
+  const html = `<!doctype html><html><head><meta charset="utf-8"/>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"/>
+  <title>Print screenshot</title>
   <style>@page{margin:10mm}html,body{margin:0;padding:0}body{display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100vh;object-fit:contain}</style>
   </head><body><img src="${dataUrl}" alt="Screenshot"/></body></html>`;
   const win = new BrowserWindow({
@@ -35,8 +37,18 @@ export async function printImage(dataUrl: string): Promise<void> {
     height: 800,
     title: 'Print screenshot',
     autoHideMenuBar: true,
-    webPreferences: { sandbox: true, contextIsolation: true }
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      webSecurity: true,
+      devTools: false
+    }
   });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => event.preventDefault());
+  win.webContents.on('will-redirect', (event) => event.preventDefault());
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     const loaded = await waitForImage(win);

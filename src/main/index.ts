@@ -19,10 +19,14 @@ import { registerIpc } from './ipc';
 import { registerPrivilegedSchemes, registerSnapleafProtocol } from './protocol';
 import { log } from './logger';
 import { isDisplayCaptureAllowed } from './media-access';
+import { SoftwareGarbageCollector } from './memory-manager';
 import type { RecordingService } from './recording';
 import type { LiveAnnotationService } from './live-annotate';
 
 app.setName('Snapleaf');
+// Sandbox every renderer process at the Chromium level as well as setting
+// webPreferences.sandbox on each window (defence in depth).
+app.enableSandbox();
 // Keep dev/preview shortcuts from claiming the installed app's identity. A stray
 // Start-menu shortcut with the same AppUserModelID makes Windows show "Electron"
 // and the default icon instead of Snapleaf.
@@ -41,6 +45,8 @@ if (!gotLock) {
   let laser: LaserService | null = null;
   let systemHotkeys: SystemHotkeyManager | null = null;
   let tray: TrayManager | null = null;
+  let updates: UpdateService | null = null;
+  let memoryGc: SoftwareGarbageCollector | null = null;
   let recording: RecordingService | null = null;
   let loadingRecording: Promise<RecordingService> | null = null;
   let liveAnnotate: LiveAnnotationService | null = null;
@@ -217,7 +223,18 @@ if (!gotLock) {
       iconPath,
       broadcast
     });
+    updates = updateService;
     const ocrService = new OcrService(settingsStore);
+    const garbageCollector = new SoftwareGarbageCollector({
+      windows: windowManager,
+      releaseIdleOverlays: () => captureService.releaseIdleResources(),
+      isCapturing: () => captureService.isCapturing(),
+      activeRecordingPaths: () => recording?.protectedPaths() ?? new Set<string>(),
+      activeUpdatePaths: () => updateService.protectedPaths(),
+      pruneWebContents: (validIds) => recording?.pruneMediaPermissions(validIds)
+    });
+    memoryGc = garbageCollector;
+    garbageCollector.start();
 
     const hotkeyManager = new HotkeyManager(
       settingsStore,
@@ -246,6 +263,7 @@ if (!gotLock) {
       library: libraryStore,
       updates: updateService,
       ocr: ocrService,
+      memory: garbageCollector,
       iconPath,
       applySettings,
       getHotkeyStatuses: () => hotkeyManager.getStatuses(),
@@ -352,7 +370,9 @@ if (!gotLock) {
     }
 
     const hiddenLaunch = process.argv.includes('--hidden');
-    const capturePath = process.env.SNAPLEAF_CAPTURE_PATH;
+    // Automated UI capture hooks are development-only; a packaged install must
+    // never write arbitrary files or open arbitrary images from env variables.
+    const capturePath = app.isPackaged ? undefined : process.env.SNAPLEAF_CAPTURE_PATH;
     const shouldStayHidden = hiddenLaunch && trayManager.isReady();
     if (capturePath) {
       let target = windowManager.showHome();
@@ -385,6 +405,11 @@ if (!gotLock) {
     // Created after the visible windows so startup order is unchanged. Keeps one
     // hidden overlay per display ready so a capture shows instantly.
     captureService.prewarmOverlays();
+    // Reclaim abandoned temp recordings, OCR folders and old installers from a
+    // previous crash/session. Runs in the background and never touches active work.
+    void garbageCollector.collect('startup', 'normal').catch((error) => {
+      log.warn('Startup memory cleanup failed', { error: String(error) });
+    });
     const resyncOverlays = () => {
       captureService.prewarmOverlays();
       laserService.refreshWindow();
@@ -402,7 +427,7 @@ if (!gotLock) {
 
     setTimeout(() => void updateService.check(false), 2200);
 
-    if (process.env.SNAPLEAF_TEST_REGION === '1') {
+    if (!app.isPackaged && process.env.SNAPLEAF_TEST_REGION === '1') {
       setTimeout(() => void captureService.startRegion(), 1400);
     }
   }
@@ -423,6 +448,8 @@ if (!gotLock) {
     if (quitting) return;
     quitting = true;
     try {
+      memoryGc?.dispose();
+      updates?.dispose();
       recording?.dispose();
       capture?.dispose();
       hotkeys?.dispose();

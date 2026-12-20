@@ -1,6 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { installRendererGc } from './lib/renderer-gc';
 import './styles.css';
+
+installRendererGc();
 
 // Mark transparent/capture routes before React paints so a lazily loaded
 // recording window never flashes the app's light/dark background.
