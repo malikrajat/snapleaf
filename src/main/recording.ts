@@ -47,8 +47,11 @@ import type { SettingsStore } from './settings-store';
 import { appPaths } from './paths';
 import { log } from './logger';
 import { isDisplayCaptureAllowed } from './media-access';
+import { rememberRevealPath } from './path-access';
 
 type Platform = 'win32' | 'darwin' | 'linux' | 'other';
+/** Hard ceiling for one recording's temp file (about 2.5 hours at 60 fps). */
+const MAX_RECORDING_BYTES = 8 * 1024 * 1024 * 1024;
 
 interface RecordingServiceDeps {
   settings: SettingsStore;
@@ -193,6 +196,22 @@ export class RecordingService {
     return this.session?.phase === 'recording' || this.session?.phase === 'starting';
   }
 
+  /** Temp files the software collector must never delete while this session lives. */
+  protectedPaths(): ReadonlySet<string> {
+    const protectedPaths = new Set<string>();
+    if (!this.session) return protectedPaths;
+    protectedPaths.add(this.session.filePath);
+    if (this.session.savedPath) protectedPaths.add(this.session.savedPath);
+    return protectedPaths;
+  }
+
+  /** Drop remember-audio grants for overlay windows that have closed. */
+  pruneMediaPermissions(validIds: ReadonlySet<number>): void {
+    for (const id of [...this.mediaPermissionIds]) {
+      if (!validIds.has(id)) this.mediaPermissionIds.delete(id);
+    }
+  }
+
   permissions(): RecordingPermissionReport {
     const settings = this.deps.settings.get();
     const osMicrophone = readPermission('microphone');
@@ -265,6 +284,20 @@ export class RecordingService {
     if (!['none', 'microphone', 'system', 'both'].includes(request.audioSource)) {
       throw new Error('Invalid audio source');
     }
+    if (!request.region || typeof request.region !== 'object') {
+      throw new Error('Invalid recording region');
+    }
+    if (
+      !Number.isFinite(request.region.displayId) ||
+      !Number.isFinite(request.region.x) ||
+      !Number.isFinite(request.region.y) ||
+      !Number.isFinite(request.region.width) ||
+      !Number.isFinite(request.region.height)
+    ) {
+      throw new Error('Invalid recording region');
+    }
+    const microphoneId = typeof request.microphoneId === 'string' ? request.microphoneId.slice(0, 256) : '';
+    const microphoneLabel = typeof request.microphoneLabel === 'string' ? request.microphoneLabel.slice(0, 160) : '';
 
     const display = screen.getAllDisplays().find((item) => item.id === request.region.displayId);
     if (!display) throw new Error('The selected display is no longer available');
@@ -290,7 +323,7 @@ export class RecordingService {
     const id = `rec_${Date.now().toString(36)}_${randomBytes(3).toString('hex')}`;
     const tempPath = join(appPaths().recordings, `${id}.part`);
     mkdirSync(appPaths().recordings, { recursive: true });
-    const stream = createWriteStream(tempPath, { flags: 'w' });
+    const stream = createWriteStream(tempPath, { flags: 'wx' });
     stream.on('error', (error) => {
       log.error('Recording file write failed', { error: String(error) });
     });
@@ -331,8 +364,8 @@ export class RecordingService {
         }
       : current.capture.lastRegion;
     if (
-      current.recording.micDeviceId !== request.microphoneId ||
-      current.recording.micDeviceLabel !== request.microphoneLabel ||
+      current.recording.micDeviceId !== microphoneId ||
+      current.recording.micDeviceLabel !== microphoneLabel ||
       (keepsSelection &&
         (current.capture.lastRegion?.displayId !== region.displayId ||
           current.capture.lastRegion?.x !== region.x ||
@@ -345,8 +378,8 @@ export class RecordingService {
         capture: { ...current.capture, lastRegion },
         recording: {
           ...current.recording,
-          micDeviceId: request.microphoneId,
-          micDeviceLabel: request.microphoneLabel
+          micDeviceId: microphoneId,
+          micDeviceLabel: microphoneLabel
         }
       });
     }
@@ -374,6 +407,9 @@ export class RecordingService {
     }
     if (!buffer || buffer.byteLength === 0) return;
     if (buffer.byteLength > 64 * 1024 * 1024) throw new Error('Recording chunk is too large');
+    if (record.bytes + buffer.byteLength > MAX_RECORDING_BYTES) {
+      throw new Error('The recording is too large. Stop it and start a new one.');
+    }
     await new Promise<void>((resolve, reject) => {
       record.stream.write(buffer!, (error) => (error ? reject(error) : resolve()));
     });
@@ -510,6 +546,7 @@ export class RecordingService {
       : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { canceled: true };
     copyFileSync(record.filePath, result.filePath);
+    rememberRevealPath(result.filePath);
     record.savedPath = result.filePath;
     log.info('Recording saved', { path: result.filePath, bytes: record.bytes });
     return { canceled: false, path: result.filePath };
@@ -556,6 +593,7 @@ export class RecordingService {
       }
     }
     await writeFile(filePath, bytes);
+    rememberRevealPath(filePath);
     record.savedPath = filePath;
     log.info('GIF saved', { path: filePath, bytes: bytes.byteLength });
     return { canceled: false, path: filePath };
@@ -581,6 +619,7 @@ export class RecordingService {
 
   dispose(): void {
     const record = this.session;
+    this.mediaPermissionIds.clear();
     if (!record) return;
     try {
       record.stream.end();

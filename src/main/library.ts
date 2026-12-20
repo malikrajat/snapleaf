@@ -1,7 +1,6 @@
 import { nativeImage } from 'electron';
 import { EventEmitter } from 'node:events';
 import {
-  copyFileSync,
   existsSync,
   readFileSync,
   realpathSync,
@@ -10,7 +9,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, extname, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { CaptureRecord, CaptureSource, GalleryData } from '../shared/types';
 import { parseDataUrl } from './data-url';
@@ -21,6 +20,17 @@ interface LibraryFile {
   version: number;
   captures: CaptureRecord[];
 }
+
+const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
+const SUPPORTED_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'];
+const CAPTURE_SOURCES: readonly CaptureSource[] = [
+  'region',
+  'fullscreen',
+  'file',
+  'clipboard',
+  'annotation'
+];
+const ID_PATTERN = /^[A-Za-z0-9_-]{4,80}$/;
 
 function randomId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
@@ -40,6 +50,59 @@ function isInside(parent: string, child: string): boolean {
   return target === root || target.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
 }
 
+function positiveInt(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 100_000
+    ? Math.round(value)
+    : null;
+}
+
+/**
+ * Rebuilds a trustworthy record from disk. Anything with a path outside the
+ * captures directory, a traversing file name or malformed metadata is dropped,
+ * so a tampered library.json cannot point the editor or delete handler at an
+ * arbitrary file.
+ */
+function sanitizeRecord(value: unknown): CaptureRecord | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const id = typeof raw.id === 'string' && ID_PATTERN.test(raw.id) ? raw.id : null;
+  const filename = typeof raw.filename === 'string' ? raw.filename : '';
+  if (!id || !filename || filename !== basename(filename)) return null;
+  if (!SUPPORTED_EXTENSIONS.includes(extname(filename).toLowerCase())) return null;
+  if (!filename.startsWith(`${id}.`)) return null;
+  const folder = appPaths().captures;
+  const path = join(folder, filename);
+  if (!existsSync(path) || !statSync(path).isFile() || !isInside(folder, path)) return null;
+  const width = positiveInt(raw.width);
+  const height = positiveInt(raw.height);
+  if (!width || !height) return null;
+  const bytes =
+    typeof raw.bytes === 'number' && Number.isFinite(raw.bytes) && raw.bytes > 0
+      ? Math.round(raw.bytes)
+      : statSync(path).size;
+  const createdAt =
+    typeof raw.createdAt === 'string' && !Number.isNaN(Date.parse(raw.createdAt))
+      ? raw.createdAt
+      : new Date().toISOString();
+  const source = CAPTURE_SOURCES.includes(raw.source as CaptureSource)
+    ? (raw.source as CaptureSource)
+    : 'file';
+  const displayLabel =
+    typeof raw.displayLabel === 'string' ? raw.displayLabel.slice(0, 120) : undefined;
+  return {
+    id,
+    filename,
+    path,
+    url: `snapleaf://capture/${encodeURIComponent(filename)}`,
+    width,
+    height,
+    bytes,
+    createdAt,
+    source,
+    ...(displayLabel ? { displayLabel } : {})
+  };
+}
+
 export class Library extends EventEmitter {
   private data: LibraryFile;
 
@@ -52,10 +115,11 @@ export class Library extends EventEmitter {
   private load(): LibraryFile {
     try {
       const parsed = JSON.parse(readFileSync(appPaths().libraryFile, 'utf8')) as Partial<LibraryFile>;
-      return {
-        version: 1,
-        captures: Array.isArray(parsed.captures) ? parsed.captures : []
-      };
+      const rawCaptures = Array.isArray(parsed.captures) ? parsed.captures : [];
+      const captures = rawCaptures
+        .map((entry) => sanitizeRecord(entry))
+        .filter((record): record is CaptureRecord => record !== null);
+      return { version: 1, captures };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== 'ENOENT') log.warn('Could not read library index', { error: String(error) });
@@ -65,9 +129,9 @@ export class Library extends EventEmitter {
 
   private persist(): void {
     const file = appPaths().libraryFile;
-    const temporary = `${file}.tmp`;
+    const temporary = `${file}.${process.pid}.tmp`;
     try {
-      writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, 'utf8');
+      writeFileSync(temporary, `${JSON.stringify(this.data, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
       renameSync(temporary, file);
     } catch (error) {
       log.error('Could not persist library index', { error: String(error) });
@@ -76,7 +140,9 @@ export class Library extends EventEmitter {
 
   private prune(): void {
     const before = this.data.captures.length;
-    this.data.captures = this.data.captures.filter((record) => existsSync(record.path));
+    this.data.captures = this.data.captures.filter(
+      (record) => record.path === join(appPaths().captures, record.filename) && existsSync(record.path)
+    );
     if (this.data.captures.length !== before) this.persist();
   }
 
@@ -89,12 +155,12 @@ export class Library extends EventEmitter {
 
   addCapture(dataUrl: string, source: CaptureSource, displayLabel?: string): CaptureRecord {
     const { buffer, mime } = parseDataUrl(dataUrl);
-    if (mime !== 'image/png' && mime !== 'image/jpeg') throw new Error('Capture must be a PNG or JPEG image');
     const image = nativeImage.createFromBuffer(buffer);
     const size = image.getSize();
     if (!size.width || !size.height) throw new Error('Capture image could not be decoded');
     const id = randomId('cap');
-    const filename = `${id}.png`;
+    const extension = mime === 'image/jpeg' ? '.jpg' : '.png';
+    const filename = `${id}${extension}`;
     const path = join(appPaths().captures, filename);
     writeFileSync(path, buffer);
     const record: CaptureRecord = {
@@ -116,10 +182,14 @@ export class Library extends EventEmitter {
   }
 
   importImage(sourcePath: string): CaptureRecord {
-    if (!existsSync(sourcePath)) throw new Error('Image not found');
+    if (typeof sourcePath !== 'string' || !sourcePath || !existsSync(sourcePath)) {
+      throw new Error('Image not found');
+    }
     const ext = extname(sourcePath).toLowerCase();
-    const supported = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'];
-    if (!supported.includes(ext)) throw new Error('Unsupported image type');
+    if (!SUPPORTED_EXTENSIONS.includes(ext)) throw new Error('Unsupported image type');
+    const info = statSync(sourcePath);
+    if (!info.isFile()) throw new Error('Unsupported image type');
+    if (info.size <= 0 || info.size > MAX_IMPORT_BYTES) throw new Error('Image is too large');
     const buffer = readFileSync(sourcePath);
     const image = nativeImage.createFromBuffer(buffer);
     const size = image.getSize();
@@ -127,7 +197,9 @@ export class Library extends EventEmitter {
     const id = randomId('img');
     const filename = `${id}${ext === '.jpeg' ? '.jpg' : ext}`;
     const path = join(appPaths().captures, filename);
-    copyFileSync(sourcePath, path);
+    // Write the already-read/decoded bytes instead of re-reading the source,
+    // removing a time-of-check/time-of-use swap window.
+    writeFileSync(path, buffer);
     const record: CaptureRecord = {
       id,
       filename,
@@ -135,7 +207,7 @@ export class Library extends EventEmitter {
       url: `snapleaf://capture/${filename}`,
       width: size.width,
       height: size.height,
-      bytes: statSync(path).size,
+      bytes: buffer.byteLength,
       createdAt: new Date().toISOString(),
       source: 'file'
     };

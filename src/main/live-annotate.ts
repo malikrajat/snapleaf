@@ -56,6 +56,7 @@ export interface LiveAnnotationDeps {
 
 interface AnnotateEntry {
   win: BrowserWindow;
+  webContentsId: number;
   display: DisplayInfo;
 }
 
@@ -70,6 +71,8 @@ interface AnnotateDocument {
 const SNAPSHOT_SETTLE_MS = 180;
 /** Keep a single display document bounded during very long sessions. */
 const MAX_DOCUMENT_ITEMS = 6000;
+/** Serialized ceiling for one display document mirrored in main memory. */
+const MAX_DOCUMENT_BYTES = 8 * 1024 * 1024;
 const SPOTLIGHT_FALLBACK_SCALE = 0.62;
 
 function delay(ms: number): Promise<void> {
@@ -215,6 +218,7 @@ export class LiveAnnotationService {
   private spotlightTimer: ReturnType<typeof setInterval> | null = null;
   private spotlightQueryFailed = false;
   private disposed = false;
+  private documentSizeWarned = false;
   private drag:
     | {
         sourceDisplayId: number;
@@ -576,9 +580,26 @@ export class LiveAnnotationService {
   setDocument(senderId: number, displayId: unknown, annotations: unknown): void {
     const entry = this.entryForSender(senderId);
     if (!entry || !this.active) return;
+    if (typeof displayId !== 'number' || !Number.isFinite(displayId)) return;
     if (entry.display.id !== displayId) return;
     if (!Array.isArray(annotations)) return;
     const safe = annotations.slice(-MAX_DOCUMENT_ITEMS);
+    try {
+      // Bound main-process memory even if a compromised renderer sends very
+      // large stroke arrays. The renderer already trims its own history.
+      if (JSON.stringify(safe).length > MAX_DOCUMENT_BYTES) {
+        if (!this.documentSizeWarned) {
+          this.documentSizeWarned = true;
+          log.warn('Ignored an oversized live-annotation document', {
+            displayId: entry.display.id,
+            limitBytes: MAX_DOCUMENT_BYTES
+          });
+        }
+        return;
+      }
+    } catch {
+      return;
+    }
     this.documents.set(entry.display.id, {
       annotations: safe,
       // Drawings are stored in window-local coordinates, so moving a display
@@ -760,6 +781,9 @@ export class LiveAnnotationService {
     this.deps.windows.hideAnnotatePause();
     powerMonitor.removeListener('resume', this.onResume);
     powerMonitor.removeListener('unlock-screen', this.onResume);
+    for (const entry of this.windows.values()) {
+      revokeDisplayCapture(entry.webContentsId);
+    }
     this.windows.clear();
     this.documents.clear();
     this.deps.windows.destroyAnnotateWindows();
@@ -801,8 +825,8 @@ export class LiveAnnotationService {
     this.heldTool = null;
     this.spotlight = null;
     for (const entry of this.windows.values()) {
+      revokeDisplayCapture(entry.webContentsId);
       if (entry.win.isDestroyed()) continue;
-      revokeDisplayCapture(entry.win.webContents.id);
       if (!entry.win.webContents.isDestroyed()) {
         if (decision === 'clear') entry.win.webContents.send(IPC.annotateInit, null);
         entry.win.webContents.send(IPC.annotateState, this.state());
@@ -831,17 +855,23 @@ export class LiveAnnotationService {
     for (const [displayId, entry] of [...this.windows]) {
       if (wanted.has(displayId)) continue;
       this.windows.delete(displayId);
+      revokeDisplayCapture(entry.webContentsId);
       if (!entry.win.isDestroyed()) entry.win.destroy();
     }
     for (const display of displays) {
       let entry = this.windows.get(display.id);
       if (!entry || entry.win.isDestroyed() || entry.win.webContents.isDestroyed()) {
-        if (entry && !entry.win.isDestroyed()) {
+        if (entry) {
           this.windows.delete(display.id);
-          entry.win.destroy();
+          revokeDisplayCapture(entry.webContentsId);
+          if (!entry.win.isDestroyed()) entry.win.destroy();
         }
         const win = this.deps.windows.ensureAnnotateWindow(display.id, display.bounds);
-        entry = { win, display: toDisplayInfo(display, displays) };
+        entry = {
+          win,
+          webContentsId: win.webContents.id,
+          display: toDisplayInfo(display, displays)
+        };
         this.windows.set(display.id, entry);
         this.bindWindow(display.id, win);
         continue;
@@ -858,7 +888,8 @@ export class LiveAnnotationService {
     win.on('closed', () => {
       const entry = this.windows.get(displayId);
       const wasTracked = entry?.win === win;
-      if (wasTracked) {
+      if (wasTracked && entry) {
+        revokeDisplayCapture(entry.webContentsId);
         this.windows.delete(displayId);
         if (this.drag?.sourceDisplayId === displayId) this.cancelToolbarDrag();
       }
@@ -1071,7 +1102,7 @@ export class LiveAnnotationService {
       const output = await new Promise<string>((resolve, reject) => {
         execFile(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+          ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
           { windowsHide: true, timeout: 5000, maxBuffer: 4096 },
           (error, stdout) => {
             if (error) reject(error);

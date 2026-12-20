@@ -67,9 +67,9 @@ function readState(): UpdateState {
 
 function writeState(state: UpdateState): void {
   const file = appPaths().updateStateFile;
-  const temporary = `${file}.tmp`;
+  const temporary = `${file}.${process.pid}.tmp`;
   try {
-    writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+    writeFileSync(temporary, `${JSON.stringify(state, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
     renameSync(temporary, file);
   } catch (error) {
     log.warn('Could not persist update state', { error: String(error) });

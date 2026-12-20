@@ -13,6 +13,7 @@ import type {
 } from '../shared/types';
 import { formatFilename, sanitizeFilename } from '../shared/format';
 import { parseDataUrl } from './data-url';
+import { rememberRevealPath } from './path-access';
 import type { SettingsStore } from './settings-store';
 import { log } from './logger';
 
@@ -88,6 +89,16 @@ const TESSERACT_LANGUAGE_NAMES: Record<string, string> = {
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+const LANGUAGE_TAG_PATTERN = /^[A-Za-z0-9_-]{1,35}$/;
+
+function validateLanguage(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'string') throw new Error('Invalid OCR language');
+  const trimmed = value.trim();
+  if (!LANGUAGE_TAG_PATTERN.test(trimmed)) throw new Error('Invalid OCR language');
+  return trimmed;
 }
 
 /** Keep the OCR line breaks, but drop Windows/PowerShell carriage returns. */
@@ -171,21 +182,23 @@ export class OcrService {
   }
 
   async recognize(request: OcrRecognizeRequest): Promise<OcrRecognizeResult> {
+    if (!request || typeof request !== 'object') throw new Error('Invalid OCR request');
     const { buffer } = parseDataUrl(request.dataUrl);
     if (!buffer.byteLength) throw new Error('The selected area is empty');
+    const language = validateLanguage(request.language);
     if (process.platform === 'win32') {
-      const payload = await this.windowsScript('recognize', request.language, buffer);
+      const payload = await this.windowsScript('recognize', language, buffer);
       if (!payload.ok) throw new Error(payload.error || 'Windows OCR could not read this image');
       const rawLines = Array.isArray(payload.lines) ? payload.lines.map(String) : [];
       const text = normalizeText(payload.text ?? rawLines.join('\n'));
       return {
         text,
         lines: text ? text.split('\n') : rawLines,
-        language: payload.language ?? request.language ?? '',
+        language: payload.language ?? language ?? '',
         languageName: payload.languageName ?? payload.language ?? 'Windows OCR'
       };
     }
-    return this.tesseractRecognize(buffer, request.language);
+    return this.tesseractRecognize(buffer, language);
   }
 
   copyText(text: string): void {
@@ -221,6 +234,7 @@ export class OcrService {
       : await dialog.showSaveDialog(options);
     if (result.canceled || !result.filePath) return { canceled: true };
     writeFileSync(result.filePath, request.text, 'utf8');
+    rememberRevealPath(result.filePath);
     log.info('Extracted text saved', {
       path: result.filePath,
       characters: request.text.length
@@ -253,7 +267,7 @@ export class OcrService {
       if (!existsSync(scriptPath)) throw new Error('The Windows OCR helper script is missing');
       await runProcess(
         'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
+        ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', scriptPath],
         45_000,
         {
           SNAPLEAF_OCR_ACTION: action,
@@ -263,6 +277,9 @@ export class OcrService {
         }
       );
       if (!existsSync(resultPath)) throw new Error('Windows OCR did not return a result');
+      if (readFileSync(resultPath).byteLength > 8 * 1024 * 1024) {
+        throw new Error('Windows OCR returned an unexpectedly large result');
+      }
       const raw = readFileSync(resultPath, 'utf8').replace(/^\uFEFF/, '');
       return JSON.parse(raw) as OcrScriptPayload;
     } finally {
@@ -310,7 +327,9 @@ export class OcrService {
   ): Promise<OcrRecognizeResult> {
     const report = await this.tesseractLanguages();
     if (!report.supported) throw new Error(report.note ?? 'Tesseract OCR is unavailable');
-    const language = requestedLanguage || report.defaultTag || 'eng';
+    const requested = validateLanguage(requestedLanguage);
+    const language = requested || report.defaultTag || 'eng';
+    if (!LANGUAGE_TAG_PATTERN.test(language)) throw new Error('Invalid OCR language');
     const directory = mkdtempSync(join(tmpdir(), 'snapleaf-ocr-'));
     const imagePath = join(directory, 'capture.png');
     try {

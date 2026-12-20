@@ -147,10 +147,9 @@ export class WindowsKeyStateProbe {
         child = spawn(
           'powershell.exe',
           [
+            '-NoLogo',
             '-NoProfile',
             '-NonInteractive',
-            '-ExecutionPolicy',
-            'Bypass',
             '-WindowStyle',
             'Hidden',
             '-EncodedCommand',

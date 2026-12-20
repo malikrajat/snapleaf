@@ -160,6 +160,8 @@ export class LaserService {
     this.pressed.clear();
     this.blocked = false;
     this.stopWatchdog();
+    this.probeUnavailable = false;
+    this.probeWarned = false;
     this.hideWindow();
     if (this.started) {
       try {
@@ -182,15 +184,19 @@ export class LaserService {
     }, WATCHDOG_INTERVAL_MS);
   }
 
+  private stopProbe(): void {
+    this.probe?.stop();
+    this.probe = null;
+    this.probeStarting = false;
+    this.probePending = false;
+  }
+
   private stopWatchdog(): void {
     if (this.watchdog) {
       clearInterval(this.watchdog);
       this.watchdog = null;
     }
-    this.probe?.stop();
-    this.probe = null;
-    this.probeStarting = false;
-    this.probePending = false;
+    this.stopProbe();
     this.probeUnavailable = false;
     this.probeWarned = false;
   }
@@ -325,6 +331,9 @@ export class LaserService {
     this.active = false;
     this.drawing = false;
     this.lastMoveAt = 0;
+    // Release the PowerShell key-state helper as soon as the laser is idle; it
+    // is respawned lazily on the next activation if the hook misses a release.
+    this.stopProbe();
     if (options.clearPressed) this.pressed.clear();
     const win = this.windows.getLaser();
     if (win) {

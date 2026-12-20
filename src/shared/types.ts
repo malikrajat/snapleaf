@@ -1,4 +1,5 @@
 import type { LiveAnnotateTool, Settings } from './settings';
+import type { MemoryCleanupRequest, MemoryStats } from './memory';
 import type {
   MediaPermissionState,
   RecordingFileData,
@@ -553,8 +554,13 @@ export interface SnapleafApi {
     saveGif(data: ArrayBuffer): Promise<SaveResult>;
     discard(): Promise<void>;
   };
-  debug?: {
-    captureWindow(path: string): Promise<void>;
+  /** App-level (software) garbage collector for external resources and caches. */
+  memory: {
+    stats(): Promise<MemoryStats>;
+    /** Runs a cleanup pass now and returns the fresh stats. */
+    collect(): Promise<MemoryStats>;
+    /** Renderer hook fired on automatic or manual cleanup. */
+    onCleanup(callback: (request: MemoryCleanupRequest) => void): () => void;
   };
 }
 
@@ -678,6 +684,7 @@ export const IPC = {
   recordingSaveGif: 'recording:save-gif',
   recordingDiscard: 'recording:discard',
 
-  debugCaptureWindow: 'debug:capture-window',
-  debugOpenFixtureEditor: 'debug:open-fixture-editor'
+  memoryStats: 'memory:stats',
+  memoryCollect: 'memory:collect',
+  memoryCleanup: 'memory:cleanup'
 } as const;

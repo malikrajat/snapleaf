@@ -208,8 +208,10 @@ const api: SnapleafApi = {
     saveGif: (data: ArrayBuffer) => ipcRenderer.invoke(IPC.recordingSaveGif, data),
     discard: () => ipcRenderer.invoke(IPC.recordingDiscard)
   },
-  debug: {
-    captureWindow: (path: string) => ipcRenderer.invoke(IPC.debugCaptureWindow, path)
+  memory: {
+    stats: () => ipcRenderer.invoke(IPC.memoryStats),
+    collect: () => ipcRenderer.invoke(IPC.memoryCollect),
+    onCleanup: (callback) => on(IPC.memoryCleanup, callback)
   }
 };
 

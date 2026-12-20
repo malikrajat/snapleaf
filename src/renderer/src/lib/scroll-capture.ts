@@ -73,6 +73,7 @@ export class ScrollCaptureSession {
     await this.loopPromise;
     this.loopPromise = null;
     if (!this.output || !this.outputContext || this.currentHeight <= 0) {
+      this.releaseCanvases();
       throw new Error('No page frames were captured. Scroll inside the selection and try again.');
     }
     const finalCanvas = document.createElement('canvas');
@@ -81,8 +82,12 @@ export class ScrollCaptureSession {
     const context = finalCanvas.getContext('2d');
     if (!context) throw new Error('The full-page image could not be created.');
     context.drawImage(this.output, 0, 0, this.outputWidth, this.currentHeight, 0, 0, this.outputWidth, this.currentHeight);
+    const dataUrl = finalCanvas.toDataURL('image/png');
+    // Release the multi-megabyte stitching canvases as soon as the PNG data
+    // URL exists; the caller no longer needs the session's backing stores.
+    this.releaseCanvases();
     return {
-      dataUrl: finalCanvas.toDataURL('image/png'),
+      dataUrl,
       width: this.outputWidth,
       height: this.currentHeight,
       truncated: this.truncated
@@ -93,11 +98,21 @@ export class ScrollCaptureSession {
     this.active = false;
     await this.loopPromise;
     this.loopPromise = null;
+    this.releaseCanvases();
+  }
+
+  private releaseCanvases(): void {
+    for (const canvas of [this.output, this.frameCanvas]) {
+      if (!canvas) continue;
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     this.output = null;
     this.outputContext = null;
     this.frameCanvas = null;
     this.frameContext = null;
     this.previous = null;
+    this.currentHeight = 0;
   }
 
   private async loop(): Promise<void> {
@@ -237,6 +252,8 @@ export class ScrollCaptureSession {
     const context = grown.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('The full-page canvas could not grow.');
     context.drawImage(canvas, 0, 0);
+    canvas.width = 0;
+    canvas.height = 0;
     this.output = grown;
     this.outputContext = context;
   }

@@ -48,7 +48,10 @@ intentionally replaced; **Todo** = not implemented.
 | Copy | Done | **Done** | PNG to clipboard (Electron 45 ClipboardItem); inline and editor |
 | Save | Done | **Done** | PNG/JPEG, quality, filename pattern, folder; inline and editor, with a stable dialog parent so inline Save writes the file |
 | Print | Done | **Done** | System print dialog from inline or editor |
-| Upload | Done | **Different** | Built-in local server instead of prntscr.com; inline Share |
+> Historical comparison for the 5.x line. The local upload/share server and upload window were
+> removed in 7.0; current builds are screenshot/recording/annotation tools with no sharing server.
+
+| Upload | Done | **Removed in 7.0** | No upload/share server; screenshots stay local |
 | Online editor | Vendor service | **Different** | Local editor; no round trip |
 
 ## Sharing & gallery

@@ -1,5 +1,6 @@
-import { BrowserWindow, shell, screen } from 'electron';
-import { join } from 'node:path';
+import { app, BrowserWindow, shell, screen } from 'electron';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { IPC, type DisplayInfo } from '../shared/types';
 import { log } from './logger';
 
@@ -23,7 +24,81 @@ function markOverlayNonOccluding(win: BrowserWindow): void {
 
 const PRELOAD = join(__dirname, '../preload/index.js');
 const RENDERER_HTML = join(__dirname, '../renderer/index.html');
-const DEV_URL = process.env['ELECTRON_RENDERER_URL'];
+// A packaged build must never load a remote development URL from the environment.
+const DEV_URL = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL'];
+
+function comparablePath(value: string): string {
+  const resolved = resolve(value);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+/** Only ordinary web/mail links may leave the app for the system browser. */
+export function isSafeExternalUrl(value: string): boolean {
+  if (typeof value !== 'string' || !value || value.length > 2048) return false;
+  if (/[\u0000-\u001f]/.test(value)) return false;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'mailto:') return true;
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/** True only for Snapleaf's own renderer document (file build or dev server). */
+export function isAppRendererUrl(value: string): boolean {
+  if (typeof value !== 'string' || !value || value.length > 8192) return false;
+  try {
+    const parsed = new URL(value);
+    if (DEV_URL) {
+      const dev = new URL(DEV_URL);
+      return parsed.origin === dev.origin;
+    }
+    if (parsed.protocol !== 'file:' || parsed.host || parsed.search) return false;
+    return comparablePath(fileURLToPath(parsed)) === comparablePath(RENDERER_HTML);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every IPC handler checks that the sender is the top-level frame of a
+ * Snapleaf renderer. This blocks local file navigation, injected iframes and
+ * auxiliary windows from reaching the privileged preload API.
+ */
+export function isTrustedIpcSender(
+  event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent
+): boolean {
+  try {
+    const contents = event.sender;
+    if (!contents || contents.isDestroyed()) return false;
+    const frame = event.senderFrame;
+    const main = contents.mainFrame;
+    if (!frame || !main) return false;
+    if (frame.parent !== null) return false;
+    if (
+      frame.frameTreeNodeId !== main.frameTreeNodeId ||
+      frame.processId !== main.processId ||
+      frame.routingId !== main.routingId
+    ) {
+      return false;
+    }
+    return isAppRendererUrl(frame.url);
+  } catch {
+    return false;
+  }
+}
+
+/** Route hash of the calling renderer, used for per-window IPC authorization. */
+export function senderRoute(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): string {
+  try {
+    const url = new URL(event.senderFrame?.url ?? '');
+    const raw = (url.hash.replace(/^#/, '') || '/home').split('?')[0];
+    return raw || '/home';
+  } catch {
+    return '';
+  }
+}
 
 const ANNOTATE_DRAG_HTML = `<!doctype html>
 <html>
@@ -76,7 +151,15 @@ function commonOptions(icon: string, overlay = false): Electron.BrowserWindowCon
       preload: PRELOAD,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      // All renderers run sandboxed. The preload only uses contextBridge and
+      // ipcRenderer, both available inside Chromium's sandbox.
+      sandbox: true,
+      webviewTag: false,
+      nodeIntegrationInWorker: false,
+      nodeIntegrationInSubFrames: false,
+      allowRunningInsecureContent: false,
+      safeDialogs: true,
+      devTools: !app.isPackaged,
       spellcheck: false,
       webSecurity: true,
       // Pre-warmed overlay windows stay hidden until a capture is ready. Keep
@@ -87,18 +170,19 @@ function commonOptions(icon: string, overlay = false): Electron.BrowserWindowCon
   };
 }
 
-function lockNavigation(win: BrowserWindow): void {
+export function lockNavigation(win: BrowserWindow): void {
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    if (isSafeExternalUrl(url)) void shell.openExternal(url, { activate: false });
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (event, url) => {
-    const current = win.webContents.getURL();
-    if (url !== current && !url.startsWith('file://') && !url.startsWith(DEV_URL ?? 'http://localhost')) {
-      event.preventDefault();
-      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
-    }
-  });
+  const guard = (event: Electron.Event, url: string) => {
+    if (isAppRendererUrl(url)) return;
+    event.preventDefault();
+    if (isSafeExternalUrl(url)) void shell.openExternal(url, { activate: false });
+  };
+  win.webContents.on('will-navigate', guard);
+  win.webContents.on('will-redirect', guard);
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
 }
 
 export class WindowManager {
@@ -337,12 +421,20 @@ export class WindowManager {
   }
 
   /** Destroy every overlay window so its renderer process and memory are released. */
-  releaseOverlays(): void {
-    for (const win of [...this.overlays.values()]) {
-      if (!win.isDestroyed()) win.destroy();
-    }
+  releaseOverlays(): number {
+    const wins = [...this.overlays.values()];
+    // Clear the maps first so the closed handlers treat this as an intentional
+    // release rather than an unexpected overlay failure that cancels a capture.
     this.overlays.clear();
     this.overlayKeys.clear();
+    let released = 0;
+    for (const win of wins) {
+      if (!win.isDestroyed()) {
+        win.destroy();
+        released += 1;
+      }
+    }
+    return released;
   }
 
   async hideForCapture(): Promise<BrowserWindow[]> {
@@ -448,6 +540,8 @@ export class WindowManager {
     win.once('ready-to-show', reveal);
     win.webContents.once('did-finish-load', reveal);
     win.on('closed', () => {
+      if (fallback) clearTimeout(fallback);
+      fallback = null;
       if (this.annotatePause === win) this.annotatePause = null;
       const wasProgrammatic = this.annotatePauseClosing;
       this.annotatePauseClosing = false;
@@ -497,6 +591,7 @@ export class WindowManager {
       }
     });
     this.annotateDrag = win;
+    lockNavigation(win);
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     win.setIgnoreMouseEvents(true);
@@ -508,8 +603,9 @@ export class WindowManager {
     };
     win.once('ready-to-show', reveal);
     win.webContents.once('did-finish-load', reveal);
-    setTimeout(reveal, 400);
+    const fallback = setTimeout(reveal, 400);
     win.on('closed', () => {
+      clearTimeout(fallback);
       if (this.annotateDrag === win) this.annotateDrag = null;
     });
     void win

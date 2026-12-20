@@ -6,7 +6,9 @@ import {
   chmodSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
+  realpathSync,
   rmSync,
   statSync
 } from 'node:fs';
@@ -37,6 +39,7 @@ import { changelogEntry } from './changelog';
 import { log } from './logger';
 import type { SettingsStore } from './settings-store';
 import { loadUpdateState, saveUpdateState } from './update-state';
+import { rememberRevealPath } from './path-access';
 import type { WindowManager } from './windows';
 
 /** How long a successful check is trusted before asking again. */
@@ -52,6 +55,8 @@ const QUIT_BEHIND_INSTALLER_MS = 2_200;
 /** The folder under the system temp directory where installers wait. */
 const UPDATE_FOLDER = 'snapleaf-update';
 const RELEASES_URL = 'https://github.com/malikrajat/snapleaf/releases';
+/** Hard ceiling for an update download so a bad server cannot fill the disk. */
+const MAX_UPDATE_BYTES = 1024 * 1024 * 1024;
 
 interface UpdateServiceOptions {
   settings: SettingsStore;
@@ -80,6 +85,7 @@ export class UpdateService {
 
   private downloadController: AbortController | null = null;
   private downloadGeneration = 0;
+  private activeDownloadTarget: string | null = null;
   private cancelRequested = false;
   private lastProgressAt = 0;
   private progressState: UpdateProgress = {
@@ -127,8 +133,11 @@ export class UpdateService {
       this.lastResult?.downloadAsset?.url ??
       this.lastResult?.update?.downloadUrl ??
       this.lastResult?.update?.releaseUrl;
-    if (!url) return;
-    await shell.openExternal(url);
+    if (!url || !this.isAllowedUrl(url)) {
+      log.warn('Refused to open an untrusted update link');
+      return;
+    }
+    await shell.openExternal(url, { activate: false });
   }
 
   /**
@@ -161,6 +170,20 @@ export class UpdateService {
       return this.failProgress('This release has no file for this computer.');
     }
     return this.performDownload(asset, false);
+  }
+
+  /** Files the software collector must leave alone (active or offered downloads). */
+  protectedPaths(): ReadonlySet<string> {
+    const paths = new Set<string>();
+    if (this.activeDownloadTarget) paths.add(this.activeDownloadTarget);
+    if (this.progressState.path) paths.add(this.progressState.path);
+    return paths;
+  }
+
+  /** Abort any in-flight check/download when the app is quitting. */
+  dispose(): void {
+    this.downloadController?.abort();
+    this.downloadController = null;
   }
 
   /** Stops a download in flight and removes the partial file. */
@@ -307,10 +330,13 @@ export class UpdateService {
       });
     }
 
-    const feedUrl = process.env.SNAPLEAF_UPDATE_FEED?.trim() || preferences.feedUrl;
-    if (!/^https?:\/\//i.test(feedUrl)) {
+    // The env override is a development/test hook only; packaged builds read
+    // the saved setting and require HTTPS.
+    const envFeed = app.isPackaged ? undefined : process.env.SNAPLEAF_UPDATE_FEED?.trim();
+    const feedUrl = envFeed || preferences.feedUrl.trim();
+    if (!isAllowedFeedUrl(feedUrl)) {
       return this.fail(
-        'The update manifest URL must start with http:// or https://.',
+        'The update manifest URL must use https:// (http://127.0.0.1 is allowed only in development).',
         manual
       );
     }
@@ -541,6 +567,11 @@ export class UpdateService {
         'The update download link is not from a trusted HTTPS host. Open the release page instead.'
       );
     }
+    if (install && !asset.sha256) {
+      return this.failProgress(
+        'This release does not include a SHA-256 checksum, so Snapleaf will not run it automatically. Download the file or open the release page instead.'
+      );
+    }
 
     this.cancelRequested = false;
     const generation = ++this.downloadGeneration;
@@ -550,6 +581,11 @@ export class UpdateService {
     // Never overwrite an existing (possibly still-locked) installer or download.
     // Each retry gets a fresh name such as `Snapleaf-6.0.0-Setup (2).exe`.
     const target = uniquePath(targetDir, sanitizeFileName(asset.name));
+    if (!isInside(targetDir, target)) {
+      return this.failProgress('The update file name was not valid.');
+    }
+    let createdTarget = false;
+    this.activeDownloadTarget = target;
 
     this.setProgress({
       state: 'downloading',
@@ -562,9 +598,12 @@ export class UpdateService {
     });
 
     try {
-      await this.downloadFile(asset, target);
+      await this.downloadFile(asset, target, () => {
+        createdTarget = true;
+      });
 
       if (!install) {
+        rememberRevealPath(target);
         this.setProgress({
           state: 'downloaded',
           received: asset.size ?? this.progressState.received,
@@ -599,10 +638,12 @@ export class UpdateService {
       // delete its file or overwrite its progress.
       if (generation !== this.downloadGeneration) return this.progress();
 
-      try {
-        rmSync(target, { force: true });
-      } catch {
-        // A file that cannot be removed costs nothing else.
+      if (createdTarget) {
+        try {
+          rmSync(target, { force: true });
+        } catch {
+          // A file that cannot be removed costs nothing else.
+        }
       }
 
       if (error instanceof DownloadCancelled || this.cancelRequested) {
@@ -628,11 +669,18 @@ export class UpdateService {
       });
       return this.failProgress(message);
     } finally {
-      if (generation === this.downloadGeneration) this.downloadController = null;
+      if (generation === this.downloadGeneration) {
+        this.downloadController = null;
+        this.activeDownloadTarget = null;
+      }
     }
   }
 
-  private async downloadFile(asset: UpdateAsset, target: string): Promise<void> {
+  private async downloadFile(
+    asset: UpdateAsset,
+    target: string,
+    onOpened?: () => void
+  ): Promise<void> {
     const controller = new AbortController();
     this.downloadController = controller;
 
@@ -654,13 +702,17 @@ export class UpdateService {
       throw new Error('The update server sent an empty response.');
     }
 
-    const total =
-      Number(response.headers.get('content-length') ?? 0) || asset.size || 0;
+    const headerLength = Number(response.headers.get('content-length') ?? 0) || 0;
+    const total = headerLength || asset.size || 0;
+    if (total > MAX_UPDATE_BYTES) {
+      throw new Error('The update download is larger than Snapleaf allows.');
+    }
     mkdirSync(dirname(target), { recursive: true });
 
     let handle: FileHandle;
     try {
       handle = await openDownloadFile(target);
+      onOpened?.();
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       log.warn('Could not open the update download file', { target, error: detail });
@@ -683,8 +735,11 @@ export class UpdateService {
         if (done) break;
         if (controller.signal.aborted || this.cancelRequested) throw new DownloadCancelled();
 
-        await handle.write(value);
         received += value.length;
+        if (received > MAX_UPDATE_BYTES) {
+          throw new Error('The update download is larger than Snapleaf allows.');
+        }
+        await handle.write(value);
 
         const now = Date.now();
         if (now - this.lastProgressAt >= PROGRESS_STEP_MS || (total > 0 && received >= total)) {
@@ -728,19 +783,34 @@ export class UpdateService {
   }
 
   private async launchInstaller(path: string, asset: UpdateAsset): Promise<void> {
-    if (!isInside(join(app.getPath('temp'), UPDATE_FOLDER), path)) {
+    if (!asset.sha256) {
+      throw new Error('Refusing to run an update without a verified SHA-256 checksum.');
+    }
+    const updateRoot = join(app.getPath('temp'), UPDATE_FOLDER);
+    if (!isInside(updateRoot, path)) {
       throw new Error('Refusing to run a file outside the update folder.');
     }
-    if (!existsSync(path) || !statSync(path).isFile()) {
+    if (!existsSync(path) || lstatSync(path).isSymbolicLink() || !statSync(path).isFile()) {
       throw new Error('The downloaded installer is missing.');
     }
+    if (!isInside(updateRoot, realpathSync(path))) {
+      throw new Error('Refusing to run a linked file outside the update folder.');
+    }
+    // Re-check immediately before execution to close the window between the
+    // download-time verification and launching the file.
+    if ((await sha256Of(path)) !== asset.sha256) {
+      throw new Error('The downloaded installer changed after verification, so it was not run.');
+    }
+    const name = asset.name.toLowerCase();
 
     if (process.platform === 'win32') {
-      if (asset.name.toLowerCase().endsWith('.msi')) {
+      if (name.endsWith('.msi')) {
         const failure = await shell.openPath(path);
         if (failure) throw new Error(failure);
-      } else {
+      } else if (name.endsWith('.exe')) {
         await spawnDetached(path, []);
+      } else {
+        throw new Error('This update file is not a Windows installer.');
       }
       this.setProgress({
         state: 'started',
@@ -757,6 +827,9 @@ export class UpdateService {
     }
 
     if (process.platform === 'darwin') {
+      if (!name.endsWith('.dmg') && !name.endsWith('.pkg')) {
+        throw new Error('This update file is not a macOS installer.');
+      }
       const failure = await shell.openPath(path);
       if (failure) throw new Error(failure);
       this.setProgress({
@@ -770,7 +843,7 @@ export class UpdateService {
       return;
     }
 
-    if (asset.name.toLowerCase().endsWith('.appimage')) {
+    if (name.endsWith('.appimage')) {
       chmodSync(path, 0o755);
       await spawnDetached('sh', ['-c', 'sleep 2; exec "$1"', 'snapleaf-update', path]);
       this.setProgress({
@@ -787,6 +860,9 @@ export class UpdateService {
       return;
     }
 
+    if (!name.endsWith('.deb') && !name.endsWith('.rpm')) {
+      throw new Error('This update file is not a Linux package.');
+    }
     const failure = await shell.openPath(path);
     if (failure) throw new Error(failure);
     this.setProgress({
@@ -830,6 +906,8 @@ export class UpdateService {
     try {
       const url = new URL(value);
       if (url.protocol !== 'https:') return false;
+      if (url.username || url.password) return false;
+      if (!url.hostname) return false;
 
       const host = url.hostname.toLowerCase();
       if (
@@ -844,13 +922,34 @@ export class UpdateService {
 
       const feed = this.lastFeedUrl ?? this.deps.settings.get().updates.feedUrl;
       try {
-        return new URL(feed).origin === url.origin;
+        if (!isAllowedFeedUrl(feed)) return false;
+        const feedUrl = new URL(feed);
+        return feedUrl.protocol === 'https:' && feedUrl.origin === url.origin;
       } catch {
         return false;
       }
     } catch {
       return false;
     }
+  }
+}
+
+function isLocalTestHost(url: URL): boolean {
+  const host = url.hostname.toLowerCase();
+  return host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1';
+}
+
+function isAllowedFeedUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return false;
+    if (url.protocol === 'https:') return Boolean(url.hostname);
+    if (url.protocol !== 'http:') return false;
+    // Plain HTTP manifest feeds are a development/test convenience for a local
+    // loopback server only; packaged builds and remote feeds require HTTPS.
+    return !app.isPackaged && isLocalTestHost(url);
+  } catch {
+    return false;
   }
 }
 
@@ -886,7 +985,9 @@ async function openDownloadFile(target: string): Promise<FileHandle> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= 5; attempt += 1) {
     try {
-      return await open(target, 'w');
+      // 'wx' refuses to follow a pre-existing symlink/file in the shared temp
+      // folder, preventing a local file-overwrite race.
+      return await open(target, 'wx');
     } catch (error) {
       lastError = error;
       if (attempt < 5 && isSharingViolation(error)) {
@@ -926,10 +1027,17 @@ function uniquePath(dir: string, name: string): string {
   return join(dir, `${stem}-${Date.now()}${extension}`);
 }
 
-/** True when `path` resolves inside `dir`. */
+/** True when `path` resolves inside `dir` (canonicalised when it exists). */
 function isInside(dir: string, path: string): boolean {
-  const root = resolve(dir);
-  const target = resolve(path);
+  const canonical = (value: string): string => {
+    try {
+      return realpathSync(value);
+    } catch {
+      return resolve(value);
+    }
+  };
+  const root = canonical(dir);
+  const target = canonical(path);
   return target === root || target.startsWith(`${root}${sep}`);
 }
 

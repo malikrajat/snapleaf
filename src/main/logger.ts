@@ -22,10 +22,16 @@ function rotateIfNeeded(file: string): void {
   }
 }
 
+function oneLine(value: string, max: number): string {
+  const clean = value.replace(/[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]+/g, ' ');
+  return clean.length > max ? `${clean.slice(0, max)}…` : clean;
+}
+
 function write(level: 'INFO' | 'WARN' | 'ERROR', message: string, meta?: unknown): void {
   const timestamp = new Date().toISOString();
-  const detail = meta === undefined ? '' : ` ${safeJson(meta)}`;
-  const line = `[${timestamp}] [${level}] ${message}${detail}\n`;
+  const safeMessage = oneLine(String(message), 4000);
+  const detail = meta === undefined ? '' : ` ${oneLine(safeJson(meta), 8000)}`;
+  const line = `[${timestamp}] [${level}] ${safeMessage}${detail}\n`;
   if (level === 'ERROR') console.error(line.trimEnd());
   else if (level === 'WARN') console.warn(line.trimEnd());
   else console.log(line.trimEnd());
@@ -40,7 +46,7 @@ function write(level: 'INFO' | 'WARN' | 'ERROR', message: string, meta?: unknown
 
 function safeJson(value: unknown): string {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value) ?? '';
   } catch {
     return String(value);
   }

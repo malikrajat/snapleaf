@@ -94,7 +94,10 @@ function readTakeoverState(): TakeoverState | null {
 
 function writeTakeoverState(state: TakeoverState): void {
   try {
-    writeFileSync(appPaths().systemHotkeysFile, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+    writeFileSync(appPaths().systemHotkeysFile, `${JSON.stringify(state, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600
+    });
   } catch (error) {
     log.warn('Could not remember the Windows Print Screen setting', { error: String(error) });
   }

@@ -1,7 +1,7 @@
 {
   "name": "snapleaf",
-  "version": "7.0.0",
-  "description": "Fast, local-first screenshot and screen recording with annotation and sharing.",
+  "version": "7.1.0",
+  "description": "Fast, local-first screenshot and screen recording with annotation.",
   "main": "./out/main/index.js",
   "author": {
     "name": "Rajat Malik",
@@ -37,14 +37,12 @@
     "gifenc": "^1.0.3",
     "lucide-react": "^1.78.0",
     "node-screenshots": "0.2.8",
-    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "uiohook-napi": "1.5.5"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",
-    "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.3.0",
@@ -69,6 +67,14 @@
       "package.json"
     ],
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "npmRebuild": false,
     "asarUnpack": [
       "node_modules/uiohook-napi/**",
@@ -139,6 +145,17 @@
         "to": "ocr-windows.ps1"
       }
     ]
+  },
+  "overrides": {
+    "cross-spawn": "7.1.2",
+    "tar": "8.1.10",
+    "glob": "14.0.9",
+    "minimatch": "11.0.19",
+    "semver": "7.8.6",
+    "rimraf": "6.1.5",
+    "@electron/asar": "4.3.4",
+    "@electron/universal": "3.0.6",
+    "electron-winstaller": "5.4.4"
   },
   "engines": {
     "node": ">=22.23.4"
