@@ -18,6 +18,29 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The remembered last selection ("Keep selection") is no longer dropped on
   displays with large Windows display IDs.
 
+
+## [7.1.0] - 2026-12-20
+
+### Fixed
+
+- Region capture with a multi-monitor aware selector, per-display DPI handling, and
+  last-region memory.
+- Full-display capture, capture from an existing image, and image import from disk.
+- Inline annotation while the selector is still on screen, including pen, line, arrow,
+  rectangle, ellipse, marker, text, auto-numbered steps, pixelate, and an
+  individual-annotation eraser.
+- Rectangle, ellipse, and freehand lasso selection shapes; ellipse and lasso captures
+  preserve transparent pixels outside the shape.
+- Selection editing with eight resize handles (corners and edge midpoints) and
+  drag-to-move.
+- Full editor with crop, zoom, fit-to-window, more annotation tools, undo/redo, and a
+  checkerboard for transparent areas.
+- Per-object eraser that removes only the chosen annotation; undo restores that single
+  removal without rolling back unrelated markup.
+- Copy the finished PNG, save as PNG/JPEG, and print from either the inline overlay or
+  the full editor.
+
+
 ## [7.0.0] - 2026-12-20
 
 ### Added
