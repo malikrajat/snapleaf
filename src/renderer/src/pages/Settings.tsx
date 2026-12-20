@@ -16,6 +16,7 @@ import {
   Keyboard,
   Laptop,
   Loader2,
+  Mail,
   MapPin,
   Moon,
   Palette,
@@ -105,10 +106,13 @@ const DEVELOPER_LINKS = [
   { label: 'Resume PDF', href: 'https://rajatmalik.dev/assets/Rajat-JS-React-Angular.pdf' }
 ];
 
+const SUPPORT_EMAIL = 'contact@rajatmalik.dev';
+
 const PROJECT_LINKS = [
   { label: 'Snapleaf website', href: 'https://snapleaf.rajatmalik.dev/' },
   { label: 'All releases', href: 'https://github.com/malikrajat/snapleaf/releases' },
   { label: 'Report an issue', href: 'https://github.com/malikrajat/snapleaf/issues/new' },
+  { label: 'Email support', href: `mailto:${SUPPORT_EMAIL}` },
   { label: 'Source code', href: 'https://github.com/malikrajat/snapleaf' }
 ];
 
@@ -333,7 +337,51 @@ export function SettingsPage() {
       await api.app.copyDiagnostics();
       toast('Diagnostics copied to the clipboard', 'success');
     } catch (reason) {
-      toast(errorMessage(reason), 'error');
+      const message = errorMessage(reason);
+      api.app.log('warn', 'Could not copy diagnostics', { error: message });
+      toast(message, 'error');
+    }
+  };
+
+  const emailDiagnostics = async () => {
+    let report = '';
+    try {
+      report = await api.app.copyDiagnostics();
+    } catch (reason) {
+      const message = errorMessage(reason);
+      api.app.log('warn', 'Could not copy diagnostics for email', { error: message });
+      toast(`Could not prepare diagnostics: ${message}`, 'error');
+      return;
+    }
+    const summary = report.split('\n').slice(0, 12).join('\n');
+    const subject = `Snapleaf ${APP_VERSION} issue report`;
+    const body = [
+      'Hi Rajat,',
+      '',
+      'I found an issue in Snapleaf:',
+      '',
+      '',
+      'Steps to reproduce:',
+      '1. ',
+      '2. ',
+      '',
+      'Diagnostics summary:',
+      summary,
+      '',
+      'I copied the full diagnostics report (including recent logs) to my clipboard and will paste it below.',
+      ''
+    ].join('\n');
+    const url = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    try {
+      await api.app.openExternal(url);
+      toast('Diagnostics copied. Paste them into the email with Ctrl+V.', 'success');
+    } catch (reason) {
+      const message = errorMessage(reason);
+      api.app.log('warn', 'Could not open the default email app', { error: message });
+      toast(
+        `Diagnostics copied. Email them to ${SUPPORT_EMAIL} (could not open your mail app: ${message}).`,
+        'info'
+      );
     }
   };
 
@@ -412,15 +460,41 @@ export function SettingsPage() {
   const checkMicrophoneAccess = async () => {
     try {
       const state = await api.recording.requestMicrophoneAccess();
-      setRecordingReportNonce((value) => value + 1);
-      if (state === 'granted') toast('Microphone access is allowed', 'success');
-      else if (state === 'denied' || state === 'restricted') {
-        toast('Microphone access is blocked by the operating system.', 'error');
-      } else {
-        toast('The operating system will ask the first time you record audio.', 'info');
+      if (state === 'denied' || state === 'restricted') {
+        await api.recording.markPermission('microphone', false).catch(() => undefined);
+        setRecordingReportNonce((value) => value + 1);
+        toast('Microphone access is blocked by the operating system. Open OS settings to allow Snapleaf.', 'error');
+        return;
+      }
+      // Verify the actual device with a short getUserMedia probe, matching the
+      // overlay's "Allow microphone" flow and the Windows permission check in 6.x.
+      try {
+        const { probeMicrophone } = await import('../lib/recording-devices');
+        await probeMicrophone();
+        await api.recording.markPermission('microphone', true).catch((reason) => {
+          api.app.log('warn', 'Could not save microphone permission state', {
+            error: errorMessage(reason)
+          });
+        });
+        setRecordingReportNonce((value) => value + 1);
+        toast('Microphone is working and access is allowed', 'success');
+      } catch (probeError) {
+        const message = errorMessage(probeError);
+        api.app.log('warn', 'Microphone access check failed', { error: message });
+        await api.recording.markPermission('microphone', false).catch(() => undefined);
+        setRecordingReportNonce((value) => value + 1);
+        const blocked = /notallowed|not allowed|permission|denied/i.test(message);
+        toast(
+          blocked
+            ? 'Microphone access is blocked. Open OS settings to allow Snapleaf.'
+            : `Microphone could not be opened: ${message}`,
+          'error'
+        );
       }
     } catch (reason) {
-      toast(errorMessage(reason), 'error');
+      const message = errorMessage(reason);
+      api.app.log('warn', 'Microphone permission check failed', { error: message });
+      toast(message, 'error');
     }
   };
 
@@ -1773,8 +1847,9 @@ export function SettingsPage() {
                 <h3>Files & diagnostics</h3>
                 <p className="settings-note">
                   <Info size={14} />
-                  Diagnostics name the build, platform, Electron version, hotkey state and the last
-                  300 local log lines. No screenshot or image data is included.
+                  Diagnostics name the build, platform, runtime version, hotkey state and the last
+                  300 local log lines. No screenshot or image data is included. Copy them or
+                  email them to support with one click.
                 </p>
                 <div className="path-list">
                   <div><span>Data folder</span><code>{info?.userData}</code><button type="button" className="mini-button" onClick={() => void api.app.openPath(info?.userData ?? '')}>Open</button></div>
@@ -1784,6 +1859,9 @@ export function SettingsPage() {
                 <div className="inline-actions">
                   <button type="button" className="button ghost" onClick={() => void copyDiagnostics()}>
                     <ClipboardCopy size={15} /> Copy diagnostics
+                  </button>
+                  <button type="button" className="button ghost" onClick={() => void emailDiagnostics()}>
+                    <Mail size={15} /> Email diagnostics
                   </button>
                   <button type="button" className="button ghost" onClick={() => void reset()}>
                     <RefreshCw size={15} /> Reset all settings
@@ -1914,7 +1992,7 @@ export function SettingsPage() {
               </div>
               <dl className="about-grid">
                 <div><dt>Version</dt><dd>{APP_VERSION}</dd></div>
-                <div><dt>Electron</dt><dd>{info?.electron ?? '—'}</dd></div>
+                <div><dt>Runtime</dt><dd>{info?.electron ?? '—'}</dd></div>
                 <div><dt>Platform</dt><dd>{info?.platform ?? '—'}</dd></div>
               </dl>
               <p className="about-copy">
@@ -1989,6 +2067,9 @@ export function SettingsPage() {
                   </button>
                   <button type="button" className="button ghost" onClick={() => void copyDiagnostics()}>
                     <ClipboardCopy size={15} /> Copy diagnostics
+                  </button>
+                  <button type="button" className="button ghost" onClick={() => void emailDiagnostics()}>
+                    <Mail size={15} /> Email diagnostics
                   </button>
                 </div>
               </div>
@@ -2390,9 +2471,9 @@ function UpdateStatus({
                     : progress.state === 'verifying'
                       ? 'Checking the download…'
                       : progress.state === 'installing'
-                        ? 'Starting the installer…'
+                        ? 'Starting the update…'
                         : progress.state === 'started'
-                          ? 'Installer started'
+                          ? 'Update started'
                           : progress.state === 'downloaded'
                             ? 'Download complete'
                             : 'Update'}

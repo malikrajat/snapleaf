@@ -318,6 +318,9 @@ export function OverlayPage() {
     const off = api.capture.onInit((value) => {
       if (alive) setInit(value);
     });
+    const offReset = api.capture.onReset(() => {
+      if (alive) setInit(null);
+    });
     api.capture
       .getOverlayInit()
       .then((value) => {
@@ -330,6 +333,7 @@ export function OverlayPage() {
     return () => {
       alive = false;
       off();
+      offReset();
     };
   }, []);
 
@@ -1367,6 +1371,11 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         if (allow) {
           await api.recording.requestMicrophoneAccess();
           await devicesModule.probeMicrophone();
+          await api.recording.markPermission('microphone', true).catch((reason) => {
+            api.app.log('warn', 'Could not save microphone permission state', {
+              error: errorMessage(reason)
+            });
+          });
         }
         const list = await devicesModule.listRecordingDevices();
         setDevices(list);
@@ -1379,7 +1388,14 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           setMicDeviceLabel('');
         }
       } catch (error) {
-        setDeviceError(errorMessage(error));
+        const message = errorMessage(error);
+        api.app.log('warn', allow ? 'Microphone access probe failed' : 'Could not list recording devices', {
+          error: message
+        });
+        if (allow) {
+          await api.recording.markPermission('microphone', false).catch(() => undefined);
+        }
+        setDeviceError(message);
       } finally {
         setDevicesLoading(false);
       }

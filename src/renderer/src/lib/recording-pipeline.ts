@@ -128,6 +128,8 @@ export class RecordingPipeline {
   private outputStream: MediaStream | null = null;
   private animationFrame = 0;
   private tickTimer: number | null = null;
+  private audioPauseGeneration = 0;
+  private audioSuspendPromise: Promise<void> | null = null;
   private chunkQueue: Promise<void> = Promise.resolve();
   private startedAt: number | null = null;
   private pauseStartedAt: number | null = null;
@@ -387,8 +389,38 @@ export class RecordingPipeline {
       this.pauseStartedAt = performance.now();
       this.state = 'paused';
       this.level = 0;
+      // Suspend the WebAudio graph while paused so buffered microphone/system
+      // audio cannot leak into the resumed recording (6.x clears its native
+      // audio queues at the same point).
+      this.audioPauseGeneration += 1;
+      const context = this.audioContext;
+      if (context && typeof context.suspend === 'function') {
+        try {
+          const pending = context
+            .suspend()
+            .then(() => undefined)
+            .catch((error) => {
+              const message = error instanceof Error ? error.message : String(error);
+              api.app.log('warn', 'Could not suspend recording audio during pause', {
+                error: message
+              });
+              this.options.onWarning(`Recording paused, but audio could not pause cleanly: ${message}`);
+            });
+          this.audioSuspendPromise = pending;
+          void pending.finally(() => {
+            if (this.audioSuspendPromise === pending) this.audioSuspendPromise = null;
+          });
+        } catch (error) {
+          api.app.log('warn', 'Could not suspend recording audio during pause', {
+            error: error instanceof Error ? error.message : String(error)
+          });
+        }
+      }
       return true;
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      api.app.log('warn', 'Could not pause recording', { error: message });
+      this.options.onWarning(`Could not pause recording: ${message}`);
       return false;
     }
   }
@@ -402,8 +434,40 @@ export class RecordingPipeline {
         this.pauseStartedAt = null;
       }
       this.state = 'recording';
+      this.audioPauseGeneration += 1;
+      const generation = this.audioPauseGeneration;
+      const context = this.audioContext;
+      if (context && typeof context.resume === 'function') {
+        const resumeContext = () => {
+          if (generation !== this.audioPauseGeneration || this.state === 'stopped' || !this.audioContext) {
+            return;
+          }
+          if (context.state === 'suspended' || (context.state as string) === 'interrupted') {
+            try {
+              void context.resume().catch((error) => {
+                const message = error instanceof Error ? error.message : String(error);
+                api.app.log('warn', 'Could not resume recording audio', { error: message });
+                this.options.onWarning(`Recording resumed, but audio could not resume: ${message}`);
+              });
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              api.app.log('warn', 'Could not resume recording audio', { error: message });
+              this.options.onWarning(`Recording resumed, but audio could not resume: ${message}`);
+            }
+          }
+        };
+        const pending = this.audioSuspendPromise;
+        if (pending) {
+          void pending.then(resumeContext);
+        } else {
+          resumeContext();
+        }
+      }
       return true;
-    } catch {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      api.app.log('warn', 'Could not resume recording', { error: message });
+      this.options.onWarning(`Could not resume recording: ${message}`);
       return false;
     }
   }

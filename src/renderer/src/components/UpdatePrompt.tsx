@@ -19,10 +19,9 @@ import { ReleaseNotes } from './ReleaseNotes';
  *
  * It is deliberately a card rather than a modal: it appears on Home, Gallery
  * and Settings, it never blocks a capture, and it can be waved away with
- * "Remind me later". When the release has a setup for this machine the primary
- * button downloads it with a real progress bar and starts the installer; a
- * portable-only release gets a Download button instead, because running a
- * `.zip` is not an update.
+ * "Remind me later". In standalone builds a Windows update package downloads
+ * with a real progress bar and starts the update; a portable-only release gets
+ * a Download button instead, because running a `.zip` is not an update.
  */
 export function UpdatePrompt() {
   const { result, progress, install, download, cancel, dismiss } = useUpdates(true);
@@ -81,7 +80,7 @@ export function UpdatePrompt() {
           : installAsset
             ? 'Download and install it now — nothing on this machine is touched until you press Update.'
             : downloadAsset
-              ? 'This release has no installer for your system. Download the portable build and unpack it.'
+              ? 'This release has no update package for your system. Download the portable build and unpack it.'
               : 'This release has no file for your system. The release page has every download.'}
       </p>
 
@@ -184,9 +183,9 @@ function UpdateMeter({ progress }: { progress: UpdateProgress }) {
             : progress.state === 'verifying'
               ? 'Checking the download…'
               : progress.state === 'installing'
-                ? 'Starting the installer…'
+                ? 'Starting the update…'
                 : progress.state === 'started'
-                  ? 'Installer started'
+                  ? 'Update started'
                   : progress.state === 'downloaded'
                     ? 'Download complete'
                     : 'Preparing…'}
