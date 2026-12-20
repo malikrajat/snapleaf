@@ -497,7 +497,12 @@ function asHotkey(value: unknown, fallback: HotkeyBinding): HotkeyBinding {
 
 function asLastRegion(value: unknown): LastRegion | null {
   if (!isRecord(value)) return null;
-  const displayId = asNumber(value.displayId, Number.NaN, -1e9, 1e9);
+  const displayId = asNumber(
+    value.displayId,
+    Number.NaN,
+    -Number.MAX_SAFE_INTEGER,
+    Number.MAX_SAFE_INTEGER
+  );
   const x = asNumber(value.x, Number.NaN, -1e6, 1e6);
   const y = asNumber(value.y, Number.NaN, -1e6, 1e6);
   const width = asNumber(value.width, Number.NaN, 1, 100000);

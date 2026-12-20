@@ -177,6 +177,18 @@ function finiteNumber(value: unknown, min: number, max: number, label: string): 
   return value;
 }
 
+/**
+ * Electron display IDs are platform-defined integers and on Windows are often
+ * larger than 1e9, so only require a finite number and match it against the
+ * current session/display list instead of applying an arbitrary cap.
+ */
+function displayIdNumber(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error('Invalid display');
+  }
+  return value;
+}
+
 function validateSelection(value: unknown): { x: number; y: number; width: number; height: number } {
   if (!value || typeof value !== 'object') throw new Error('Invalid selection');
   const raw = value as Record<string, unknown>;
@@ -368,7 +380,7 @@ export function registerIpc(deps: IpcDependencies): void {
         throw new Error('Invalid capture action');
       }
       const dataUrl = validateDataUrl(raw.dataUrl);
-      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const displayId = displayIdNumber(raw.displayId);
       const width = finiteNumber(raw.width, 1, 100_000, 'dimensions');
       const height = finiteNumber(raw.height, 1, 100_000, 'dimensions');
       const selection = validateSelection(raw.selection);
@@ -410,7 +422,7 @@ export function registerIpc(deps: IpcDependencies): void {
     (event, request: unknown) => {
       if (!request || typeof request !== 'object') throw new Error('Invalid frame request');
       const raw = request as Record<string, unknown>;
-      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const displayId = displayIdNumber(raw.displayId);
       const region = validateRegion(raw.region, 1);
       const frameRequest: CaptureFrameRequest = { displayId, region };
       return capture.captureRegionFrame(event.sender.id, frameRequest);
@@ -422,7 +434,7 @@ export function registerIpc(deps: IpcDependencies): void {
     (event, request: unknown) => {
       if (!request || typeof request !== 'object') throw new Error('Invalid auto-scroll request');
       const raw = request as Record<string, unknown>;
-      const displayId = finiteNumber(raw.displayId, -1e9, 1e9, 'display');
+      const displayId = displayIdNumber(raw.displayId);
       const region = validateRegion(raw.region, 1);
       const autoScroll: AutoScrollRequest = { displayId, region };
       return capture.startAutoScroll(event.sender.id, autoScroll);
@@ -435,8 +447,7 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(
     IPC.captureSelectDisplay,
     (event, displayId: unknown, fullscreen: unknown) => {
-      if (typeof displayId !== 'number' || !Number.isFinite(displayId)) throw new Error('Invalid display');
-      return capture.selectDisplay(event.sender.id, displayId, fullscreen !== false);
+      return capture.selectDisplay(event.sender.id, displayIdNumber(displayId), fullscreen !== false);
     },
     { routes: OVERLAY_ROUTES }
   );
