@@ -7,6 +7,17 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [7.2.0] - 2026-12-20
+
+### Fixed
+
+- Copying an annotated capture now closes the overlay automatically on displays
+  whose Windows display ID is larger than `1e9`. Capture confirmation, frame
+  capture, Auto-scroll and display selection now accept the full platform
+  display ID range instead of rejecting valid monitors.
+- The remembered last selection ("Keep selection") is no longer dropped on
+  displays with large Windows display IDs.
+
 ## [7.0.0] - 2026-12-20
 
 ### Added

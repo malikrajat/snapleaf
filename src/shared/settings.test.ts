@@ -195,6 +195,19 @@ describe('normalizeSettings', () => {
       capture: { lastRegion: { displayId: 2, x: 10, y: 20, width: 300, height: 200 } }
     });
     expect(valid.capture.lastRegion).toEqual({ displayId: 2, x: 10, y: 20, width: 300, height: 200 });
+    // Windows display IDs commonly exceed 1e9; the saved selection must still survive.
+    const largeDisplayId = normalizeSettings({
+      capture: {
+        lastRegion: { displayId: 1254146396, x: 10, y: 20, width: 300, height: 200 }
+      }
+    });
+    expect(largeDisplayId.capture.lastRegion).toEqual({
+      displayId: 1254146396,
+      x: 10,
+      y: 20,
+      width: 300,
+      height: 200
+    });
     const invalid = normalizeSettings({ capture: { lastRegion: { x: 'nope' } } });
     expect(invalid.capture.lastRegion).toBeNull();
   });
