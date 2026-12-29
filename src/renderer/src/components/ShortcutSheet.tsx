@@ -5,6 +5,7 @@ import { formatLaserHotkey } from '@shared/laser';
 import { api } from '../lib/api';
 import { useSettings } from '../lib/hooks';
 import { formatAccelerator } from '../lib/hotkey';
+import { useModalFocus } from '../lib/use-modal-focus';
 
 /** Opens the sheet from a button as well as from the `?` key. */
 export function requestShortcutSheet(): void {
@@ -34,6 +35,7 @@ interface ShortcutSection {
 export function ShortcutSheet() {
   const { settings } = useSettings();
   const [open, setOpen] = useState(false);
+  const dialogRef = useModalFocus<HTMLElement>(open, () => setOpen(false));
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -142,16 +144,21 @@ export function ShortcutSheet() {
             : 'Space / ` / Z',
           label: 'Hold for pointer, laser or eraser'
         },
+        { keys: 'F6, then arrows / Enter', label: 'Focus and operate the toolbar or a popover' },
         { keys: 'Tab', label: 'Collapse or expand the toolbar' },
         { keys: 'Ctrl + L', label: 'Lock or unlock drawings (click-through)' },
         { keys: 'Ctrl + Shift + P', label: 'Pause without clearing' },
+        { keys: 'Ctrl + H', label: 'Toggle the undo history panel' },
+        { keys: 'Ctrl + Shift + F', label: 'Toggle spotlight around the active window' },
+        { keys: 'Ctrl + Shift + T', label: 'Open or close the presenter timer' },
+        { keys: 'Ctrl + Shift + A', label: 'Save a selected area' },
         { keys: '[ / ]', label: 'Thinner or thicker stroke' },
         { keys: 'Ctrl + Z / Ctrl + Shift + Z', label: 'Undo, redo' },
         { keys: 'Ctrl + S', label: 'Save a snapshot' },
         { keys: 'Ctrl + E', label: 'Send a snapshot to the full editor' },
         { keys: 'Ctrl + P', label: 'Print a snapshot' },
         { keys: 'Ctrl + Shift + C', label: 'Copy a snapshot to the clipboard' },
-        { keys: 'Delete', label: 'Delete the selected drawing' },
+        { keys: 'Delete', label: 'Delete the selected drawing, or clear all when nothing is selected' },
         { keys: 'Esc', label: 'Deselect, cancel, or close the layer' }
       ]
     },
@@ -174,6 +181,8 @@ export function ShortcutSheet() {
   return (
     <div className="shortcut-backdrop" role="presentation" onClick={() => setOpen(false)}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="shortcut-sheet"
         role="dialog"
         aria-modal="true"

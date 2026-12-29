@@ -1,11 +1,12 @@
 import { screen, type BrowserWindow } from 'electron';
-import { uIOhook, UiohookKey, type UiohookKeyboardEvent, type UiohookMouseEvent } from 'uiohook-napi';
+import { UiohookKey, type UiohookKeyboardEvent, type UiohookMouseEvent } from 'uiohook-napi';
 import { laserKeyByCode } from '../shared/laser';
 import type { Settings } from '../shared/settings';
 import { IPC, type LaserEvent } from '../shared/types';
 import type { WindowManager } from './windows';
 import { log } from './logger';
 import { WindowsKeyStateProbe, resolveVirtualKeys } from './key-state';
+import { acquireGlobalInput, onGlobalKey, onGlobalMouse } from './global-input';
 
 type LaserSettings = Settings['laser'];
 
@@ -55,7 +56,7 @@ function sameHotkey(a: readonly number[], b: readonly number[]): boolean {
  * only toggles visibility, which keeps the transition immediate.
  */
 export class LaserService {
-  private started = false;
+  private releaseInput: (() => void) | null = null;
   private suspended = false;
   private hotkey: number[] = [];
   private hotkeyCodes: string[] = [];
@@ -79,12 +80,13 @@ export class LaserService {
     private readonly windows: WindowManager,
     private readonly isCapturing: () => boolean
   ) {
-    uIOhook.on('keydown', (event) => this.handleKey(event, true));
-    uIOhook.on('keyup', (event) => this.handleKey(event, false));
+    onGlobalKey((event, down) => this.handleKey(event, down));
     // Drawing uses the same global hook as activation so it still works when
     // the focused window has captured the mouse or Chromium drops pointer
     // events. Coordinates are converted to the overlay's local space here.
-    uIOhook.on('mousemove', (event) => this.handleMouseMove(event));
+    onGlobalMouse((event, kind) => {
+      if (kind === 'move') this.handleMouseMove(event);
+    });
   }
 
   apply(laser: LaserSettings): void {
@@ -100,17 +102,16 @@ export class LaserService {
     this.hotkey = nextHotkey;
     this.hotkeyCodes = laser.hotkey.filter((code) => Boolean(laserKeyByCode(code)));
     this.virtualKeys = resolveVirtualKeys(this.hotkeyCodes) ?? [];
-    if (!this.started) {
-      try {
-        uIOhook.start();
-        this.started = true;
-      } catch (error) {
+    if (!this.releaseInput) {
+      const acquired = acquireGlobalInput();
+      if (!acquired.ok) {
         this.hotkey = [];
         this.hotkeyCodes = [];
         this.virtualKeys = [];
-        log.error('Laser pointer could not start input hooks', { error: String(error) });
+        log.error('Laser pointer could not start input hooks', { error: 'uIOhook.start failed' });
         return;
       }
+      this.releaseInput = acquired.release;
     }
     this.startWatchdog();
     // Create the window ahead of time so the first stroke is never lost while it loads.
@@ -163,14 +164,8 @@ export class LaserService {
     this.probeUnavailable = false;
     this.probeWarned = false;
     this.hideWindow();
-    if (this.started) {
-      try {
-        uIOhook.stop();
-      } catch (error) {
-        log.warn('Laser pointer hooks did not stop cleanly', { error: String(error) });
-      }
-      this.started = false;
-    }
+    this.releaseInput?.();
+    this.releaseInput = null;
   }
 
   dispose(): void {

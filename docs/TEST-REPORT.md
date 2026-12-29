@@ -1,4 +1,108 @@
-# Test report — Snapleaf 0.1.0
+# Test report — Snapleaf
+
+## Post-audit hardening verification (8.0.0 worktree, 2026-12-27)
+
+Environment: Windows 11 x64; Node.js 27.0.0-alpha.0.4.0; npm 12.2.3; Electron 45.8.2;
+Vite 8.4.6; Vitest 5.1.2; Playwright Core 1.66.1; lucide-react 1.96.0.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| TypeScript (strict + unused checks) | `npm run typecheck` | Pass |
+| Unit tests | `npm test` | Pass — 24 files, 114 tests |
+| Production build | `npm run build` | Pass — route-level renderer chunks (main entry 647.69 kB, Overlay 142.19 kB, Settings 161.72 kB, LiveAnnotate 153.14 kB, etc.) and PNG optimizer worker chunk emitted |
+| Security fuzz | `npm run security:fuzz` | Pass — 5 tests |
+| Release preflight | `npm run release:check` | Pass — dependency audit 0 vulnerabilities, typecheck, 24 file/114 test suite, build |
+| Dependency audit | `npm audit --omit=dev`; `npm audit` | Pass — 0 vulnerabilities |
+| Packaged verification | `npm run verify:packaged` | Pass — rebuilt `dist/win-unpacked` with Electron 45.8.2: production fuses (`EnableNodeCliInspectArguments` disabled) and resources verified; test artifact verified with `--allow-inspect` |
+| Packaged E2E | `npm run build:test`; `npm run test:e2e:packaged` | Pass — 0 errors, version 8.0.0, packaged `true`; script now cleans `analysis/test-appdata` per run to avoid stale What's New state blocking navigation |
+| Windows artifacts | `npm run dist:win`; `npm run dist:portable` | Rebuilt with Electron 45.8.2 — `dist/win-unpacked/Snapleaf.exe`, `dist/Snapleaf-8.0.0-Setup.exe` (+ blockmap), `dist/Snapleaf-8.0.0-portable.exe`; unsigned (no certificate configured) |
+| Visual regression | `npm run test:visual` | Pass — 6 surfaces; editor 0.837% pixel delta (under 3% threshold) after primary-button contrast darkening, other surfaces 0 diff |
+| Load test | `npm run test:load` | Pass — 601 captures / 120 recordings; gallery ~0.82 s, editor ~1.42 s, main RSS 284 MB, renderer heap 10 MB, 0 errors |
+| Electron E2E | `npm run test:e2e` | Pass — 0 renderer errors; exits nonzero on renderer errors; covers multi-monitor overlay release (3 overlays → 1 visible after selection), lazy routes, repeat-last-region unlock, camera-bubble fake-device permission, accessible confirm dialog cancel/Escape, settings auto-save, recording export, live annotation, update card |
+| Native binary scan | `npm run security:scan` | Pass — 8 native runtime files hashed; 0 production audit findings; all runtime dependencies current (lucide-react 1.96.0, node-screenshots 0.2.10, uiohook-napi 1.5.5) |
+
+Additional unit coverage added during hardening: media permission policy
+(`src/main/media-policy.test.ts`), settings change forwarding (`settings-sync.test.ts`),
+IPC log redaction (`log-redaction.test.ts`), display-source matching
+(`display-source.test.ts`), macOS/Windows/Linux hidden-launch detection
+(`startup.test.ts`), HTTP byte ranges (`byte-range.test.ts`), PNG expansion/output
+bounds (`png-optimize.test.ts`), Whisper temp sweeps (`stale-files.test.ts`), and
+delta output ceilings (`delta.test.ts`).
+
+Dependency maintenance in this pass: Electron 45.4.1 → 45.8.2, Vite 8.3.8 → 8.4.6,
+Vitest 5.1.1 → 5.1.2, Playwright Core 1.65.1 → 1.66.1, lucide-react 1.78.0 → 1.96.0,
+@vitejs/plugin-react 6.3.0 → 6.4.0, @types/node/@types/react patch updates, and direct
+@electron/fuses 1.8.0 devDependency.
+
+Remaining validation gaps: installers are unsigned/not notarized until signing secrets are
+provisioned; macOS/Linux runtime QA requires platform runners; the live update integration
+test covers HTTP loopback download/delta policy and mocked process launch but not a real
+signed remote release or OS installer execution.
+
+## Baseline verification before post-audit hardening (8.0.0, 2026-12-26)
+
+Environment:
+
+- Windows 11 x64
+- Node.js 27.0.0-alpha.0.4.0 (package requires >=22.23.4), npm 12.2.3
+- Electron 45.4.1
+- Vitest 5.1.1, Playwright Core 1.65.1
+
+| Check | Command | Result |
+| --- | --- | --- |
+| TypeScript | `npm run typecheck` | Pass (node + web projects) |
+| Unit tests | `npm test` | Pass — 17 files, 91 tests |
+| Production build | `npm run build` | Pass |
+| Release preflight | `npm run release:check` | Pass — production audit 0 vulnerabilities, typecheck, 17 file/91 test suite, build |
+| Security fuzz | `npm run security:fuzz` | Pass — 5 deterministic fuzz tests (data URLs, feeds, SRT, deltas, settings) |
+| Native scan | `npm run security:scan` | Pass — 8 native runtime files hashed; node-screenshots 0.2.10 current; runtime audit 0 |
+| Packaged verification | `npm run verify:packaged` | Pass — production fuses verified (`EnableNodeCliInspectArguments` disabled); test artifact verified with `--allow-inspect`; bundled resources present |
+| Visual regression | `npm run test:visual` | Pass — 6 surfaces, 0 diff pixels |
+| Load test | `npm run test:load` | Pass — 8K capture + 601 captures/120 recordings; gallery ~1.1s, editor ~1.3s |
+| Electron E2E | `node scripts/e2e.mjs` | Pass — 0 renderer errors (incl. recording editor export) |
+| Packaged E2E | `npm run build:test` then `node scripts/e2e-packaged.mjs` | Pass — 0 errors, version 8.0.0, packaged `true` |
+
+Coverage added for this release verification:
+
+- Unit fixtures cover mixed-DPI multi-monitor display geometry, large Windows
+  display IDs, recording output sizing across 100/125/150/200% scales, GIF bounds,
+  live-annotation relocation/rescaling between displays, Linux XDG autostart entries,
+  editor preset normalization, dim/spotlight annotation transforms, block-delta
+  patches, caption SRT parsing and recording effect settings. The security fuzz suite
+  (`src/main/security-fuzz.test.ts`) throws deterministic malformed inputs at data
+  URLs, update feeds, captions, delta patches and settings normalization; the PNG
+  optimizer test verifies adaptive recompression and fallback behaviour.
+- `scripts/load-test.mjs` seeds an 8K capture, 600 small captures and 120 recordings,
+  then measures Gallery and Editor load times and memory with zero renderer errors.
+- E2E covers the recording Editor window (trim/caption UI and edited-copy export to
+  the recordings library), Home/Developer sponsor buttons, and the recording
+  pause/mute/download flow.
+- Release/security scripts cover `make-manifest` (SHA-256 manifest with optional
+  block-delta entries), `scan-native` (native binary inventory + runtime audit),
+  `verify-packaged` (Electron fuses and bundled resources), and `release:check`.
+- Visual regression snapshots use `tests/visual/fixture.html` with the real
+  `src/renderer/src/styles.css`; baselines cover overlay, OCR dock, recording docks
+  (live + ready), full editor, Settings (including sponsor card), and live annotation
+  toolbar.
+- Live annotation: open, tool labels, pen stroke/undo, keyboard focus/navigation,
+  pointer-ring canvas pixels, clickable undo history items, auto-clear + undo,
+  per-monitor toolbars, remembered defaults, clipboard+Gallery snapshot, recording
+  integration (hidden in selector, ink-only click-through during recording, restored
+  after capture), pause card, resume with document restored, close.
+- `scripts/e2e.mjs` updated for 7.x: rectangle/ellipse/lasso capture, inline
+  markup/text/steps/eraser/undo, editor tools (select/delete, spotlight, blur
+  redaction, crop undo/redo), copy/save, OCR extract/close, full-page
+  capture entry/cancel, regional recording (fake media device) with
+  pause/resume/mute/stop/Download MP4, live annotation Phase 2 features, edge layout,
+  all resize handles/move/inline save with dialog parent, ellipse/lasso transparency,
+  Settings/Developer, and the local update card.
+- Packaged E2E ran against a dedicated test artifact built with
+  `enableNodeCliInspectArguments=true`; never ship or publish that artifact.
+
+Artifacts: `analysis/` (ignored by git; includes `e2e-*.png`,
+`e2e-recording.mp4`, `visual/*.png`, `e2e-errors.txt`, `e2e-logs.txt`).
+
+## Historical report — Snapleaf 0.1.0
 
 > Historical report for the 0.x line. The local upload/share server described below was removed
 > in 7.0; see [SECURITY-AUDIT.md](SECURITY-AUDIT.md) for the current verification results.

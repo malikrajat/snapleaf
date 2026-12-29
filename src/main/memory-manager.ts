@@ -19,7 +19,8 @@ import {
   mergeSweepResults,
   sweepOcrTemp,
   sweepRecordings,
-  sweepUpdateFolder
+  sweepUpdateFolder,
+  sweepWhisperTemp
 } from './stale-files';
 
 /** How often healthy memory is sampled. The timer never keeps Node alive. */
@@ -35,6 +36,8 @@ export interface SoftwareGarbageCollectorDeps {
   isCapturing: () => boolean;
   /** Temp recording paths belonging to the live session. */
   activeRecordingPaths: () => ReadonlySet<string>;
+  /** Finished recordings kept in the first-class library. */
+  libraryRecordingPaths?: () => ReadonlySet<string>;
   /** Update files that are currently being downloaded or offered. */
   activeUpdatePaths: () => ReadonlySet<string>;
   /** Extra per-service pruning keyed by live webContents IDs. */
@@ -192,15 +195,17 @@ export class SoftwareGarbageCollector {
     try {
       const paths = appPaths();
       const now = Date.now();
+      const activePaths = this.deps.activeRecordingPaths();
+      const libraryPaths = this.deps.libraryRecordingPaths?.() ?? new Set<string>();
+      const protectedRecordings = new Set<string>([...activePaths, ...libraryPaths]);
+      const tempAgeMs = reason === 'startup' ? 5 * 60_000 : 30 * 60_000;
       const sweep = mergeSweepResults(
-        sweepOcrTemp({
-          maxAgeMs: reason === 'startup' ? 5 * 60_000 : 30 * 60_000,
-          now
-        }),
+        sweepOcrTemp({ maxAgeMs: tempAgeMs, now }),
+        sweepWhisperTemp({ maxAgeMs: tempAgeMs, now }),
         sweepRecordings(paths.recordings, {
           maxAgeMs: 24 * 60 * 60_000,
           cleanPartFiles: true,
-          keep: this.deps.activeRecordingPaths(),
+          keep: protectedRecordings,
           now
         }),
         sweepUpdateFolder(join(app.getPath('temp'), UPDATE_TEMP_FOLDER), {

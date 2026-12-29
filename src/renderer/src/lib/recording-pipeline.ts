@@ -1,9 +1,11 @@
 import type {
   RecordingAudioSource,
+  RecordingCameraPosition,
   RecordingContainer,
   RecordingDisplayInfo,
   RecordingFinishRequest,
   RecordingFrameRate,
+  RecordingInputEvent,
   RecordingQuality,
   RecordingRegion,
   RecordingSystemAudioSupport
@@ -43,6 +45,10 @@ export interface RecordingPipelineOptions {
   microphoneLabel: string;
   systemAudio: RecordingSystemAudioSupport;
   platform: 'win32' | 'darwin' | 'linux' | 'other';
+  cameraBubble: boolean;
+  cameraPosition: RecordingCameraPosition;
+  cursorEmphasis: boolean;
+  clickHighlights: boolean;
   /** Just-in-time macOS askForMediaAccess, called after the screen stream. */
   onMicrophonePermission?(): Promise<void>;
   onWarning(message: string): void;
@@ -109,6 +115,10 @@ function getDisplayMediaError(error: unknown): RecordingPipelineError {
 export class RecordingPipeline {
   private displayStream: MediaStream | null = null;
   private video: HTMLVideoElement | null = null;
+  private cameraStream: MediaStream | null = null;
+  private cameraVideo: HTMLVideoElement | null = null;
+  private pointer: { x: number; y: number } | null = null;
+  private clickPulses: Array<{ x: number; y: number; at: number }> = [];
   private canvas: HTMLCanvasElement | null = null;
   private canvasStream: MediaStream | null = null;
   private audioContext: AudioContext | null = null;
@@ -163,9 +173,8 @@ export class RecordingPipeline {
         this.options.audioSource === 'system' || this.options.audioSource === 'both';
       const wantsMic =
         this.options.audioSource === 'microphone' || this.options.audioSource === 'both';
-      const loopback = this.options.platform === 'win32' || this.options.platform === 'darwin';
       const requestDisplayAudio =
-        wantsSystem && loopback && this.options.systemAudio !== 'unsupported';
+        wantsSystem && this.options.systemAudio !== 'unsupported';
 
       const askForDisplay = (withAudio: boolean) =>
         navigator.mediaDevices.getDisplayMedia({
@@ -247,6 +256,7 @@ export class RecordingPipeline {
       if (!context) throw new RecordingPipelineError('unknown', 'Could not create the recording canvas.');
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = 'high';
+      if (this.options.cameraBubble) await this.setupCamera(warn);
       const drawFrame = () => {
         if (this.state === 'stopped' || !this.canvas || !this.video) return;
         try {
@@ -261,6 +271,7 @@ export class RecordingPipeline {
             this.canvas.width,
             this.canvas.height
           );
+          this.drawOverlays(context);
         } catch {
           // A transient frame may not be readable while the display stream
           // reconfigures; the next animation frame will try again.
@@ -482,6 +493,110 @@ export class RecordingPipeline {
     this.masterGain.gain.setTargetAtTime(muted ? 0 : 1, this.audioContext.currentTime, 0.015);
   }
 
+  /** Global pointer and click events from the main process. */
+  handleInput(event: RecordingInputEvent): void {
+    const scaleX = this.canvas ? this.canvas.width / Math.max(1, this.options.region.width) : 1;
+    const scaleY = this.canvas ? this.canvas.height / Math.max(1, this.options.region.height) : 1;
+    const point = { x: event.x * scaleX, y: event.y * scaleY };
+    this.pointer = point;
+    if (event.type === 'down' && this.options.clickHighlights) {
+      this.clickPulses.push({ x: point.x, y: point.y, at: performance.now() });
+      if (this.clickPulses.length > 24) this.clickPulses.shift();
+    }
+  }
+
+  private async setupCamera(warn: (message: string) => void): Promise<void> {
+    try {
+      this.cameraStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: 'user'
+        },
+        audio: false
+      });
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      video.srcObject = this.cameraStream;
+      video.style.cssText =
+        'position:fixed;left:-4px;top:-4px;width:2px;height:2px;opacity:0;pointer-events:none;';
+      document.body.appendChild(video);
+      await video.play().catch(() => undefined);
+      this.cameraVideo = video;
+    } catch (error) {
+      warn(`Camera bubble unavailable: ${mediaDeviceErrorMessage(error)}`);
+      for (const track of this.cameraStream?.getTracks() ?? []) track.stop();
+      this.cameraStream = null;
+    }
+  }
+
+  private drawOverlays(ctx: CanvasRenderingContext2D): void {
+    if (!this.canvas) return;
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    const now = performance.now();
+    if (this.options.cursorEmphasis && this.pointer) {
+      const { x, y } = this.pointer;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, 19, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 214, 10, 0.22)';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.stroke();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#ffd60a';
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (this.options.clickHighlights && this.clickPulses.length) {
+      this.clickPulses = this.clickPulses.filter((pulse) => now - pulse.at < 480);
+      for (const pulse of this.clickPulses) {
+        const progress = Math.max(0, Math.min(1, (now - pulse.at) / 480));
+        const radius = 10 + progress * 26;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(pulse.x, pulse.y, radius, 0, Math.PI * 2);
+        ctx.lineWidth = Math.max(1.5, 5 * (1 - progress));
+        ctx.strokeStyle = `rgba(255, 59, 48, ${0.9 * (1 - progress)})`;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(pulse.x, pulse.y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 214, 10, ${0.65 * (1 - progress)})`;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    const camera = this.cameraVideo;
+    if (this.options.cameraBubble && camera && camera.readyState >= 2 && camera.videoWidth > 0) {
+      const size = Math.round(Math.max(96, Math.min(280, Math.min(width, height) * 0.24)));
+      const margin = Math.round(Math.max(16, size * 0.1));
+      const position = this.options.cameraPosition;
+      const x = position === 'top-left' || position === 'bottom-left' ? margin : width - size - margin;
+      const y = position === 'top-left' || position === 'top-right' ? margin : height - size - margin;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.save();
+      ctx.clip();
+      const sourceSize = Math.min(camera.videoWidth, camera.videoHeight);
+      const sx = (camera.videoWidth - sourceSize) / 2;
+      const sy = (camera.videoHeight - sourceSize) / 2;
+      ctx.drawImage(camera, sx, sy, sourceSize, sourceSize, x, y, size, size);
+      ctx.restore();
+      ctx.lineWidth = Math.max(3, size * 0.025);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 18;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   isRecording(): boolean {
     return this.state === 'recording' || this.state === 'paused';
   }
@@ -701,8 +816,7 @@ export class RecordingPipeline {
       this.systemGain = this.audioContext.createGain();
       this.systemGain.gain.value = 1;
       this.systemGain.connect(this.masterGain);
-      const loopback = this.options.platform === 'win32' || this.options.platform === 'darwin';
-      if (loopback && this.displayStream?.getAudioTracks().length) {
+      if (this.displayStream?.getAudioTracks().length) {
         try {
           const track = this.displayStream.getAudioTracks()[0];
           this.systemStream = new MediaStream([track]);
@@ -820,6 +934,18 @@ export class RecordingPipeline {
 
   private stopTracks(): void {
     this.releaseMicrophone();
+    if (this.cameraStream) {
+      for (const track of this.cameraStream.getTracks()) track.stop();
+      this.cameraStream = null;
+    }
+    if (this.cameraVideo) {
+      this.cameraVideo.pause();
+      this.cameraVideo.srcObject = null;
+      this.cameraVideo.remove();
+      this.cameraVideo = null;
+    }
+    this.pointer = null;
+    this.clickPulses = [];
     if (this.systemSource) {
       try {
         this.systemSource.disconnect();

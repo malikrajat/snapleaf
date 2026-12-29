@@ -38,10 +38,6 @@ export function extensionFor(format: ImageFormat): string {
   return format === 'jpeg' ? 'jpg' : 'png';
 }
 
-export function mimeFor(format: ImageFormat): string {
-  return format === 'jpeg' ? 'image/jpeg' : 'image/png';
-}
-
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -62,13 +58,4 @@ export function formatRelativeTime(iso: string, now = Date.now()): string {
   const days = Math.round(hours / 24);
   if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
   return new Date(iso).toLocaleDateString();
-}
-
-export function isLocalUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return ['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(parsed.hostname) || parsed.hostname.startsWith('192.168.') || parsed.hostname.startsWith('10.') || /^172\.(1[6-9]|2\d|3[01])\./.test(parsed.hostname);
-  } catch {
-    return true;
-  }
 }

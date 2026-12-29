@@ -1,61 +1,67 @@
 # Roadmap
 
-These are the deliberate follow-ups after the verified 1.0.0 core.
+These are the deliberate follow-ups after the verified 7.x core. Most of the former
+Phase 3 roadmap shipped in the 7.2 development cycle:
 
-## Editor
+- **Editor:** select/move/resize/delete annotations, filled/rounded/dashed shapes,
+  dim/spotlight, pixelate/blur with adjustable strength, rectangle/ellipse/lasso crop
+  with multi-step undo, saved presets, clipboard paste and drag/drop images.
+- **Capture:** delayed capture (3/5/10 s), repeat last region, Windows window
+  detection/one-click window capture and picker, real system cursor in full-screen
+  quick actions (Windows), freeze-frame overlay transition, and cross-monitor drag
+  selection with per-display frozen screenshots composited at capture time.
+- **Recording:** post-recording trim and timeline annotations, local optional
+  captions/transcription with explicit language, camera bubble, cursor emphasis,
+  click highlights, a Gallery recordings tab backed by a first-class library, and
+  improved Linux PipeWire monitor-source detection/capture.
+- **Gallery:** multi-select, bulk export and delete, and orphan storage cleanup.
+- **Platform:** portable Windows build/data mode, XDG autostart, signing/notarization
+  CI pipeline, block-delta update support, localization framework with RTL/CJK fonts
+  and core-shell translations.
+- **Quality:** visual regression, mixed-DPI fixtures, load tests for 8K captures and
+  long galleries, opt-in local crash reports, and high-contrast/accessibility work.
 
-- Move/resize/select existing annotations (append + erase/undo today).
-- Filled shapes, rounded rectangles, spotlight/dim.
-- Paste from clipboard and drag-and-drop images into the editor.
-- Adjustable blur vs pixelate modes; redaction strength.
-- Non-rectangular crop in the full editor (capture supports ellipse/lasso).
-- Multi-step crop with undo.
-- Saved presets for color/width/font.
+## Remaining follow-ups
 
-## Capture
+### Editor
 
-- Cross-monitor drag selection on a single virtual canvas.
-- Window/control detection and one-click window capture.
-- Delayed capture (3/5/10 seconds) and repeat-last-region.
-- Full-screen quick actions with the real system cursor (region captures already draw one).
-- Freeze-frame animation for selecting menus and transient UI.
+- Multi-select and rotation for existing annotations.
 
-## Recording
+### Recording
 
-- Post-recording trim and a timeline annotation pass (live annotation ships first).
-- Camera bubble, cursor emphasis, and click highlights.
-- Optional captions/transcription with an explicit language choice; the core recorder
-  stays language-agnostic and never sends audio to a model.
-- Recordings tab in the gallery and a first-class recordings library.
-- Linux system-audio capture when the desktop exposes a PipeWire monitor source.
+- Richer speech-to-text integration when a user installs a local Whisper model;
+  the built-in path stays optional and local-only.
 
-## Sharing
+### Platform & release operations
 
-- Link expiration and one-time links.
-- Upload tokens, per-link passwords, and rate limits.
-- Optional S3/Cloudflare R2/Imgur adapters with explicit user configuration.
-- Public landing page and custom domain support.
-- Gallery bulk export and storage cleanup.
+- Provision the signing certificate/repository secrets required to produce signed
+  Windows builds and notarized macOS builds (`docs/SECURITY-AUDIT.md` release notes
+  plus `.github/workflows/release.yml` are wired for `CSC_LINK`, `CSC_KEY_PASSWORD`,
+  and Apple notarization credentials).
+- Build SmartScreen reputation for the signed Windows installer over releases.
+- Complete manual macOS/Linux capture/tray QA (CI builds and unit tests run on both
+  platforms; GUI smoke coverage still runs on Windows).
+- Publish signed manifests and optional block-delta patches generated with
+  `scripts/make-delta.mjs` alongside each release.
+- Community translations for the full UI beyond the localized core shell.
 
-## Platform
+### Quality
 
-- Signed releases and delta updates (in-app download and install already exist).
-- Code-signing certificate and SmartScreen reputation.
-- macOS and Linux capture/tray QA.
-- Portable mode.
-- Localization: extract strings, ship a translation format, add RTL and CJK fonts.
+- Manual QA for Windows-only Auto-scroll and Print Screen takeover on older builds.
 
-## Quality
+## Non-goals
 
-- Visual regression snapshots for overlay/editor/share pages.
-- Multi-monitor and mixed-DPI CI fixtures.
-- Load tests for large 8K captures and long galleries.
-- Crash reporting that is opt-in and local-only.
-- Accessibility audit (focus order, screen reader labels, high-contrast theme).
+- Cloud upload/share server, QR share window, remote gallery accounts, link expiry
+  or hosted public pages remain removed and not planned. Snapleaf is local-only.
 
 ## Known constraints
 
-- The local server is an intentionally small LAN service, not a hardened public host.
-- PNG optimization is a Chromium re-encode, not OptiPNG/pngquant.
-- Only English is shipped.
-- The app is currently Windows-targeted.
+- PNG optimization uses a built-in adaptive-filter + zlib recompressor, not the
+  external OptiPNG/pngquant binaries.
+- English ships by default; additional locales use the offline translation catalog
+  and fall back to English for untranslated strings.
+- Windows is the primary automation target; macOS and Linux packages build from the
+  same codebase and run the unit/typecheck/build CI jobs.
+- Full-page Auto-scroll and Print Screen takeover are Windows-only.
+- Optional local transcription requires a user-installed `whisper` CLI; no audio is
+  uploaded by the app.

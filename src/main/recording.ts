@@ -21,12 +21,14 @@ import {
 } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import type {
   MediaPermissionState,
   RecordingContainer,
   RecordingFileData,
   RecordingFinishRequest,
+  RecordingInputEvent,
   RecordingOutput,
   RecordingPermissionKind,
   RecordingPermissionReport,
@@ -42,12 +44,16 @@ import {
   recordingExtension,
   recordingFormatForMime
 } from '../shared/recording';
+import { IPC } from '../shared/types';
 import { formatFilename } from '../shared/format';
 import type { SettingsStore } from './settings-store';
+import type { Library } from './library';
 import { appPaths } from './paths';
 import { log } from './logger';
 import { isDisplayCaptureAllowed } from './media-access';
+import { allowMediaPermissionCheck, allowMediaPermissionRequest } from './media-policy';
 import { rememberRevealPath } from './path-access';
+import { acquireGlobalInput, onGlobalMouse } from './global-input';
 
 type Platform = 'win32' | 'darwin' | 'linux' | 'other';
 /** Hard ceiling for one recording's temp file (about 2.5 hours at 60 fps). */
@@ -55,6 +61,7 @@ const MAX_RECORDING_BYTES = 8 * 1024 * 1024 * 1024;
 
 interface RecordingServiceDeps {
   settings: SettingsStore;
+  library: Library;
 }
 
 interface ActiveRecording {
@@ -101,6 +108,42 @@ function readPermission(type: 'microphone' | 'screen'): MediaPermissionState {
   }
 }
 
+let linuxMonitorCache: { at: number; available: boolean } | null = null;
+
+/**
+ * PipeWire exposes monitor sources through the PulseAudio compatibility layer
+ * (`pactl`) or `wpctl`. Detecting one lets the Settings UI and permission report
+ * say system audio is actually available instead of a permanent "limited".
+ */
+function linuxMonitorSourceAvailable(): boolean {
+  if (linuxMonitorCache && Date.now() - linuxMonitorCache.at < 30_000) {
+    return linuxMonitorCache.available;
+  }
+  let available = false;
+  const probes: Array<[string, string[]]> = [
+    ['pactl', ['list', 'short', 'sources']],
+    ['wpctl', ['status']]
+  ];
+  for (const [command, args] of probes) {
+    try {
+      const result = spawnSync(command, args, {
+        encoding: 'utf8',
+        timeout: 900,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore']
+      });
+      if (result.status === 0 && /monitor|\.monitor|Monitor of/i.test(result.stdout ?? '')) {
+        available = true;
+        break;
+      }
+    } catch {
+      // Try the next available tool.
+    }
+  }
+  linuxMonitorCache = { at: Date.now(), available };
+  return available;
+}
+
 function systemAudioSupport(): RecordingSystemAudioSupport {
   if (process.platform === 'win32') return 'supported';
   if (process.platform === 'darwin') {
@@ -109,7 +152,7 @@ function systemAudioSupport(): RecordingSystemAudioSupport {
     const minor = Number(minorRaw ?? '0');
     return major > 14 || (major === 14 && minor >= 2) ? 'supported' : 'limited';
   }
-  if (process.platform === 'linux') return 'limited';
+  if (process.platform === 'linux') return linuxMonitorSourceAvailable() ? 'supported' : 'limited';
   return 'unsupported';
 }
 
@@ -183,6 +226,8 @@ export class RecordingService {
   private session: ActiveRecording | null = null;
   /** Overlay windows that may probe the microphone before a recording starts. */
   private mediaPermissionIds = new Set<number>();
+  private releaseInput: (() => void) | null = null;
+  private stopMouseInput: (() => void) | null = null;
 
   constructor(private readonly deps: RecordingServiceDeps) {
     this.installPermissionHandlers();
@@ -391,7 +436,53 @@ export class RecordingService {
       output: request.output,
       audio: request.audioSource
     });
+    // Cursor emphasis and click highlights need global pointer events even when
+    // the overlay is click-through over the app being recorded.
+    if (current.recording.cursorEmphasis || current.recording.clickHighlights) {
+      this.startPointerInput(senderId, display, region, current.recording.clickHighlights);
+    }
     return { id };
+  }
+
+  private startPointerInput(
+    senderId: number,
+    display: Electron.Display,
+    region: RecordingRegion,
+    includeClicks: boolean
+  ): void {
+    this.stopPointerInput();
+    const acquired = acquireGlobalInput();
+    if (!acquired.ok) {
+      log.warn('Recording pointer effects could not start the global input hook');
+      return;
+    }
+    this.releaseInput = acquired.release;
+    let lastMoveAt = 0;
+    this.stopMouseInput = onGlobalMouse((_event, kind) => {
+      const current = this.session;
+      if (!current || current.ownerWebContentsId !== senderId) return;
+      if (kind !== 'move' && !includeClicks) return;
+      if (kind === 'move') {
+        const now = performance.now();
+        if (now - lastMoveAt < 16) return;
+        lastMoveAt = now;
+      }
+      const point = screen.getCursorScreenPoint();
+      const payload: RecordingInputEvent = {
+        type: kind,
+        x: point.x - (display.bounds.x + region.x),
+        y: point.y - (display.bounds.y + region.y)
+      };
+      const contents = electronWebContents.fromId(senderId);
+      if (contents && !contents.isDestroyed()) contents.send(IPC.recordingInput, payload);
+    });
+  }
+
+  private stopPointerInput(): void {
+    this.stopMouseInput?.();
+    this.stopMouseInput = null;
+    this.releaseInput?.();
+    this.releaseInput = null;
   }
 
   async appendChunk(senderId: number, chunk: unknown): Promise<void> {
@@ -436,11 +527,18 @@ export class RecordingService {
     record.finishing = true;
     await this.endStream(record);
 
-    let bytes = record.bytes;
+    let bytes = 0;
     try {
-      bytes = statSync(record.filePath).size;
-    } catch {
-      // Keep the accumulated count when stat fails.
+      const info = statSync(record.filePath);
+      if (!info.isFile() || info.size <= 0) {
+        record.finishing = false;
+        throw new Error('The recording did not contain any video data.');
+      }
+      bytes = info.size;
+    } catch (error) {
+      record.finishing = false;
+      if (error instanceof Error && error.message.includes('did not contain')) throw error;
+      throw new Error('The recording file is missing or empty.');
     }
     const format = recordingFormatForMime(request.mimeType);
     const finalName = `${record.id}.${recordingExtension(format)}`;
@@ -456,9 +554,18 @@ export class RecordingService {
     record.phase = 'finished';
     record.format = format;
     record.mimeType = request.mimeType;
-    record.width = Math.max(2, Math.round(Number(request.width) || record.region.width));
-    record.height = Math.max(2, Math.round(Number(request.height) || record.region.height));
-    record.durationMs = Math.max(0, Math.round(Number(request.durationMs) || 0));
+    const requestedWidth = Number(request.width);
+    const requestedHeight = Number(request.height);
+    const requestedDuration = Number(request.durationMs);
+    record.width = Number.isFinite(requestedWidth)
+      ? clamp(Math.round(requestedWidth), 2, 100_000)
+      : record.region.width;
+    record.height = Number.isFinite(requestedHeight)
+      ? clamp(Math.round(requestedHeight), 2, 100_000)
+      : record.region.height;
+    record.durationMs = Number.isFinite(requestedDuration)
+      ? clamp(Math.round(requestedDuration), 0, 24 * 60 * 60 * 1000)
+      : 0;
     record.fps = request.fps === 60 ? 60 : 30;
     record.hasAudio = Boolean(request.hasAudio);
     record.audioActive = Boolean(request.audioActive);
@@ -472,6 +579,26 @@ export class RecordingService {
         recording: { ...current.recording, screenPermissionGranted: true }
       });
     }
+    try {
+      this.deps.library.addRecording({
+        id: record.id,
+        filename: record.fileName,
+        width: record.width,
+        height: record.height,
+        fps: record.fps,
+        durationMs: record.durationMs,
+        bytes: record.bytes,
+        hasAudio: record.hasAudio,
+        audioActive: record.audioActive,
+        audioSource: record.audioSource
+      });
+    } catch (error) {
+      log.warn('Recording finished but could not be added to the library', {
+        id: record.id,
+        error: String(error)
+      });
+    }
+    this.stopPointerInput();
     log.info('Recording finished', {
       id: record.id,
       bytes,
@@ -509,7 +636,7 @@ export class RecordingService {
     };
   }
 
-  private saveCandidate(record: ActiveRecording, extension: 'mp4' | 'webm' | 'gif'): string {
+  private saveCandidate(extension: 'mp4' | 'webm' | 'gif'): string {
     const settings = this.deps.settings.get();
     const directory = settings.recording.directory || appPaths().defaultRecordingDir;
     mkdirSync(directory, { recursive: true });
@@ -530,7 +657,7 @@ export class RecordingService {
     }
     if (record.phase !== 'finished') throw new Error('There is no finished recording to save');
     const ext = recordingExtension(record.format);
-    const candidate = this.saveCandidate(record, ext);
+    const candidate = this.saveCandidate(ext);
     const contents = electronWebContents.fromId(record.ownerWebContentsId);
     const owner = contents ? BrowserWindow.fromWebContents(contents) : null;
     const options = {
@@ -548,6 +675,7 @@ export class RecordingService {
     copyFileSync(record.filePath, result.filePath);
     rememberRevealPath(result.filePath);
     record.savedPath = result.filePath;
+    this.deps.library.updateRecordingSavedPath(record.id, result.filePath);
     log.info('Recording saved', { path: result.filePath, bytes: record.bytes });
     return { canceled: false, path: result.filePath };
   }
@@ -569,7 +697,7 @@ export class RecordingService {
     if (bytes.subarray(0, 6).toString('ascii') !== 'GIF89a' && bytes.subarray(0, 6).toString('ascii') !== 'GIF87a') {
       throw new Error('The GIF export is not a valid GIF file');
     }
-    const candidate = this.saveCandidate(record, 'gif');
+    const candidate = this.saveCandidate('gif');
     const contents = electronWebContents.fromId(record.ownerWebContentsId);
     const owner = contents ? BrowserWindow.fromWebContents(contents) : null;
     const options = {
@@ -595,6 +723,7 @@ export class RecordingService {
     await writeFile(filePath, bytes);
     rememberRevealPath(filePath);
     record.savedPath = filePath;
+    this.deps.library.updateRecordingSavedPath(record.id, filePath);
     log.info('GIF saved', { path: filePath, bytes: bytes.byteLength });
     return { canceled: false, path: filePath };
   }
@@ -605,7 +734,16 @@ export class RecordingService {
       throw new Error('Recording window mismatch');
     }
     if (!record) return;
+    this.stopPointerInput();
     await this.endStream(record);
+    if (record.phase === 'finished') {
+      // deleteRecording removes the library record and its file.
+      try {
+        this.deps.library.deleteRecording(record.id);
+      } catch (error) {
+        log.warn('Could not remove recording from library', { error: String(error) });
+      }
+    }
     if (existsSync(record.filePath)) {
       try {
         unlinkSync(record.filePath);
@@ -617,13 +755,40 @@ export class RecordingService {
     log.info('Recording discarded');
   }
 
+  /**
+   * Tear down the active overlay session without deleting a finished recording.
+   * Finished recordings remain in the first-class Gallery library.
+   */
+  async detach(senderId?: number): Promise<void> {
+    const record = this.session;
+    if (senderId !== undefined && record && record.ownerWebContentsId !== senderId) {
+      throw new Error('Recording window mismatch');
+    }
+    if (!record) return;
+    this.stopPointerInput();
+    await this.endStream(record);
+    if (record.phase !== 'finished') {
+      if (existsSync(record.filePath)) {
+        try {
+          unlinkSync(record.filePath);
+        } catch {
+          // Best effort for an in-progress teardown.
+        }
+      }
+    }
+    this.session = null;
+  }
+
   dispose(): void {
     const record = this.session;
     this.mediaPermissionIds.clear();
+    this.stopPointerInput();
     if (!record) return;
     try {
       record.stream.end();
-      if (existsSync(record.filePath)) unlinkSync(record.filePath);
+      if (record.phase !== 'finished' && existsSync(record.filePath)) {
+        unlinkSync(record.filePath);
+      }
     } catch {
       // Best effort during quit.
     }
@@ -673,25 +838,34 @@ export class RecordingService {
         (this.session && contentsId === this.session.ownerWebContentsId) ||
           isDisplayCaptureAllowed(contentsId)
       );
+    // Camera video is requested while the session is starting (prepare), and the
+    // same owner may still be recording. A finished session must not keep video
+    // permission.
+    const isRecordingOwner = (contentsId: number | null | undefined) =>
+      Boolean(
+        contentsId &&
+          this.session &&
+          contentsId === this.session.ownerWebContentsId &&
+          (this.session.phase === 'starting' || this.session.phase === 'recording')
+      );
+    const mediaContext = (contentsId: number | null | undefined) => ({
+      displayCaptureAllowed: isDisplayCaptureAllowed(contentsId),
+      audioAllowed: allowedAudio(contentsId),
+      recordingOwner: isRecordingOwner(contentsId)
+    });
 
     ses.setPermissionRequestHandler((contents, permission, callback, details) => {
       if (permission === 'display-capture') return callback(allowedCapture(contents?.id));
       if (permission === 'media') {
-        if (isDisplayCaptureAllowed(contents?.id)) {
-          const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
-          if (mediaTypes.length > 0 && mediaTypes.every((type) => type === 'video')) return callback(true);
-        }
-        if (!allowedAudio(contents?.id)) return callback(false);
         const mediaTypes = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? [];
-        return callback(mediaTypes.length > 0 && mediaTypes.every((type) => type === 'audio'));
+        return callback(allowMediaPermissionRequest(mediaTypes, mediaContext(contents?.id)));
       }
       callback(false);
     });
     ses.setPermissionCheckHandler((contents, permission, _origin, details) => {
       if (permission === 'display-capture') return allowedCapture(contents?.id);
       if (permission === 'media') {
-        if (isDisplayCaptureAllowed(contents?.id) && details.mediaType === 'video') return true;
-        return details.mediaType === 'audio' && allowedAudio(contents?.id);
+        return allowMediaPermissionCheck(details.mediaType, mediaContext(contents?.id));
       }
       return false;
     });

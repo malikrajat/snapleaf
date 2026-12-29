@@ -52,10 +52,14 @@ only for its own windows. macOS and Linux still support manual scroll-and-stitch
 
 ## Verification
 
-- Unit tests cover zero movement, normal offsets, sticky headers, too-large
+- Automated unit tests cover zero movement, normal offsets, sticky headers, too-large
   jumps, and small animated pixels in `src/shared/scroll-stitch.test.ts`.
+- Electron E2E (`npm run test:e2e`) opens the Full-page capture entry from the inline
+  action bar, verifies the scroll dock/Finish state, and cancels cleanly. Auto-scroll
+  itself remains a Windows-only manual QA item because it sends real wheel input.
 - Manual check: open a long article, select the content width, press Full page,
   scroll through the article, press Finish, and confirm the editor image has no
   duplicated or missing sections.
-- Auto-scroll check: press Auto-scroll, move the pointer into the page, and
-  confirm the page advances while the frame/height counters grow.
+- Manual Auto-scroll check (Windows): press Auto-scroll, move the pointer into the
+  page, and confirm the page advances while the frame/height counters grow. Keep this
+  on the release QA checklist; the PowerShell helper is intentionally Windows-only.

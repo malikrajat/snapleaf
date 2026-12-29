@@ -3,8 +3,10 @@ import {
   DEFAULT_RECORDING_SETTINGS,
   fitGifOutput,
   fitRecordingOutput,
+  formatSrtCaptions,
   gifFrameCount,
   normalizeRecordingSettings,
+  parseSrtCaptions,
   pickRecordingMime,
   recordingBitrate,
   recordingContainerFor,
@@ -51,6 +53,44 @@ describe('recording settings', () => {
     expect(repaired.quality).toBe('source');
     expect(repaired.fps).toBe(30);
     expect(repaired.audioSource).toBe('microphone');
+
+    const effects = normalizeRecordingSettings({
+      cameraBubble: true,
+      cameraPosition: 'top-left',
+      cursorEmphasis: true,
+      clickHighlights: true,
+      captionLanguage: 'hi'
+    });
+    expect(effects.cameraBubble).toBe(true);
+    expect(effects.cameraPosition).toBe('top-left');
+    expect(effects.cursorEmphasis).toBe(true);
+    expect(effects.clickHighlights).toBe(true);
+    expect(effects.captionLanguage).toBe('hi');
+    expect(normalizeRecordingSettings({ cameraPosition: 'sideways' }).cameraPosition).toBe(
+      'bottom-right'
+    );
+  });
+
+  it('parses local SRT captions and round-trips them back to SRT', () => {
+    const srt = [
+      '1',
+      '00:00:01,000 --> 00:00:03,500',
+      'Hello <i>local</i> captions',
+      '',
+      '2',
+      '00:00:04,250 --> 00:00:05,000',
+      'Second line'
+    ].join('\n');
+    const cues = parseSrtCaptions(srt);
+    expect(cues).toHaveLength(2);
+    expect(cues[0]).toMatchObject({
+      startMs: 1000,
+      endMs: 3500,
+      text: 'Hello local captions'
+    });
+    const formatted = formatSrtCaptions(cues);
+    expect(formatted).toContain('00:00:01,000 --> 00:00:03,500');
+    expect(parseSrtCaptions(formatted)).toHaveLength(2);
   });
 
   it('records GIF through MP4 and marks it as a GIF output', () => {

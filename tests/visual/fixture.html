@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <title>Snapleaf visual fixture</title>
+    <link rel="stylesheet" href="../../src/renderer/src/styles.css" />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition: none !important;
+        caret-color: transparent !important;
+      }
+      .fixture-surface {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+      }
+      .fixture-backdrop {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(135deg, #1b2534 0%, #263b54 55%, #121a25 100%);
+      }
+      .fixture-doc {
+        position: absolute;
+        left: 70px;
+        top: 96px;
+        width: 500px;
+        padding: 22px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.94);
+        box-shadow: 0 22px 60px rgba(0, 0, 0, 0.32);
+        color: #111827;
+      }
+      .fixture-doc h3 {
+        margin: 0 0 10px;
+        font-size: 17px;
+      }
+      .fixture-doc p {
+        margin: 0 0 12px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: #475467;
+      }
+      .fixture-doc-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .fixture-doc-bar {
+        height: 8px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #1e90ff 0%, #7cc4ff 65%, #e5edf6 65%);
+      }
+      .fixture-doc-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin-top: 14px;
+      }
+      .fixture-doc-grid i {
+        height: 42px;
+        border-radius: 8px;
+        background: #e8eef5;
+        border: 1px solid #d5e0ec;
+      }
+      .fixture-selection {
+        position: absolute;
+        left: 300px;
+        top: 200px;
+        width: 500px;
+        height: 300px;
+        border: 1px dashed rgba(255, 255, 255, 0.92);
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+      }
+      .fixture-handle {
+        position: absolute;
+        width: 6px;
+        height: 6px;
+        background: #ffffff;
+        border: 1px solid #1e90ff;
+      }
+      .fixture-icon {
+        width: 15px;
+        height: 15px;
+        display: block;
+        flex: none;
+      }
+      .fixture-icon.sm {
+        width: 13px;
+        height: 13px;
+      }
+      .fixture-pill-row {
+        position: absolute;
+        left: 120px;
+        top: 420px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .fixture-badge {
+        position: absolute;
+        top: 9px;
+        left: 9px;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 7px;
+        border-radius: 999px;
+        background: rgba(8, 15, 20, 0.75);
+        color: #e8f4ff;
+        font-size: 10px;
+        font-weight: 700;
+        backdrop-filter: blur(4px);
+      }
+      .fixture-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 7px;
+        border-radius: 999px;
+        background: var(--success-soft);
+        color: var(--success);
+        font-size: 10px;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <linearGradient id="fixture-logo-grad" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#4aa8ff" />
+          <stop offset="0.55" stop-color="#1e90ff" />
+          <stop offset="1" stop-color="#0b63c7" />
+        </linearGradient>
+      </defs>
+    </svg>
+    <!-- Overlay: selection, shape bar, tool rail and inline action bar -->
+    <section class="fixture-surface" data-surface="overlay">
+      <div class="capture-overlay">
+        <div class="fixture-backdrop"></div>
+        <div class="fixture-doc">
+          <h3>Project overview</h3>
+          <p>Quarterly highlights, delivery status and the next review window.</p>
+          <div class="fixture-doc-bar"></div>
+          <div class="fixture-doc-grid"><i></i><i></i><i></i></div>
+          <div class="fixture-doc-row">
+            <span class="fixture-badge">Snapshot</span>
+          </div>
+        </div>
+        <div class="fixture-selection">
+          <span class="fixture-handle" style="left: -4px; top: -4px"></span>
+          <span class="fixture-handle" style="right: -4px; top: -4px"></span>
+          <span class="fixture-handle" style="left: -4px; bottom: -4px"></span>
+          <span class="fixture-handle" style="right: -4px; bottom: -4px"></span>
+        </div>
+        <div class="capture-hint">
+          <span class="hint-size">500 × 300</span>
+          <span class="hint-dot"></span>
+          <span><kbd>Esc</kbd> cancel</span>
+        </div>
+        <div class="selection-shapebar is-attached" style="left: 300px; top: 174px" role="group" aria-label="Selection shape">
+          <button type="button" class="selection-shape-button is-active" aria-pressed="true" aria-label="Rectangle selection">
+            <svg class="fixture-icon sm" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="selection-shape-button" aria-pressed="false" aria-label="Ellipse selection">
+            <svg class="fixture-icon sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="selection-shape-button" aria-pressed="false" aria-label="Freehand lasso selection">
+            <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M5 15c1-6 7-9 11-6s2 9-3 10-7-1-5-5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+        <div class="inline-rail" style="left: 274px; top: 200px">
+          <button type="button" class="inline-tool is-active" aria-label="Move">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M8 11V6a2 2 0 0 1 4 0v5-7a2 2 0 0 1 4 0v7-2a2 2 0 0 1 4 0v8a6 6 0 0 1-6 6h-2a7 7 0 0 1-7-7v-4a2 2 0 0 1 3-1Z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Pen">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 20 4-1 11-11-3-3L5 16Z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Line">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Arrow">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Box">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Circle">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Text">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Step">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" /><path d="M10 10h2v5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Pixelate">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Eraser">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 15 8-8 6 6-8 8H6Z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <div class="inline-divider"></div>
+          <button type="button" class="inline-tool" aria-label="Undo">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Redo">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Color">
+            <span class="inline-color-dot" style="background: #ff3b30"></span>
+          </button>
+          <button type="button" class="inline-tool" aria-label="Stroke and text size">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+        <div class="inline-actionbar" style="left: 300px; top: 514px">
+          <button type="button" class="inline-action record" aria-label="Record">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2" /><circle cx="12" cy="12" r="2" fill="currentColor" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Full-page capture">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M6 4h12M6 9h12M6 14h12M6 19h8" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <div class="inline-action-divider"></div>
+          <button type="button" class="inline-action" aria-label="Edit">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 6H4v14h14v-6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Extract text">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 13h8M8 17h5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Copy">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><path d="M5 16V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Save">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 4h12l2 2v14H5Z" fill="none" stroke="currentColor" stroke-width="2" /><path d="M8 4v6h8V4M8 20v-6h8v6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Print">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M7 8V4h10v4M7 17H5v-7h14v7h-2M7 14h10v6H7Z" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <div class="inline-action-divider"></div>
+          <button type="button" class="inline-action" aria-label="Redraw">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.5 5.8M4 19v-5h5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Full screen">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M4 15v5h5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+          <button type="button" class="inline-action" aria-label="Close">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+          </button>
+        </div>
+        <div class="fixture-pill-row">
+          <span class="recording-dock-icon"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" fill="none" stroke="currentColor" stroke-width="2" /></svg></span>
+          <span class="fixture-chip">Ready</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- OCR dock -->
+    <section class="fixture-surface" data-surface="ocr">
+      <div class="capture-overlay">
+        <div class="fixture-backdrop"></div>
+        <div class="fixture-doc"><h3>Invoice #4821</h3><p>Total due: 1,240.00 — Payment terms: net 30.</p><div class="fixture-doc-bar"></div></div>
+        <div class="ocr-dock" style="left: 240px; top: 150px; width: 440px">
+          <div class="ocr-dock-head">
+            <span class="ocr-dock-icon"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8 9h8M8 13h8" fill="none" stroke="currentColor" stroke-width="2" /></svg></span>
+            <div class="ocr-dock-title">
+              <strong>Extract text</strong>
+              <span>English (en) · on this computer</span>
+            </div>
+            <button type="button" class="recording-dock-icon-button" title="Close text extraction">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            </button>
+          </div>
+          <textarea class="ocr-text" aria-label="Extracted text">Invoice #4821
+Total due: 1,240.00
+Payment terms: net 30.</textarea>
+          <div class="ocr-dock-tools">
+            <label class="ocr-language">
+              <span>Language</span>
+              <select><option>System default (en-US)</option><option>English (en-US)</option></select>
+            </label>
+            <button type="button" class="ocr-tool-button" aria-label="Extract again">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 1 2.5 5.8M4 19v-5h5" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            </button>
+            <span class="ocr-count">59 chars · 3 lines</span>
+          </div>
+          <div class="ocr-dock-actions">
+            <button type="button" class="recording-dock-button" title="Save as a .txt file">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+              Download .txt
+            </button>
+            <button type="button" class="recording-dock-button primary">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2" /><path d="M5 16V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+              Copy text
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Recording docks -->
+    <section class="fixture-surface" data-surface="recording">
+      <div class="capture-overlay">
+        <div class="fixture-backdrop"></div>
+        <div class="fixture-doc"><h3>Live demo</h3><p>Recording this area while drawing over the live desktop.</p><div class="fixture-doc-bar"></div></div>
+        <div class="recording-dock is-live" style="left: 250px; top: 170px; width: 420px">
+          <span class="recording-dock-dot"></span>
+          <div class="recording-dock-copy">
+            <strong>Recording <time>00:07</time></strong>
+            <span class="recording-dock-subline">Microphone · Hand interacts · Pen active</span>
+            <span class="recording-dock-meter"><i style="width: 62%"></i></span>
+          </div>
+          <div class="recording-dock-actions">
+            <button type="button" class="recording-dock-icon-button" title="Audio source and microphone">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><rect x="9" y="4" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2" /><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8 21h8" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            </button>
+            <button type="button" class="recording-dock-button is-on" aria-pressed="true" title="Unmute recording audio (Ctrl+M)">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M4 9h3l5-4v14l-5-4H4ZM17 9l4 6m0-6-4 6" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+              Muted
+            </button>
+            <button type="button" class="recording-dock-icon-button" title="Pause recording">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            </button>
+            <button type="button" class="recording-dock-stop">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" /></svg>
+              Stop
+            </button>
+          </div>
+        </div>
+        <div class="recording-dock is-ready" style="left: 250px; top: 270px; width: 420px">
+          <span class="recording-dock-icon is-ready">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2.4" /></svg>
+          </span>
+          <div class="recording-dock-copy">
+            <strong>
+              Recording ready
+              <span class="recording-dock-format">MP4 · 00:07 · 3.2 MB · Microphone</span>
+            </strong>
+            <span>Download the recording or discard it.</span>
+          </div>
+          <div class="recording-dock-actions">
+            <button type="button" class="recording-dock-button">Discard</button>
+            <button type="button" class="recording-dock-button">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+              GIF
+            </button>
+            <button type="button" class="recording-dock-button primary">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+              Download MP4
+            </button>
+            <button type="button" class="recording-dock-icon-button" title="Close without keeping the temp file">
+              <svg class="fixture-icon sm" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" /></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Full editor -->
+    <section class="fixture-surface" data-surface="editor">
+      <div class="editor-shell">
+        <header class="editor-header">
+          <div class="editor-title">
+            <svg width="24" height="24" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="17" fill="url(#fixture-logo-grad)"/><path d="M40.5 24.2c-7.2.4-12.4 5.6-13.6 14.1 8.5-1.2 13.7-6.4 14.1-13.6.05-1.4 1.9-1.4 1.85 0-.45 8.9-6.7 15.1-15.6 15.6-1.4.05-1.4-1.8 0-1.85 8.3-.4 12.3-4.4 12.7-12.7.05-1.4 1.9-1.4 1.85 0Z" fill="#eff7ff"/></svg>
+            <div><strong>Snapleaf-20261226-101500.png</strong><span>1440 × 810 <i class="dirty-dot"></i></span></div>
+          </div>
+          <div class="editor-actions">
+            <button type="button" class="button ghost" aria-label="Copy">Copy</button>
+            <button type="button" class="button primary" aria-label="Save">Save</button>
+            <button type="button" class="icon-button" title="Print"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M7 8V4h10v4M7 17H5v-7h14v7h-2M7 14h10v6H7Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="icon-button" title="Close editor"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+        </header>
+        <div class="editor-toolbar">
+          <div class="toolbar-group">
+            <button type="button" class="icon-button" title="Undo"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="icon-button" title="Redo" disabled><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="icon-button" title="Clear all markup"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+          <div class="toolbar-divider"></div>
+          <div class="color-row" aria-label="Color">
+            <button type="button" class="swatch is-active" style="background:#ff3b30" aria-label="Color #ff3b30"></button>
+            <button type="button" class="swatch" style="background:#ff9500" aria-label="Color #ff9500"></button>
+            <button type="button" class="swatch" style="background:#ffcc00" aria-label="Color #ffcc00"></button>
+            <button type="button" class="swatch" style="background:#34c759" aria-label="Color #34c759"></button>
+            <button type="button" class="swatch" style="background:#1e90ff" aria-label="Color #1e90ff"></button>
+            <button type="button" class="swatch" style="background:#af52de" aria-label="Color #af52de"></button>
+            <label class="custom-color" title="Custom color"><input type="color" value="#ff3b30" /><span style="background:#ff3b30"></span></label>
+          </div>
+          <div class="toolbar-divider"></div>
+          <label class="range-control"><span>Size</span><input type="range" min="1" max="40" value="4" /><b>4</b></label>
+          <div class="toolbar-spacer"></div>
+          <div class="zoom-controls">
+            <button type="button" class="icon-button" title="Zoom out"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 5 5M7 10h6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="zoom-value">100%</button>
+            <button type="button" class="icon-button" title="Zoom in"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 5 5M7 10h6M10 7v6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+        </div>
+        <div class="editor-main">
+          <aside class="tool-rail" aria-label="Annotation tools">
+            <button type="button" class="rail-tool is-active" aria-pressed="true"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 20 4-1 11-11-3-3L5 16Z" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Pen</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Line</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Arrow</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Box</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Circle</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Text</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Pixelate</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 15 8-8 6 6-8 8H6Z" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Eraser</span></button>
+            <button type="button" class="rail-tool" aria-pressed="false"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M7 4v6H4v10h16V10h-3V4Z" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>Crop</span></button>
+          </aside>
+          <div class="editor-stage-wrap">
+            <div class="editor-stage">
+              <div class="canvas-space">
+                <div class="canvas-layer" style="width: 560px; height: 315px">
+                  <canvas class="editor-canvas tool-pen" data-draw="editor" width="1120" height="630" style="width: 560px; height: 315px"></canvas>
+                </div>
+              </div>
+            </div>
+            <div class="crop-bar">
+              <span>420 × 236</span>
+              <button type="button" class="button ghost">Cancel</button>
+              <button type="button" class="button primary">Apply crop</button>
+            </div>
+          </div>
+        </div>
+        <footer class="editor-status">
+          <span>Draw on the screenshot</span>
+          <span class="status-spacer"></span>
+          <span>2 markups</span>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section class="fixture-surface" data-surface="settings">
+      <div class="settings-shell">
+        <header class="page-header">
+          <div class="page-heading">
+            <svg width="26" height="26" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="17" fill="url(#fixture-logo-grad)"/><path d="M40.5 24.2c-7.2.4-12.4 5.6-13.6 14.1 8.5-1.2 13.7-6.4 14.1-13.6.05-1.4 1.9-1.4 1.85 0-.45 8.9-6.7 15.1-15.6 15.6-1.4.05-1.4-1.8 0-1.85 8.3-.4 12.3-4.4 12.7-12.7.05-1.4 1.9-1.4 1.85 0Z" fill="#eff7ff"/></svg>
+            <div>
+              <h1>Settings</h1>
+              <p>Make Snapleaf behave exactly how you work.</p>
+            </div>
+          </div>
+          <div class="page-header-right">
+            <span class="save-status ok">Saved</span>
+            <button type="button" class="icon-button" title="Close settings"><span aria-hidden="true">×</span></button>
+          </div>
+        </header>
+        <div class="settings-layout">
+          <aside class="settings-nav">
+            <button type="button" class="settings-nav-item is-active">General</button>
+            <button type="button" class="settings-nav-item">Capture</button>
+            <button type="button" class="settings-nav-item">Editor</button>
+            <button type="button" class="settings-nav-item">Saving</button>
+            <button type="button" class="settings-nav-item">Shortcuts</button>
+            <button type="button" class="settings-nav-item">Laser</button>
+            <button type="button" class="settings-nav-item">Live annotation</button>
+            <button type="button" class="settings-nav-item">Advanced</button>
+            <button type="button" class="settings-nav-item">Developer</button>
+            <button type="button" class="settings-nav-item">About</button>
+            <div class="settings-nav-footer">Snapleaf v7.2.0</div>
+          </aside>
+          <main class="settings-content">
+            <div class="settings-section-heading">
+              <div>
+                <h2>General</h2>
+                <p>Startup, appearance, and day-to-day behavior.</p>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3>Appearance</h3>
+              <div class="field-row">
+                <div>
+                  <span class="field-label">Theme</span>
+                  <span class="field-help">Follow Windows or lock a theme.</span>
+                </div>
+                <div class="segmented">
+                  <button type="button">System</button>
+                  <button type="button" class="active">Light</button>
+                  <button type="button">Dark</button>
+                </div>
+              </div>
+              <div class="field-row">
+                <div>
+                  <span class="field-label">Language</span>
+                  <span class="field-help">English ships today. The language layer is ready for community translations.</span>
+                </div>
+                <select disabled><option>English</option></select>
+              </div>
+            </div>
+            <div class="settings-card">
+              <h3>Startup &amp; tray</h3>
+              <div class="field-row">
+                <div>
+                  <span class="field-label">Start with Windows</span>
+                  <span class="field-help">Snapleaf starts when you sign in. Tray keeps the capture shortcuts ready without a window.</span>
+                </div>
+                <div class="segmented">
+                  <button type="button">Off</button>
+                  <button type="button" class="active">Tray</button>
+                  <button type="button">Open window</button>
+                </div>
+              </div>
+              <label class="switch-row">
+                <span class="switch-copy">
+                  <span class="switch-label">Notifications</span>
+                  <span class="switch-description">Show a notification when a screenshot is saved.</span>
+                </span>
+                <button type="button" class="switch is-on" role="switch" aria-checked="true"><span class="switch-thumb"></span></button>
+              </label>
+            </div>
+            <div class="about-sponsor">
+              <div>
+                <strong>Support Snapleaf</strong>
+                <span>Free and MIT-licensed. If it saves you time, sponsor development on GitHub.</span>
+              </div>
+              <button type="button" class="sponsor-button">Sponsor on GitHub</button>
+            </div>
+          </main>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live annotation toolbar -->
+    <section class="fixture-surface" data-surface="live-annotation">
+      <div class="live-annotate-root" data-tool="pen" data-locked="false" style="--annotate-scale: 1; --annotate-opacity: 1">
+        <div class="fixture-backdrop"></div>
+        <div class="fixture-doc" style="left: 280px; top: 210px; width: 420px">
+          <h3>Live presentation</h3>
+          <p>Mark up the running screen while the desktop stays live.</p>
+          <div class="fixture-doc-bar"></div>
+          <div class="fixture-doc-grid"><i></i><i></i><i></i></div>
+        </div>
+        <canvas class="live-annotate-canvas" data-draw="live" width="960" height="640" style="position: absolute; inset: 0; width: 960px; height: 640px"></canvas>
+        <div class="annotate-toolbar-shell" data-placement="top" style="left: 70px; top: 34px">
+          <div class="annotate-toolbar" role="toolbar" aria-label="Live annotation tools">
+            <button type="button" class="annotate-tool annotate-drag-handle" aria-label="Drag the toolbar">
+              <svg class="fixture-icon" viewBox="0 0 24 24"><path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+            </button>
+            <span class="annotate-divider"></span>
+            <div class="annotate-group">
+              <button type="button" class="annotate-tool" aria-label="Pointer"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m5 3 14 8-6 2-2 6Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Select, move and resize drawings"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 4h6v6H4zM14 14h6v6h-6z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Magnifier lens"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="m15 15 5 5M8 10h4M10 8v4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <span class="annotate-divider"></span>
+              <button type="button" class="annotate-tool" aria-label="Laser pointer"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool is-active" aria-label="Pen"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 20 4-1 11-11-3-3L5 16Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Highlighter"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 17 9-9 4 4-9 9H4ZM14 6l3-3 4 4-3 3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Pixel eraser"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 12h16M12 4v16" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Object eraser"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 15 8-8 6 6-8 8H6Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <span class="annotate-divider"></span>
+              <button type="button" class="annotate-tool" aria-label="Straight line"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Curved arrow"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 18c4-12 12-12 16-6m0 0-5-1m5 1-1-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Arrow"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 19 19 5M9 5h10v10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Rectangle"><svg class="fixture-icon" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Ellipse"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Numbered step"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 10h2v5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Text"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 6h14M12 6v13" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+              <button type="button" class="annotate-tool" aria-label="Sticky note / callout"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 5h14v10l-5 4H5Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            </div>
+            <span class="annotate-divider"></span>
+            <button type="button" class="annotate-tool" aria-label="Undo"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h11a5 5 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Redo" disabled><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5M20 12H9a5 5 0 0 0 0 10" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Undo history"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8.6M4 4v4.6h4.6M12 8v4l3 2" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Clear all drawings"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M5 7h14M9 7V5h6v2M7 7l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <span class="annotate-divider"></span>
+            <button type="button" class="annotate-tool" aria-label="On-screen timer"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 9v4l3 2M9 3h6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool is-on" aria-label="Toggle spotlight"><svg class="fixture-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Lock drawings"><svg class="fixture-icon" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Pause annotation"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <span class="annotate-divider"></span>
+            <button type="button" class="annotate-tool annotate-color-button" aria-label="Color and size"><span class="annotate-color-dot" style="background:#ff3b30"></span></button>
+            <button type="button" class="annotate-tool" aria-label="Save snapshot"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 8h4l2-3h4l2 3h4v11H4Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="13" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Save selected area"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Copy snapshot"><svg class="fixture-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 16V6a2 2 0 0 1 2-2h9" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Send snapshot to editor"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 6H4v14h14v-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Print snapshot"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M7 8V4h10v4M7 17H5v-7h14v7h-2M7 14h10v6H7Z" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Annotation options"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M8 15v4" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool" aria-label="Collapse toolbar"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="M6 6h12v12H6zM9 12h6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+            <button type="button" class="annotate-tool annotate-close" aria-label="Close live annotation"><svg class="fixture-icon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+          </div>
+        </div>
+        <div class="fixture-pill-row" style="left: 70px; top: 150px">
+          <button type="button" class="annotate-pill" aria-label="Show annotation toolbar">
+            <svg class="fixture-icon" viewBox="0 0 24 24"><path d="m4 20 4-1 11-11-3-3L5 16Z" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <span>Annotate</span>
+            <span class="annotate-pill-key">Tab</span>
+          </button>
+          <span class="annotate-tool">Spotlight</span>
+        </div>
+      </div>
+    </section>
+
+    <script>
+      const params = new URLSearchParams(location.search);
+      const surface = params.get('surface') || 'overlay';
+      document.querySelectorAll('[data-surface]').forEach((element) => {
+        element.hidden = element.dataset.surface !== surface;
+      });
+
+      function drawEditor(canvas) {
+        const ctx = canvas.getContext('2d');
+        const { width, height } = canvas;
+        const bg = ctx.createLinearGradient(0, 0, width, height);
+        bg.addColorStop(0, '#f8fafc');
+        bg.addColorStop(1, '#e2e8f0');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(70, 70, 360, 26);
+        ctx.fillStyle = '#94a3b8';
+        for (let index = 0; index < 6; index += 1) {
+          ctx.fillRect(70, 140 + index * 42, 520 - (index % 3) * 80, 14);
+        }
+        ctx.fillStyle = '#dbe7f5';
+        ctx.fillRect(720, 90, 320, 440);
+        ctx.strokeStyle = '#1e90ff';
+        ctx.lineWidth = 10;
+        ctx.beginPath();
+        ctx.moveTo(640, 430);
+        ctx.lineTo(880, 250);
+        ctx.stroke();
+        ctx.fillStyle = '#1e90ff';
+        ctx.beginPath();
+        ctx.moveTo(900, 236);
+        ctx.lineTo(842, 238);
+        ctx.lineTo(886, 292);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#ff3b30';
+        ctx.beginPath();
+        ctx.arc(210, 530, 28, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 30px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('1', 210, 532);
+      }
+
+      function drawLive(canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = '#ff3b30';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(700, 470);
+        ctx.bezierCurveTo(760, 420, 820, 440, 860, 360);
+        ctx.stroke();
+        ctx.fillStyle = '#ff3b30';
+        ctx.beginPath();
+        ctx.moveTo(868, 348);
+        ctx.lineTo(830, 368);
+        ctx.lineTo(862, 394);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#1e90ff';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(300, 250, 380, 210);
+      }
+
+      document.querySelectorAll('canvas[data-draw="editor"]').forEach(drawEditor);
+      document.querySelectorAll('canvas[data-draw="live"]').forEach(drawLive);
+    </script>
+  </body>
+</html>

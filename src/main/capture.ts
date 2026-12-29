@@ -11,7 +11,10 @@ import {
   shell,
   webContents as electronWebContents
 } from 'electron';
+import type { NativeImage } from 'electron';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { join } from 'node:path';
 import type { Monitor as NativeMonitor } from 'node-screenshots';
 import {
@@ -21,21 +24,23 @@ import {
   type CaptureAction,
   type CaptureFrame,
   type CaptureFrameRequest,
-  type CaptureRecord,
   type DisplayInfo,
   type OverlayConfirm,
   type OverlayInit,
-  type SelectionRect
+  type SelectionRect,
+  type SharedSelection,
+  type WindowCaptureInfo
 } from '../shared/types';
-import type { Settings } from '../shared/settings';
 import { extensionFor, formatFilename, sanitizeFilename } from '../shared/format';
 import { parseDataUrl } from './data-url';
+import { pickDisplaySourceIndex } from './display-source';
 import type { SettingsStore } from './settings-store';
 import type { WindowManager } from './windows';
 import type { Library } from './library';
 import { rememberRevealPath } from './path-access';
 import { log } from './logger';
 import { printImage } from './print';
+import { optimizePngBufferAsync } from './png-optimize-async';
 import {
   autoScrollSupported,
   startAutoScroll as startWheelHelper,
@@ -52,10 +57,15 @@ interface ActiveSession {
   id: string;
   hidden: BrowserWindow[];
   displays: Map<number, DisplayInfo>;
+  captures: Map<number, DisplayCapture>;
   overlays: Map<number, BrowserWindow>;
   ready: Map<number, Promise<void>>;
   activeDisplayId: number;
   fullscreenTargetId: number | null;
+  /** Once a selection belongs to one display, other overlays are hidden/click-through. */
+  isolatedDisplayId: number | null;
+  /** Display owning an in-progress recording; other overlays stay hidden. */
+  recordingDisplayId: number | null;
   finishing: boolean;
 }
 
@@ -157,10 +167,15 @@ export class CaptureService {
   private lastCaptureSource: 'native' | 'desktopCapturer' = 'desktopCapturer';
   private nativeScrollUnavailable = false;
   private preCapture: (() => void) | null = null;
+  private postCapture: (() => void) | null = null;
   private autoScrollOwner: number | null = null;
   private autoScrollRegion: SelectionRect | null = null;
   private autoScrollDisplayId: number | null = null;
   private autoScrollWatch: ReturnType<typeof setTimeout> | null = null;
+  private delayTimer: ReturnType<typeof setTimeout> | null = null;
+  private selectionDragOwner: number | null = null;
+  private selectionDragTimer: ReturnType<typeof setInterval> | null = null;
+  private windowDetectionWarned = false;
 
   constructor(
     private readonly windows: WindowManager,
@@ -178,14 +193,19 @@ export class CaptureService {
    * Create or refresh the hidden overlay windows for the connected displays so
    * the next capture can show one immediately. Deferred while a capture runs.
    */
-  /** True while a region capture is open or being prepared. */
+  /** True while a region capture is open, scheduled or being prepared. */
   isCapturing(): boolean {
-    return this.session !== null || this.busy;
+    return this.session !== null || this.busy || this.delayTimer !== null;
   }
 
   /** Stop another overlay (live annotation) before a frozen capture begins. */
   setPreCaptureHandler(handler: () => void): void {
     this.preCapture = handler;
+  }
+
+  /** Restore a kept live-annotation layer after capture windows are shown again. */
+  setPostCaptureHandler(handler: () => void): void {
+    this.postCapture = handler;
   }
 
   prewarmOverlays(): void {
@@ -256,20 +276,71 @@ export class CaptureService {
   }
 
   /**
+   * Once a selection belongs to one display, every other monitor's overlay is
+   * made click-through and hidden, releasing the live desktop there so the user
+   * can see and interact with apps on those monitors while finishing the capture.
+   */
+  setDisplayIsolated(senderId: number, isolated: boolean): void {
+    const session = this.session;
+    if (!session || !this.pendingInits.has(senderId)) return;
+    const init = this.pendingInits.get(senderId);
+    if (!init) return;
+    const displayId = init.display.id;
+    if (isolated) {
+      session.activeDisplayId = displayId;
+      session.isolatedDisplayId = displayId;
+    } else {
+      // A different display may have replaced this one as the isolated target.
+      if (session.isolatedDisplayId !== displayId) return;
+      session.isolatedDisplayId = null;
+    }
+    this.applyOverlayAccess();
+  }
+
+  private applyOverlayAccess(): void {
+    const session = this.session;
+    if (!session) return;
+    for (const [displayId, win] of session.overlays) {
+      if (win.isDestroyed()) continue;
+      if (session.recordingDisplayId !== null) {
+        if (displayId === session.recordingDisplayId) continue;
+        win.setIgnoreMouseEvents(true, { forward: true });
+        if (win.isVisible()) win.hide();
+        continue;
+      }
+      if (session.isolatedDisplayId !== null) {
+        if (displayId === session.isolatedDisplayId) {
+          win.setIgnoreMouseEvents(false);
+          if (!win.isVisible()) win.showInactive();
+        } else {
+          win.setIgnoreMouseEvents(true, { forward: true });
+          if (win.isVisible()) win.hide();
+        }
+        continue;
+      }
+      win.setIgnoreMouseEvents(false);
+      if (!win.isVisible()) win.showInactive();
+    }
+  }
+
+  /**
    * While one display is being recorded, the frozen screenshot overlays on the
-   * other displays must not block them. Restore them if recording fails before
-   * it starts.
+   * other displays must not block them. Restore them only when no display is
+   * isolated by an active selection.
    */
   setRecordingMode(senderId: number, active: boolean): void {
     const session = this.session;
     if (!session || !this.pendingInits.has(senderId)) return;
-    const source = windowFromSender(senderId);
-    if (!source) return;
-    for (const win of session.overlays.values()) {
-      if (win === source || win.isDestroyed()) continue;
-      if (active) win.hide();
-      else if (!win.isVisible()) win.showInactive();
+    const init = this.pendingInits.get(senderId);
+    if (!init) return;
+    if (active) {
+      session.recordingDisplayId = init.display.id;
+    } else if (session.recordingDisplayId === init.display.id) {
+      session.recordingDisplayId = null;
+    } else {
+      return;
     }
+    this.applyOverlayAccess();
   }
 
   /**
@@ -332,6 +403,190 @@ export class CaptureService {
       width: croppedSize.width,
       height: croppedSize.height
     };
+  }
+
+  async beginSelectionDrag(senderId: number): Promise<void> {
+    if (!this.pendingInits.has(senderId)) return;
+    this.endSelectionDrag();
+    this.selectionDragOwner = senderId;
+    const send = () => {
+      if (this.selectionDragOwner !== senderId) return;
+      const contents = electronWebContents.fromId(senderId);
+      if (!contents || contents.isDestroyed()) {
+        this.endSelectionDrag();
+        return;
+      }
+      const point = screen.getCursorScreenPoint();
+      contents.send(IPC.captureSelectionPointer, { x: point.x, y: point.y });
+    };
+    send();
+    this.selectionDragTimer = setInterval(send, 24);
+  }
+
+  endSelectionDrag(senderId?: number): void {
+    if (senderId !== undefined && this.selectionDragOwner !== senderId) return;
+    if (this.selectionDragTimer) clearInterval(this.selectionDragTimer);
+    this.selectionDragTimer = null;
+    this.selectionDragOwner = null;
+  }
+
+  shareSelection(senderId: number, payload: SharedSelection | null): void {
+    const session = this.session;
+    if (!session || !this.pendingInits.has(senderId)) return;
+    for (const [displayId, win] of session.overlays) {
+      if (win.isDestroyed() || win.webContents.id === senderId) continue;
+      win.webContents.send(IPC.captureSharedSelection, {
+        ...(payload ?? { originDisplayId: displayId, globalRect: { x: 0, y: 0, width: 0, height: 0 }, shape: 'rect', active: false })
+      });
+    }
+  }
+
+  async displayImage(
+    senderId: number,
+    displayId: number
+  ): Promise<{ dataUrl: string; display: DisplayInfo }> {
+    const session = this.session;
+    if (!session || !this.pendingInits.has(senderId)) {
+      throw new Error('Capture session has expired');
+    }
+    const capture = session.captures.get(displayId);
+    const display = session.displays.get(displayId);
+    if (!capture || !display) throw new Error('Unknown display');
+    return { dataUrl: capture.dataUrl, display };
+  }
+
+  async listWindows(): Promise<WindowCaptureInfo[]> {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: 260, height: 146 },
+        fetchWindowIcons: false
+      });
+      return sources
+        .filter((source) => source.name.trim().length > 0)
+        .slice(0, 120)
+        .map((source) => ({
+          id: source.id,
+          title: source.name.trim().slice(0, 180),
+          thumbnail: source.thumbnail.isEmpty() ? undefined : source.thumbnail.toDataURL()
+        }));
+    } catch (error) {
+      log.warn('Could not list windows for capture', { error: String(error) });
+      return [];
+    }
+  }
+
+  async captureWindow(sourceId: string, action: CaptureAction = 'edit'): Promise<void> {
+    if (this.busy) return;
+    if (this.session) this.cancelSession('window-capture');
+    this.clearScheduledCapture();
+    this.preCapture?.();
+    this.busy = true;
+    const hidden = await this.windows.hideForCapture();
+    await delay(CAPTURE_SETTLE_MS);
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    try {
+      const physical = physicalSize(display);
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: Math.max(640, physical.width), height: Math.max(480, physical.height) },
+        fetchWindowIcons: false
+      });
+      const source = sources.find((item) => item.id === sourceId);
+      if (!source || source.thumbnail.isEmpty()) {
+        throw new Error('The selected window is no longer available.');
+      }
+      const dataUrl = source.thumbnail.toDataURL();
+      const displays = screen.getAllDisplays();
+      const displayInfo = toDisplayInfo(
+        display,
+        displays.findIndex((item) => item.id === display.id)
+      );
+      this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
+      await this.processCapture(
+        dataUrl,
+        displayInfo,
+        action,
+        { x: 0, y: 0, width: display.bounds.width, height: display.bounds.height },
+        'window'
+      );
+    } catch (error) {
+      this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
+      await this.showError('Could not capture the window', describeError(error));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  async windowAtPoint(point: { x: number; y: number }): Promise<WindowCaptureInfo | null> {
+    if (process.platform !== 'win32') return null;
+    const native = loadNativeScreenshots();
+    if (!native) return null;
+    try {
+      const displays = screen.getAllDisplays();
+      const monitors = native.Monitor.all();
+      const matches = matchNativeMonitors(displays, monitors);
+      if (!matches) return null;
+      const windows = native.Window.all();
+      for (const win of windows) {
+        try {
+          if (win.pid() === process.pid || win.isMinimized()) continue;
+          const title = win.title().trim();
+          if (!title) continue;
+          const width = win.width();
+          const height = win.height();
+          if (width < 40 || height < 30) continue;
+          const centerX = win.x() + width / 2;
+          const centerY = win.y() + height / 2;
+          let matchedDisplay: Electron.Display | undefined;
+          let monitor: NativeMonitor | undefined;
+          for (const [displayId, candidate] of matches) {
+            if (
+              centerX >= candidate.x() &&
+              centerX <= candidate.x() + candidate.width() &&
+              centerY >= candidate.y() &&
+              centerY <= candidate.y() + candidate.height()
+            ) {
+              matchedDisplay = displays.find((display) => display.id === displayId);
+              monitor = candidate;
+              break;
+            }
+          }
+          if (!matchedDisplay || !monitor) continue;
+          const scale = matchedDisplay.scaleFactor || 1;
+          const bounds = {
+            x: matchedDisplay.bounds.x + (win.x() - monitor.x()) / scale,
+            y: matchedDisplay.bounds.y + (win.y() - monitor.y()) / scale,
+            width: width / scale,
+            height: height / scale
+          };
+          if (
+            point.x >= bounds.x &&
+            point.x <= bounds.x + bounds.width &&
+            point.y >= bounds.y &&
+            point.y <= bounds.y + bounds.height
+          ) {
+            return {
+              id: `window:${win.id()}`,
+              title,
+              appName: win.appName() || undefined,
+              bounds,
+              displayId: matchedDisplay.id
+            };
+          }
+        } catch {
+          // Ignore a window that disappeared while enumerating.
+        }
+      }
+    } catch (error) {
+      if (!this.windowDetectionWarned) {
+        this.windowDetectionWarned = true;
+        log.warn('Window detection is unavailable', { error: String(error) });
+      }
+    }
+    return null;
   }
 
   /**
@@ -464,10 +719,13 @@ export class CaptureService {
 
     session.activeDisplayId = displayId;
     session.fullscreenTargetId = fullscreen ? displayId : null;
+    session.isolatedDisplayId = displayId;
     for (const win of session.overlays.values()) {
       if (win.isDestroyed()) continue;
       win.webContents.send(IPC.captureOverlaySelect, { displayId, fullscreen });
     }
+    // Choosing a display from the Screens menu releases every other monitor.
+    this.applyOverlayAccess();
 
     if (!target.isDestroyed()) {
       target.setIgnoreMouseEvents(false);
@@ -477,8 +735,22 @@ export class CaptureService {
     }
   }
 
-  async startRegion(): Promise<void> {
+  async startRegion(delaySeconds = 0): Promise<void> {
     if (this.busy) return;
+    if (delaySeconds > 0 && !this.session) {
+      this.clearScheduledCapture();
+      const seconds = Math.max(1, Math.round(delaySeconds));
+      this.notify(
+        `Capturing in ${seconds} second${seconds === 1 ? '' : 's'}`,
+        'Switch to the window you want to capture.'
+      );
+      this.delayTimer = setTimeout(() => {
+        this.delayTimer = null;
+        void this.startRegion();
+      }, seconds * 1000);
+      return;
+    }
+    this.clearScheduledCapture();
     this.preCapture?.();
     if (this.session) {
       const active = this.session.overlays.get(this.session.activeDisplayId);
@@ -495,6 +767,7 @@ export class CaptureService {
       captures = await this.captureAllDisplays();
     } catch (error) {
       this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
       await this.showError('Could not capture the screen', describeError(error));
       this.busy = false;
       return;
@@ -507,10 +780,13 @@ export class CaptureService {
       id: sessionId,
       hidden,
       displays: new Map(captures.map((capture) => [capture.display.id, capture.display])),
+      captures: new Map(captures.map((capture) => [capture.display.id, capture])),
       overlays: new Map(),
       ready: new Map(),
       activeDisplayId: cursorDisplay.id,
       fullscreenTargetId: null,
+      isolatedDisplayId: null,
+      recordingDisplayId: null,
       finishing: false
     };
     this.session = session;
@@ -568,7 +844,10 @@ export class CaptureService {
     const activeId = readyByDisplay.has(session.activeDisplayId)
       ? session.activeDisplayId
       : captures[0]?.display.id;
-    if (activeId !== undefined) await readyByDisplay.get(activeId);
+    if (activeId !== undefined) {
+      session.activeDisplayId = activeId;
+      await readyByDisplay.get(activeId);
+    }
     if (this.session?.id !== sessionId) {
       this.busy = false;
       return;
@@ -594,23 +873,151 @@ export class CaptureService {
       if (!win || win === active) continue;
       void ready.then(() => {
         if (this.session?.id !== sessionId) return;
-        if (!win.isDestroyed()) win.showInactive();
+        if (win.isDestroyed()) return;
+        // A selection may already have isolated one display while this overlay
+        // was still decoding; keep released monitors hidden and click-through.
+        if (session.isolatedDisplayId !== null || session.recordingDisplayId !== null) return;
+        win.setIgnoreMouseEvents(false);
+        win.showInactive();
       });
+    }
+  }
+
+  /**
+   * Instantly recapture the last selected region on its original display.
+   * Copies to the clipboard when automatic copy-after-capture is enabled;
+   * otherwise opens the cropped result in the editor.
+   */
+  async repeatLastRegion(): Promise<void> {
+    if (this.busy) return;
+    this.clearScheduledCapture();
+    const settings = this.settings.get();
+    const last = settings.capture.lastRegion;
+    if (!last) {
+      this.notify('No recent region', 'Capture a region once before repeating it.');
+      return;
+    }
+    if (this.session) this.cancelSession('repeat-region');
+    const displays = screen.getAllDisplays();
+    const display = displays.find((item) => item.id === last.displayId);
+    if (!display) {
+      await this.showError('Could not repeat the last region', 'The display used for the last capture is no longer connected.');
+      return;
+    }
+    this.busy = true;
+    this.preCapture?.();
+    const hidden = await this.windows.hideForCapture();
+    await delay(CAPTURE_SETTLE_MS);
+    try {
+      const capture = await this.captureDisplay(display);
+      const image = nativeImage.createFromDataURL(capture.dataUrl);
+      if (image.isEmpty()) throw new Error('The display returned an empty frame');
+      const size = image.getSize();
+      const ratioX = size.width / Math.max(1, display.bounds.width);
+      const ratioY = size.height / Math.max(1, display.bounds.height);
+      const x = clamp(Math.round(last.x * ratioX), 0, Math.max(0, size.width - 1));
+      const y = clamp(Math.round(last.y * ratioY), 0, Math.max(0, size.height - 1));
+      const width = clamp(Math.round(last.width * ratioX), 1, Math.max(1, size.width - x));
+      const height = clamp(Math.round(last.height * ratioY), 1, Math.max(1, size.height - y));
+      const cropped = image.crop({ x, y, width, height });
+      const dataUrl = cropped.toDataURL();
+      this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
+      await this.processCapture(
+        dataUrl,
+        capture.display,
+        settings.capture.copyImageAfterCapture ? 'copy' : 'edit',
+        { x: last.x, y: last.y, width: last.width, height: last.height },
+        'region'
+      );
+    } catch (error) {
+      this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
+      await this.showError('Could not repeat the last region', describeError(error));
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private clearScheduledCapture(): void {
+    if (this.delayTimer) clearTimeout(this.delayTimer);
+    this.delayTimer = null;
+  }
+
+  private async captureWithSystemCursor(display: Electron.Display): Promise<string | null> {
+    if (process.platform !== 'win32') return null;
+    const native = loadNativeScreenshots();
+    if (!native) return null;
+    try {
+      const matches = matchNativeMonitors(screen.getAllDisplays(), native.Monitor.all());
+      const monitor = matches?.get(display.id);
+      if (!monitor) return null;
+      const script = app.isPackaged
+        ? join(process.resourcesPath, 'capture-cursor.ps1')
+        : join(app.getAppPath(), 'resources', 'capture-cursor.ps1');
+      if (!existsSync(script)) return null;
+      const run = promisify(execFile);
+      const { stdout } = await run(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'RemoteSigned',
+          '-File',
+          script,
+          '-X',
+          String(monitor.x()),
+          '-Y',
+          String(monitor.y()),
+          '-Width',
+          String(monitor.width()),
+          '-Height',
+          String(monitor.height())
+        ],
+        { maxBuffer: 160 * 1024 * 1024, timeout: 8000, windowsHide: true }
+      );
+      const base64 = String(stdout).trim().split(/\s+/).pop() ?? '';
+      if (base64.length < 64) return null;
+      return `data:image/png;base64,${base64}`;
+    } catch (error) {
+      log.warn('System cursor capture failed; using the captured display without it', {
+        error: String(error)
+      });
+      return null;
     }
   }
 
   async startFullscreen(action: CaptureAction): Promise<void> {
     if (this.busy) return;
+    this.clearScheduledCapture();
+    // A region selector may already be open. Close it before hiding windows so
+    // the overlay never appears inside the full-screen capture and no second
+    // session is left behind.
+    if (this.session) this.cancelSession('fullscreen');
     this.preCapture?.();
     this.busy = true;
-    const hidden = await this.windows.hideForCapture();
-    await delay(CAPTURE_SETTLE_MS);
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    try {
-      const capture = await this.captureDisplay(display);
+    let hidden: BrowserWindow[] = [];
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
       this.windows.restoreAfterCapture(hidden);
+      this.postCapture?.();
+    };
+    try {
+      hidden = await this.windows.hideForCapture();
+      await delay(CAPTURE_SETTLE_MS);
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const capture = await this.captureDisplay(display);
+      let dataUrl = capture.dataUrl;
+      if (this.settings.get().capture.includeCursor) {
+        const withCursor = await this.captureWithSystemCursor(display);
+        if (withCursor) dataUrl = withCursor;
+      }
+      restore();
       await this.processCapture(
-        capture.dataUrl,
+        dataUrl,
         capture.display,
         action,
         {
@@ -622,7 +1029,7 @@ export class CaptureService {
         'fullscreen'
       );
     } catch (error) {
-      this.windows.restoreAfterCapture(hidden);
+      restore();
       await this.showError('Could not capture the screen', describeError(error));
     } finally {
       this.busy = false;
@@ -687,10 +1094,12 @@ export class CaptureService {
       log.info('Capture session cancelled', { sessionId: session.id, reason });
     }
     this.session = null;
+    this.endSelectionDrag();
     for (const id of [...this.pendingInits.keys()]) this.pendingInits.delete(id);
     for (const id of [...this.pendingReady.keys()]) this.pendingReady.delete(id);
     this.windows.hideOverlays();
     if (session) this.windows.restoreAfterCapture(session.hidden);
+    this.postCapture?.();
     if (this.prewarmPending) this.prewarmOverlays();
     this.scheduleOverlayRelease();
   }
@@ -703,10 +1112,12 @@ export class CaptureService {
       log.info('Capture session finished', { sessionId: session.id });
     }
     this.session = null;
+    this.endSelectionDrag();
     for (const id of [...this.pendingInits.keys()]) this.pendingInits.delete(id);
     for (const id of [...this.pendingReady.keys()]) this.pendingReady.delete(id);
     this.windows.hideOverlays();
     if (session) this.windows.restoreAfterCapture(session.hidden);
+    this.postCapture?.();
     if (this.prewarmPending) this.prewarmOverlays();
     this.scheduleOverlayRelease();
   }
@@ -779,11 +1190,27 @@ export class CaptureService {
       fetchWindowIcons: false
     });
     if (!sources.length) throw new Error('No screen sources were returned');
+    const sourceInfos = sources.map((source) => {
+      const sourceSize = source.thumbnail.getSize();
+      return {
+        displayId: source.display_id,
+        name: source.name,
+        width: sourceSize.width,
+        height: sourceSize.height
+      };
+    });
     const captures: DisplayCapture[] = [];
     for (let index = 0; index < displays.length; index += 1) {
       const display = displays[index];
-      const source = pickSource(sources, display);
-      if (source && aspectMatches(source.thumbnail.getSize(), physical[index])) {
+      const expected = physical[index];
+      const sourceIndex = pickDisplaySourceIndex(sourceInfos, {
+        id: display.id,
+        label: display.label,
+        width: expected.width,
+        height: expected.height
+      });
+      const source = sourceIndex >= 0 ? sources[sourceIndex] : undefined;
+      if (source && aspectMatches(source.thumbnail.getSize(), expected)) {
         captures.push(toDisplayCapture(display, source.thumbnail));
       } else {
         // The shared thumbnail did not map cleanly onto this display; capture it alone.
@@ -803,8 +1230,25 @@ export class CaptureService {
       fetchWindowIcons: false
     });
     if (!sources.length) throw new Error('No screen sources were returned');
-    const source = pickSource(sources, display);
-    if (!source || source.thumbnail.isEmpty()) throw new Error(`Display ${display.label} returned an empty image`);
+    const sourceInfos = sources.map((source) => {
+      const sourceSize = source.thumbnail.getSize();
+      return {
+        displayId: source.display_id,
+        name: source.name,
+        width: sourceSize.width,
+        height: sourceSize.height
+      };
+    });
+    const sourceIndex = pickDisplaySourceIndex(sourceInfos, {
+      id: display.id,
+      label: display.label,
+      width: size.width,
+      height: size.height
+    });
+    const source = sourceIndex >= 0 ? sources[sourceIndex] : undefined;
+    if (!source || source.thumbnail.isEmpty()) {
+      throw new Error(`No screen source matched display ${display.label}`);
+    }
     const actual = source.thumbnail.getSize();
     if (actual.width < size.width * 0.75 || actual.height < size.height * 0.75) {
       log.warn('Screen capture is lower resolution than requested', {
@@ -821,12 +1265,17 @@ export class CaptureService {
     display: DisplayInfo,
     action: CaptureAction,
     selection: SelectionRect,
-    source: 'region' | 'fullscreen',
+    source: 'region' | 'fullscreen' | 'window',
     dialogParent?: BrowserWindow | null
   ): Promise<void> {
     try {
       const current = this.settings.get();
-      if (source === 'region' && current.capture.keepSelection) {
+      const insideDisplay =
+        selection.x >= -0.5 &&
+        selection.y >= -0.5 &&
+        selection.x + selection.width <= display.bounds.width + 0.5 &&
+        selection.y + selection.height <= display.bounds.height + 0.5;
+      if (source === 'region' && current.capture.keepSelection && insideDisplay) {
         this.settings.update({
           ...current,
           capture: {
@@ -912,7 +1361,7 @@ export class CaptureService {
     if (format === 'jpeg') {
       payload = image.toJPEG(Math.round(quality));
     } else {
-      payload = settings.save.optimizePng ? image.toPNG() : buffer;
+      payload = settings.save.optimizePng ? await encodeOptimizedPng(image, buffer) : buffer;
     }
     const directory = settings.save.directory || join(app.getPath('pictures'), 'Snapleaf');
     mkdirSync(directory, { recursive: true });
@@ -947,7 +1396,7 @@ export class CaptureService {
     if (format === 'jpeg') {
       payload = image.toJPEG(Math.round(quality));
     } else {
-      payload = settings.save.optimizePng ? image.toPNG() : buffer;
+      payload = settings.save.optimizePng ? await encodeOptimizedPng(image, buffer) : buffer;
     }
     const directory = settings.save.directory || join(app.getPath('pictures'), 'Snapleaf');
     mkdirSync(directory, { recursive: true });
@@ -1003,9 +1452,21 @@ export class CaptureService {
 
   dispose(): void {
     this.cancelOverlayRelease();
+    this.clearScheduledCapture();
+    this.endSelectionDrag();
     this.clearAutoScroll();
     this.cancelSession();
   }
+}
+
+async function encodeOptimizedPng(image: NativeImage, buffer: Buffer): Promise<Buffer> {
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47;
+  return optimizePngBufferAsync(isPng ? buffer : image.toPNG());
 }
 
 function describeError(error: unknown): string {
@@ -1018,17 +1479,6 @@ function physicalSize(display: Electron.Display): { width: number; height: numbe
     width: Math.max(1, Math.round(display.bounds.width * display.scaleFactor)),
     height: Math.max(1, Math.round(display.bounds.height * display.scaleFactor))
   };
-}
-
-function pickSource(
-  sources: Electron.DesktopCapturerSource[],
-  display: Electron.Display
-): Electron.DesktopCapturerSource | undefined {
-  return (
-    sources.find((candidate) => candidate.display_id === String(display.id)) ??
-    sources.find((candidate) => candidate.name === display.label) ??
-    sources[0]
-  );
 }
 
 function aspectMatches(actual: { width: number; height: number }, expected: { width: number; height: number }): boolean {

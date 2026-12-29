@@ -80,23 +80,6 @@ export function monitorDeviceFrom(devices: RecordingDeviceList): RecordAudioDevi
   return devices.monitorInput;
 }
 
-export function watchRecordingDevices(onChange: () => void): () => void {
-  if (!navigator.mediaDevices?.addEventListener) return () => undefined;
-  let timer: number | null = null;
-  const handler = () => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      timer = null;
-      onChange();
-    }, 350);
-  };
-  navigator.mediaDevices.addEventListener('devicechange', handler);
-  return () => {
-    navigator.mediaDevices.removeEventListener('devicechange', handler);
-    if (timer !== null) window.clearTimeout(timer);
-  };
-}
-
 export function mediaDeviceErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
     switch (error.name) {

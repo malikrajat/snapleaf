@@ -4,6 +4,7 @@ import {
   DEFAULT_LIVE_ANNOTATE_HOLD_KEYS,
   DEFAULT_LIVE_ANNOTATE_TOOL_SHORTCUTS,
   isBarePrintScreen,
+  LIVE_ANNOTATE_TOOLS,
   normalizeSettings,
   usesBarePrintScreen
 } from './settings';
@@ -91,12 +92,20 @@ describe('normalizeSettings', () => {
       compactToolbar: false,
       startCollapsed: false,
       showSystemCursor: true,
+      showPointerRing: true,
       highContrastToolbar: false,
       showClicks: true,
+      clickEffect: 'ring',
+      clickEffectTools: [...LIVE_ANNOTATE_TOOLS],
       dimOpacity: 0,
+      autoClearSeconds: 0,
       laserMode: 'line',
       magnifierSize: 120,
       magnifierZoom: 2.4,
+      toolbarOnEveryMonitor: false,
+      toolbarFollowMouse: false,
+      includeInRecording: false,
+      reduceMotion: false,
       snapshotDestination: 'folder',
       snapshotFormat: 'png',
       closeBehavior: 'hide'
@@ -116,7 +125,15 @@ describe('normalizeSettings', () => {
         toolbarScale: 9,
         toolbarOpacity: -1,
         autoHideToolbarSeconds: 99,
-        dimOpacity: 5
+        dimOpacity: 5,
+        clickEffect: 'laser',
+        clickEffectTools: ['pen', 'not-a-tool', 42],
+        autoClearSeconds: 99999,
+        showPointerRing: 'yes',
+        toolbarOnEveryMonitor: 'yes',
+        toolbarFollowMouse: 1,
+        includeInRecording: null,
+        reduceMotion: 'no'
       },
       hotkeys: { annotate: { enabled: false, accelerator: 'F9' } }
     });
@@ -132,7 +149,43 @@ describe('normalizeSettings', () => {
     expect(bad.annotate.toolbarOpacity).toBe(0.35);
     expect(bad.annotate.autoHideToolbarSeconds).toBe(30);
     expect(bad.annotate.dimOpacity).toBe(0.6);
+    expect(bad.annotate.clickEffect).toBe('ring');
+    expect(bad.annotate.clickEffectTools).toEqual(['pen']);
+    expect(bad.annotate.autoClearSeconds).toBe(3600);
+    expect(bad.annotate.showPointerRing).toBe(true);
+    expect(bad.annotate.toolbarOnEveryMonitor).toBe(false);
+    expect(bad.annotate.toolbarFollowMouse).toBe(false);
+    expect(bad.annotate.includeInRecording).toBe(false);
+    expect(bad.annotate.reduceMotion).toBe(false);
     expect(bad.hotkeys.annotate).toEqual({ enabled: false, accelerator: 'F9' });
+
+    const phase2 = normalizeSettings({
+      annotate: {
+        clickEffect: 'ripple',
+        clickEffectTools: ['pen', 'step', 'pen', 'bogus'],
+        showPointerRing: false,
+        autoClearSeconds: 45,
+        toolbarOnEveryMonitor: true,
+        toolbarFollowMouse: true,
+        includeInRecording: true,
+        reduceMotion: true,
+        snapshotDestination: 'clipboard-gallery'
+      }
+    });
+    expect(phase2.annotate.clickEffect).toBe('ripple');
+    expect(phase2.annotate.clickEffectTools).toEqual(['pen', 'step']);
+    expect(phase2.annotate.showPointerRing).toBe(false);
+    expect(phase2.annotate.autoClearSeconds).toBe(45);
+    expect(phase2.annotate.toolbarOnEveryMonitor).toBe(true);
+    expect(phase2.annotate.toolbarFollowMouse).toBe(true);
+    expect(phase2.annotate.includeInRecording).toBe(true);
+    expect(phase2.annotate.reduceMotion).toBe(true);
+    expect(phase2.annotate.snapshotDestination).toBe('clipboard-gallery');
+    expect(normalizeSettings({ annotate: { snapshotDestination: 'clipboard' } }).annotate.snapshotDestination).toBe('clipboard');
+    // An empty tool list is valid and disables every click effect.
+    expect(normalizeSettings({ annotate: { clickEffectTools: [] } }).annotate.clickEffectTools).toEqual([]);
+    // A non-array falls back to every tool.
+    expect(normalizeSettings({ annotate: { clickEffectTools: 'pen' } }).annotate.clickEffectTools).toEqual([...LIVE_ANNOTATE_TOOLS]);
 
     expect(normalizeSettings({ annotate: { toolbarPosition: 'bottom' } }).annotate.toolbarPosition).toBe('bottom');
     expect(normalizeSettings({ annotate: { toolbarPosition: 'left' } }).annotate.toolbarPosition).toBe('left');
@@ -183,6 +236,13 @@ describe('normalizeSettings', () => {
     expect(settings.save.jpegQuality).toBe(30);
     expect(settings.general.theme).toBe('system');
     expect(settings.general.startup).toBe('tray');
+    expect(normalizeSettings({ general: { theme: 'contrast', crashReports: true, language: 'ar' } }).general).toMatchObject({
+      theme: 'contrast',
+      crashReports: true,
+      language: 'ar'
+    });
+    expect(normalizeSettings({ general: { language: 'not-a-locale' } }).general.language).toBe('en');
+    expect(normalizeSettings({ general: { crashReports: 'yes' } }).general.crashReports).toBe(false);
   });
 
   it('keeps the chosen Windows startup mode', () => {
@@ -210,6 +270,55 @@ describe('normalizeSettings', () => {
     });
     const invalid = normalizeSettings({ capture: { lastRegion: { x: 'nope' } } });
     expect(invalid.capture.lastRegion).toBeNull();
+  });
+
+  it('validates saved editor presets', () => {
+    const defaults = normalizeSettings({});
+    expect(defaults.editor.presets.map((preset) => preset.name)).toEqual([
+      'Teaching',
+      'Demo',
+      'Review'
+    ]);
+    const custom = normalizeSettings({
+      editor: {
+        presets: [
+          {
+            id: 'custom_1',
+            name: '  Deep blur  ',
+            color: '#00FF00',
+            width: 99,
+            fontSize: 999,
+            fontFamily: 'Georgia, serif',
+            fill: true,
+            rounded: true,
+            dashed: 1,
+            redactionMode: 'blur',
+            redactionStrength: 99
+          },
+          { id: 'custom_1', name: 'Duplicate id' },
+          { name: '' },
+          'not-an-object'
+        ]
+      }
+    });
+    expect(custom.editor.presets).toHaveLength(2);
+    expect(custom.editor.presets[0]).toMatchObject({
+      id: 'custom_1',
+      name: 'Deep blur',
+      color: '#00ff00',
+      width: 40,
+      fontSize: 160,
+      fontFamily: 'Georgia, serif',
+      fill: true,
+      rounded: true,
+      dashed: false,
+      redactionMode: 'blur',
+      redactionStrength: 20
+    });
+    expect(custom.editor.presets[1].id).not.toBe('custom_1');
+    expect(custom.editor.presets[1].redactionMode).toBe('pixelate');
+    // An explicitly empty preset list is kept so users can remove every preset.
+    expect(normalizeSettings({ editor: { presets: [] } }).editor.presets).toEqual([]);
   });
 
   it('returns a fresh default object', () => {

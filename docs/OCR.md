@@ -44,3 +44,14 @@ every offline engine; use the editable field to fix those results.
 The selected crop is written to a temporary PNG for the local engine and deleted
 as soon as recognition finishes. Nothing is sent over the network, and the text is
 only placed on the clipboard or written to disk when you choose those actions.
+
+## Verification
+
+- Electron E2E (`npm run test:e2e`) selects a region, invokes **Extract text**, and
+  verifies the OCR dock resolves to either editable ready text or a clear resolved
+  error/empty-result state, with the language selector present; it then closes the
+  dock and continues the capture flow.
+- Unit tests cover the app's offline file limits and IPC input validation (copy/save
+  cap, language tag validation) as part of the security/fuzz suite.
+- Manual platform check remains on the QA checklist for a machine with additional
+  Windows OCR language packs or a local Tesseract installation on macOS/Linux.

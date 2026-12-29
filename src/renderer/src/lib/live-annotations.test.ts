@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { NoteAnnotation, PathAnnotation, ShapeAnnotation } from './annotations';
+import type { NoteAnnotation, PathAnnotation, ShadeAnnotation, ShapeAnnotation } from './annotations';
 import {
   annotationAtPoint,
   annotationBounds,
@@ -53,6 +53,17 @@ const mask: EraseMask = {
   type: 'erase',
   points: [{ x: 10, y: 10 }],
   radius: 8
+};
+
+const shade: ShadeAnnotation = {
+  id: 'sh1',
+  type: 'shade',
+  mode: 'spotlight',
+  x: 20,
+  y: 30,
+  width: 100,
+  height: 50,
+  opacity: 0.55
 };
 
 describe('live annotation helpers', () => {
@@ -120,8 +131,44 @@ describe('live annotation helpers', () => {
     expect(path.points[0]).toEqual({ x: 10, y: 20 });
   });
 
+  it('relocates and rescales drawings across mixed-DPI display moves', () => {
+    const moved = scaleLiveAnnotations(
+      [path, note],
+      { x: 0, y: 0, width: 1920, height: 1080 },
+      { x: 1920, y: 0, width: 2048, height: 1152 }
+    );
+    const movedPath = moved[0] as PathAnnotation;
+    expect(movedPath.points[0]).toEqual({ x: 1920 + 10 * (2048 / 1920), y: 20 * (1152 / 1080) });
+    expect(movedPath.points[1]).toEqual({ x: 1920 + 110 * (2048 / 1920), y: 70 * (1152 / 1080) });
+    expect(movedPath.width).toBeCloseTo(4 * Math.min(2048 / 1920, 1152 / 1080), 5);
+    const movedNote = moved[1] as NoteAnnotation;
+    expect(movedNote.x).toBeCloseTo(1920 + 20 * (2048 / 1920), 5);
+    expect(movedNote.width).toBeCloseTo(200 * (2048 / 1920), 5);
+    expect(movedNote.height).toBeCloseTo(120 * (1152 / 1080), 5);
+  });
+
   it('estimates history size from points and text', () => {
     expect(estimateAnnotationBytes([path])).toBeGreaterThan(256);
     expect(estimateAnnotationBytes([note])).toBeGreaterThan(estimateAnnotationBytes([mask]));
+  });
+
+  it('moves, resizes and rescales dim and spotlight rectangles', () => {
+    expect(annotationBounds(shade)).toEqual({ x: 20, y: 30, width: 100, height: 50 });
+    const moved = structuredClone(shade);
+    moveAnnotation(moved, 10, -5);
+    expect({ x: moved.x, y: moved.y }).toEqual({ x: 30, y: 25 });
+    resizeAnnotation(moved, { x: 30, y: 25, width: 100, height: 50 }, { x: 0, y: 0, width: 200, height: 100 });
+    expect({ x: moved.x, y: moved.y, width: moved.width, height: moved.height }).toEqual({
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 100
+    });
+    const scaled = scaleLiveAnnotations(
+      [shade],
+      { x: 0, y: 0, width: 100, height: 100 },
+      { x: 100, y: 50, width: 200, height: 50 }
+    )[0] as ShadeAnnotation;
+    expect(scaled).toMatchObject({ x: 140, y: 65, width: 200, height: 25 });
   });
 });

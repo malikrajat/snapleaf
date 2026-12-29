@@ -3,23 +3,30 @@ import {
   ArrowRight,
   Camera,
   CheckCircle2,
+  ClipboardPaste,
+  Clock,
   FolderOpen,
+  Heart,
   Highlighter,
   Images,
   ImagePlus,
   Keyboard,
+  RotateCcw,
   Save,
   Monitor,
   Settings,
   ShieldCheck,
   Sparkles
 } from 'lucide-react';
-import type { GalleryData } from '@shared/types';
+import type { GalleryData, WindowCaptureInfo } from '@shared/types';
 import { formatBytes, formatRelativeTime } from '@shared/format';
+import { SPONSOR_URL } from '@shared/links';
+import { translate } from '@shared/i18n';
 import { APP_VERSION } from '@shared/version';
 import { api } from '../lib/api';
 import { useHotkeyStatus, useSettings } from '../lib/hooks';
 import { formatAccelerator } from '../lib/hotkey';
+import { useModalFocus } from '../lib/use-modal-focus';
 import { requestShortcutSheet } from '../components/ShortcutSheet';
 import { Wordmark } from '../components/Logo';
 import { Spinner } from '../components/Spinner';
@@ -30,6 +37,15 @@ export function HomePage() {
   const [library, setLibrary] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [delay, setDelay] = useState(0);
+  const [windowPickerOpen, setWindowPickerOpen] = useState(false);
+  const [windows, setWindows] = useState<WindowCaptureInfo[]>([]);
+  const [windowsLoading, setWindowsLoading] = useState(false);
+  const windowPickerRef = useModalFocus<HTMLDivElement>(windowPickerOpen, () =>
+    setWindowPickerOpen(false)
+  );
+  const language = settings?.general.language ?? 'en';
+  const t = (key: string, fallback: string) => translate(language, key, fallback);
 
   const load = () => {
     api.library
@@ -59,9 +75,47 @@ export function HomePage() {
   const startRegion = async () => {
     setStarting(true);
     try {
-      await api.capture.startRegion();
+      await api.capture.startRegion(delay);
     } finally {
       setStarting(false);
+    }
+  };
+
+  const repeatLastRegion = async () => {
+    try {
+      await api.capture.repeatLastRegion();
+    } catch {
+      // Main shows an explanatory dialog when the previous display is gone.
+    }
+  };
+
+  const pasteImage = async () => {
+    try {
+      await api.library.importClipboard();
+    } catch {
+      // An empty clipboard simply does nothing.
+    }
+  };
+
+  const openWindowPicker = async () => {
+    setWindowPickerOpen(true);
+    setWindowsLoading(true);
+    try {
+      const list = await api.capture.listWindows();
+      setWindows(list);
+    } catch {
+      setWindows([]);
+    } finally {
+      setWindowsLoading(false);
+    }
+  };
+
+  const captureWindow = async (windowId: string) => {
+    setWindowPickerOpen(false);
+    try {
+      await api.capture.captureWindow(windowId, 'edit');
+    } catch {
+      // Main reports a missing window with a dialog.
     }
   };
 
@@ -84,13 +138,13 @@ export function HomePage() {
             title="Keyboard shortcuts (?)"
             onClick={requestShortcutSheet}
           >
-            <Keyboard size={16} /> Shortcuts
+            <Keyboard size={16} /> {t('home.shortcuts', 'Shortcuts')}
           </button>
           <button type="button" className="button ghost" onClick={() => api.app.openGallery()}>
-            <Images size={16} /> Gallery
+            <Images size={16} /> {t('home.gallery', 'Gallery')}
           </button>
           <button type="button" className="button ghost" onClick={() => api.app.openSettings()}>
-            <Settings size={16} /> Settings
+            <Settings size={16} /> {t('home.settings', 'Settings')}
           </button>
         </div>
       </header>
@@ -98,8 +152,8 @@ export function HomePage() {
       <main className="home-main">
         <section className="hero">
           <div className="hero-copy">
-            <div className="eyebrow"><Sparkles size={14} /> Screenshots and recordings that stay out of your way</div>
-            <h1>Capture it. Mark it. Keep it.</h1>
+            <div className="eyebrow"><Sparkles size={14} /> {t('home.eyebrow', 'Screenshots and recordings that stay out of your way')}</div>
+            <h1>{t('home.headline', 'Capture it. Mark it. Keep it.')}</h1>
             <p>
               Select any part of your screen, add clear annotations in seconds, then copy, save, or
               record it with voice and live drawing. Everything stays on this computer — no account,
@@ -108,12 +162,25 @@ export function HomePage() {
             <div className="hero-actions">
               <button type="button" className="button primary large" onClick={() => void startRegion()} disabled={starting}>
                 {starting ? <Spinner label="" /> : <Camera size={19} />}
-                Capture a region
+                {t('home.captureRegion', 'Capture a region')}
                 <kbd>{hotkey}</kbd>
               </button>
+              <label className="delay-picker" title="Wait before taking the screenshot">
+                <Clock size={15} />
+                <select
+                  aria-label="Capture delay"
+                  value={delay}
+                  onChange={(event) => setDelay(Number(event.target.value))}
+                >
+                  <option value={0}>{t('home.noDelay', 'No delay')}</option>
+                  <option value={3}>3 s</option>
+                  <option value={5}>5 s</option>
+                  <option value={10}>10 s</option>
+                </select>
+              </label>
               <button type="button" className="button large" onClick={() => void api.capture.startFullscreen('edit')}>
                 <Monitor size={18} />
-                Full screen
+                {t('home.fullScreen', 'Full screen')}
               </button>
               <button
                 type="button"
@@ -122,7 +189,7 @@ export function HomePage() {
                 disabled={settings?.annotate.enabled === false}
               >
                 <Highlighter size={18} />
-                Annotate live
+                {t('home.annotateLive', 'Annotate live')}
                 <kbd>{annotateHotkey}</kbd>
               </button>
             </div>
@@ -190,33 +257,114 @@ export function HomePage() {
         </section>
 
         <section className="quick-grid">
-          <button type="button" className="quick-card" onClick={() => void api.capture.startRegion()}>
+          <button type="button" className="quick-card" onClick={() => void startRegion()}>
             <span className="quick-icon"><Camera size={20} /></span>
             <strong>Capture region</strong>
-            <span>Drag any area of your screen</span>
+            <span>Drag any area of your screen{delay ? ` after ${delay} seconds` : ''}</span>
             <kbd>{hotkey}</kbd>
           </button>
           <button type="button" className="quick-card" onClick={() => void api.capture.startFullscreen('edit')}>
             <span className="quick-icon"><Monitor size={20} /></span>
-            <strong>Full screen</strong>
+            <strong>{t('home.fullScreen', 'Full screen')}</strong>
             <span>Grab the display under your cursor</span>
+          </button>
+          <button type="button" className="quick-card" onClick={() => void openWindowPicker()}>
+            <span className="quick-icon"><Monitor size={20} /></span>
+            <strong>Capture window</strong>
+            <span>Pick any open window</span>
           </button>
           <button type="button" className="quick-card" onClick={() => void api.library.importImage()}>
             <span className="quick-icon"><ImagePlus size={20} /></span>
-            <strong>Open an image</strong>
+            <strong>{t('home.openImage', 'Open an image')}</strong>
             <span>Annotate an existing screenshot</span>
+          </button>
+          <button type="button" className="quick-card" onClick={() => void pasteImage()}>
+            <span className="quick-icon"><ClipboardPaste size={20} /></span>
+            <strong>{t('home.pasteImage', 'Paste image')}</strong>
+            <span>Open an image from your clipboard</span>
+          </button>
+          <button
+            type="button"
+            className="quick-card"
+            onClick={() => void repeatLastRegion()}
+            disabled={!settings?.capture.lastRegion}
+            title={settings?.capture.lastRegion ? 'Repeat the last region immediately' : 'Capture a region first'}
+          >
+            <span className="quick-icon"><RotateCcw size={20} /></span>
+            <strong>{t('home.repeatRegion', 'Repeat last region')}</strong>
+            <span>
+              {settings?.capture.lastRegion
+                ? 'Recapture the previous area'
+                : 'No previous region yet'}
+            </span>
           </button>
           <button type="button" className="quick-card" onClick={() => api.app.openGallery()}>
             <span className="quick-icon"><Images size={20} /></span>
-            <strong>Gallery</strong>
+            <strong>{t('home.gallery', 'Gallery')}</strong>
             <span>Recent captures</span>
           </button>
         </section>
 
+        {windowPickerOpen ? (
+          <div
+            className="window-picker-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose a window to capture"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setWindowPickerOpen(false);
+            }}
+          >
+            <div
+              className="window-picker-card"
+              ref={windowPickerRef}
+              tabIndex={-1}
+              role="document"
+            >
+              <div className="window-picker-head">
+                <div>
+                  <strong>Capture a window</strong>
+                  <span>Choose an open window to capture directly into the editor.</span>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button"
+                  title="Close"
+                  aria-label="Close window picker"
+                  onClick={() => setWindowPickerOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+              {windowsLoading ? (
+                <div className="window-picker-empty"><Spinner label="Listing windows…" /></div>
+              ) : windows.length ? (
+                <div className="window-picker-grid">
+                  {windows.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="window-picker-item"
+                      onClick={() => void captureWindow(item.id)}
+                    >
+                      {item.thumbnail ? <img src={item.thumbnail} alt="" /> : <div className="window-picker-noimg" />}
+                      <span title={item.title}>{item.title}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="window-picker-empty">
+                  No capturable windows were found. Some protected or minimized windows cannot be captured.
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
+
         <section className="recent-section">
           <div className="section-heading">
             <div>
-              <h2>Recent captures</h2>
+              <h2>{t('home.recentCaptures', 'Recent captures')}</h2>
               <p>Editor screenshots and imported images stay on this computer.</p>
             </div>
             {recent.length ? (
@@ -280,6 +428,14 @@ export function HomePage() {
             Hire me
           </button>
         </span>
+        <button
+          type="button"
+          className="sponsor-button compact"
+          title="Sponsor Snapleaf on GitHub"
+          onClick={() => void api.app.openExternal(SPONSOR_URL)}
+        >
+          <Heart size={13} fill="currentColor" /> Sponsor
+        </button>
       </footer>
     </div>
   );

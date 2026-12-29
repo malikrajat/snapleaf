@@ -1,6 +1,7 @@
 import type {
   UpdateAsset,
   UpdateAssetKind,
+  UpdateDelta,
   UpdateInfo,
   UpdatePlatform
 } from './types';
@@ -287,6 +288,31 @@ function assetsOf(value: unknown): UpdateAsset[] {
   });
 }
 
+function deltasOf(value: unknown): UpdateDelta[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    const raw = record(entry);
+    if (!raw) return [];
+    const url = webUrl(raw.url ?? raw.downloadUrl ?? raw.download_url);
+    const fromVersion =
+      normalizeVersion(raw.fromVersion ?? raw.from ?? raw.version) ?? null;
+    if (!url || !fromVersion) return [];
+    const algorithm = raw.algorithm === undefined || raw.algorithm === 'block-delta-v1'
+      ? 'block-delta-v1'
+      : null;
+    if (!algorithm) return [];
+    return [
+      {
+        fromVersion,
+        url,
+        sha256: normalizeSha(raw.sha256 ?? raw.sha256sum ?? raw.digest ?? raw.checksum),
+        size: byteSize(raw.size ?? raw.bytes),
+        algorithm
+      }
+    ];
+  });
+}
+
 function assetFits(asset: UpdateAsset, platform: Exclude<UpdatePlatform, 'unknown'>): boolean {
   if (asset.platform !== 'unknown' && asset.platform !== platform) return false;
 
@@ -461,7 +487,8 @@ function parseRelease(input: unknown, currentVersion: string): UpdateInfo | null
     publishedAt:
       text(raw.publishedAt ?? raw.published_at ?? raw.date, 80) ?? null,
     prerelease: raw.prerelease === true,
-    assets
+    assets,
+    deltas: deltasOf(raw.deltas)
   };
 }
 

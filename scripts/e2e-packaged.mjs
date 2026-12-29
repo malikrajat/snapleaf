@@ -1,3 +1,11 @@
+// Packaged Electron smoke test. It launches a real unpacked build from
+// dist/win-unpacked/Snapleaf.exe and drives the UI through Playwright.
+//
+// Prerequisite: the production fuses disable Node CLI inspection, which
+// Playwright's Electron launcher needs. Build a dedicated test artifact first
+// and never publish it:
+//   npm run build:test
+//   npm run test:e2e:packaged
 import { _electron as electron } from 'playwright-core';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
@@ -9,6 +17,9 @@ const expectedVersion = packageJson.version;
 const out = path.join(root, 'analysis');
 const testAppData = path.join(out, 'test-appdata');
 const executablePath = path.join(root, 'dist', 'win-unpacked', 'Snapleaf.exe');
+// Always start from a clean profile. A leftover library/update-state from an
+// older version triggers the one-time What's New modal and blocks navigation.
+fs.rmSync(testAppData, { recursive: true, force: true });
 fs.mkdirSync(testAppData, { recursive: true });
 fs.mkdirSync(out, { recursive: true });
 if (!fs.existsSync(executablePath)) throw new Error(`Missing packaged executable: ${executablePath}`);
@@ -188,4 +199,9 @@ try {
   await app.close();
   console.log('PACKAGED_ERRORS', errors.length);
   for (const error of errors) console.log(error);
+}
+
+if (errors.length > 0) {
+  console.error(`Packaged E2E failed with ${errors.length} renderer error${errors.length === 1 ? '' : 's'}`);
+  process.exitCode = 1;
 }

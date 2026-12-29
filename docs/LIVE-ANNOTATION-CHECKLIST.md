@@ -65,9 +65,9 @@ Change `- [ ]` to `- [x]` when an item is done.
 
 ## Presenter features
 
-- [ ] Pointer ring — show a circle around the system cursor
-- [ ] Click effect styles — choose ring, ripple or dot
-- [ ] Screen dim presets — 0%, 10%, 20%, 30%
+- [x] Pointer ring — show a circle around the system cursor
+- [x] Click effect styles — choose ring, ripple or dot
+- [x] Screen dim presets — 0%, 10%, 20%, 30%
 - [x] On-screen timer / stopwatch
 - [x] Countdown before presenting
 - [x] Spotlight around the active window
@@ -78,24 +78,24 @@ Change `- [ ]` to `- [x]` when an item is done.
 
 - [x] Drag the toolbar anywhere
 - [x] Remember toolbar position per monitor
-- [ ] Toolbar on every monitor
-- [ ] Toolbar follows the mouse to another monitor
+- [x] Toolbar on every monitor
+- [x] Toolbar follows the mouse to another monitor
 - [x] Toolbar size and transparency controls
 - [x] Auto-hide the toolbar after a few seconds
 - [x] Compact mode — smaller icons and less space
-- [ ] Undo history panel
+- [x] Undo history panel
 - [x] Tool presets / profiles — Teaching, Demo, Review
 
 ## Settings improvements
 
-- [ ] Remember last used color and tool
+- [x] Remember last used color and tool
 - [x] Choose what happens on close — clear, keep hidden, or ask
 - [x] Keep drawings after a monitor change
 - [x] Default snapshot destination — Gallery, save folder or file dialog
 - [x] Default snapshot format — PNG or JPEG
-- [ ] Auto-clear temporary drawings after a number of seconds
+- [x] Auto-clear temporary drawings after a number of seconds
 - [x] Show or hide the system cursor
-- [ ] Turn off click highlight per tool
+- [x] Turn off click highlight per tool
 - [x] Start with the toolbar collapsed
 - [x] Choose top, bottom, left or right toolbar position
 
@@ -110,19 +110,19 @@ Change `- [ ]` to `- [x]` when an item is done.
 
 ## Integration ideas
 
-- [ ] Use live annotations while recording — one toggle to include them in the recording
+- [x] Use live annotations while recording — one toggle to include them in the recording
 - [x] Send snapshot to the full editor
 - [x] Print snapshot directly
 - [x] Save selected area only
-- [ ] Add snapshot to clipboard and Gallery at the same time
+- [x] Add snapshot to clipboard and Gallery at the same time
 
 ## Accessibility
 
 - [x] Larger toolbar option — size slider from 80% to 150%
 - [x] High-contrast toolbar
-- [ ] Full keyboard-only control
+- [x] Full keyboard-only control
 - [x] Screen-reader labels for every tool — every toolbar action has an `aria-label`
-- [ ] Reduced-motion mode for click and laser animations
+- [x] Reduced-motion mode for click and laser animations
 
 ## Recommended first five
 

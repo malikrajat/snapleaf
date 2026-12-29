@@ -1,9 +1,12 @@
-import type { LiveAnnotateTool, Settings } from './settings';
+import type { LiveAnnotateRememberPatch, LiveAnnotateTool, Settings } from './settings';
 import type { MemoryCleanupRequest, MemoryStats } from './memory';
 import type {
   MediaPermissionState,
+  RecordingAudioSource,
+  RecordingCaptionCue,
   RecordingFileData,
   RecordingFinishRequest,
+  RecordingInputEvent,
   RecordingPermissionKind,
   RecordingPermissionReport,
   RecordingResult,
@@ -28,7 +31,7 @@ export interface SelectionRect {
 }
 
 export type CaptureAction = 'edit' | 'copy' | 'save' | 'print';
-export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard' | 'annotation';
+export type CaptureSource = 'region' | 'fullscreen' | 'file' | 'clipboard' | 'annotation' | 'window';
 
 export interface OverlayInit {
   sessionId: string;
@@ -81,6 +84,82 @@ export interface OverlayConfirm {
   selection: SelectionRect;
 }
 
+export interface WindowCaptureInfo {
+  id: string;
+  title: string;
+  appName?: string;
+  /** PNG thumbnail used by the window picker. */
+  thumbnail?: string;
+  /** Window bounds in virtual-desktop DIPs when native detection is available. */
+  bounds?: SelectionRect;
+  displayId?: number;
+}
+
+/** A cross-monitor selection relayed to the other display overlays. */
+export interface SharedSelection {
+  originDisplayId: number;
+  /** Selection bounds in virtual-desktop device-independent pixels. */
+  globalRect: SelectionRect;
+  shape: 'rect' | 'ellipse';
+  active: boolean;
+}
+
+export interface RecordingRecord {
+  id: string;
+  filename: string;
+  path: string;
+  url: string;
+  mimeType: string;
+  format: 'mp4' | 'webm';
+  width: number;
+  height: number;
+  fps: 30 | 60;
+  durationMs: number;
+  bytes: number;
+  createdAt: string;
+  hasAudio: boolean;
+  audioActive: boolean;
+  audioSource: RecordingAudioSource;
+  savedPath?: string;
+}
+
+export interface TranscriptionResult {
+  available: boolean;
+  language: string;
+  cues: RecordingCaptionCue[];
+  error?: string;
+}
+
+export interface RecordingSaveEditRequest {
+  data: ArrayBuffer;
+  mimeType: string;
+  width: number;
+  height: number;
+  fps: 30 | 60;
+  durationMs: number;
+  hasAudio: boolean;
+  audioActive: boolean;
+  audioSource: RecordingAudioSource;
+  suggestedName?: string;
+}
+
+export interface BulkExportResult {
+  canceled: boolean;
+  directory?: string;
+  exported: number;
+}
+
+export interface BulkDeleteResult {
+  deleted: number;
+  freedBytes: number;
+}
+
+export interface StorageCleanupResult {
+  removedOrphans: number;
+  freedBytes: number;
+  removedRecords: number;
+}
+
 export interface CaptureRecord {
   id: string;
   filename: string;
@@ -96,6 +175,7 @@ export interface CaptureRecord {
 
 export interface GalleryData {
   captures: CaptureRecord[];
+  recordings: RecordingRecord[];
 }
 
 export interface AppInfo {
@@ -201,6 +281,15 @@ export interface UpdateAsset {
   kind: UpdateAssetKind;
 }
 
+/** An optional binary patch from one version to this release. */
+export interface UpdateDelta {
+  fromVersion: string;
+  url: string;
+  sha256: string | null;
+  size: number | null;
+  algorithm: 'block-delta-v1';
+}
+
 export interface UpdateInfo {
   version: string;
   currentVersion: string;
@@ -214,6 +303,7 @@ export interface UpdateInfo {
   publishedAt: string | null;
   prerelease: boolean;
   assets: UpdateAsset[];
+  deltas?: UpdateDelta[];
 }
 
 export interface UpdateCheckResult {
@@ -329,6 +419,8 @@ export interface LiveAnnotateState {
   spotlight: SelectionRect | null;
   /** A close-behaviour prompt is waiting for an answer. */
   promptOpen: boolean;
+  /** While recording, only ink is visible and every layer is click-through. */
+  recordingMode: boolean;
 }
 
 export type LiveAnnotateCloseDecision = 'clear' | 'keep' | 'cancel';
@@ -376,6 +468,8 @@ export interface LiveAnnotateSnapshotResult {
   canceled: boolean;
   path?: string;
   galleryRecordId?: string;
+  /** True when the snapshot was also placed on the clipboard. */
+  copied?: boolean;
 }
 
 export interface SnapleafApi {
@@ -408,8 +502,25 @@ export interface SnapleafApi {
     onHotkeyStatus(callback: (status: HotkeyStatus[]) => void): () => void;
   };
   capture: {
-    startRegion(): Promise<void>;
+    /** Start the region selector; delaySeconds waits before taking the screen. */
+    startRegion(delaySeconds?: number): Promise<void>;
+    /** Instantly capture the last selected region again. */
+    repeatLastRegion(): Promise<void>;
     startFullscreen(action: CaptureAction): Promise<void>;
+    /** List capturable windows for the one-click window picker. */
+    listWindows(): Promise<WindowCaptureInfo[]>;
+    /** Capture a window source directly and route it through the usual action. */
+    captureWindow(sourceId: string, action?: CaptureAction): Promise<void>;
+    /** Native window bounds under a global DIP point (Windows). */
+    windowAtPoint(point: { x: number; y: number }): Promise<WindowCaptureInfo | null>;
+    /** Poll the global pointer while a selection is dragged across displays. */
+    startSelectionDrag(): void;
+    stopSelectionDrag(): void;
+    onSelectionPointer(callback: (point: { x: number; y: number }) => void): () => void;
+    shareSelection(payload: SharedSelection | null): void;
+    onSharedSelection(callback: (payload: SharedSelection | null) => void): () => void;
+    /** Frozen screenshot of another display in the active session. */
+    displayImage(displayId: number): Promise<{ dataUrl: string; display: DisplayInfo }>;
     getOverlayInit(): Promise<OverlayInit | null>;
     onInit(callback: (init: OverlayInit | null) => void): () => void;
     /** Fired on every overlay when any monitor ends or cancels the session. */
@@ -422,8 +533,12 @@ export interface SnapleafApi {
     focus(): void;
     /** Toggle native click-through while recording inside the live overlay. */
     setInteractive(interactive: boolean): void;
+    /** Freeze other monitors (click-through + hidden) once this display owns a selection. */
+    setDisplayIsolated(isolated: boolean): Promise<void>;
     /** Hide the frozen overlays on other displays while recording one of them. */
     setRecordingMode(active: boolean): void;
+    /** Show the live-annotation ink layer (without UI) during a recording. */
+    setRecordingAnnotations(active: boolean): void;
     /** Read just the selected rectangle for stitched full-page capture. */
     frame(request: CaptureFrameRequest): Promise<CaptureFrame>;
     /** Send wheel events to the window under the pointer (Windows only). */
@@ -434,6 +549,8 @@ export interface SnapleafApi {
   editor: {
     getCapture(id: string): Promise<CaptureRecord | null>;
     getImage(id: string): Promise<string>;
+    /** Read an image from the system clipboard for pasting into the editor. */
+    readClipboardImage(): Promise<string | null>;
     save(request: SaveRequest): Promise<SaveResult>;
     copy(dataUrl: string): Promise<void>;
     print(dataUrl: string): Promise<void>;
@@ -455,6 +572,14 @@ export interface SnapleafApi {
     deleteCapture(id: string): Promise<void>;
     openCapture(id: string): Promise<void>;
     importImage(): Promise<CaptureRecord | null>;
+    importClipboard(): Promise<CaptureRecord | null>;
+    openRecording(id: string): Promise<void>;
+    deleteRecording(id: string): Promise<void>;
+    saveRecordingEdit(request: RecordingSaveEditRequest): Promise<RecordingRecord>;
+    transcribeRecording(id: string, language: string): Promise<TranscriptionResult>;
+    bulkExport(request: { captureIds: string[]; recordingIds: string[] }): Promise<BulkExportResult>;
+    bulkDelete(request: { captureIds: string[]; recordingIds: string[] }): Promise<BulkDeleteResult>;
+    cleanup(): Promise<StorageCleanupResult>;
     openCapturesFolder(): Promise<void>;
     onChanged(callback: () => void): () => void;
   };
@@ -498,6 +623,8 @@ export interface SnapleafApi {
     onInit(callback: (init: LiveAnnotateInit | null) => void): () => void;
     onState(callback: (state: LiveAnnotateState) => void): () => void;
     selectTool(tool: LiveAnnotateTool): Promise<void>;
+    /** Persist last-used live annotation defaults across sessions. */
+    rememberDefaults(patch: LiveAnnotateRememberPatch): Promise<Settings>;
     /** Move the floating toolbar to another connected display. */
     moveToolbar(displayId: number): Promise<void>;
     /** Start a drag that can cross display boundaries. */
@@ -553,6 +680,10 @@ export interface SnapleafApi {
     save(): Promise<SaveResult>;
     saveGif(data: ArrayBuffer): Promise<SaveResult>;
     discard(): Promise<void>;
+    /** Release the overlay without deleting an already-finished library recording. */
+    detach(): Promise<void>;
+    /** Global pointer events forwarded to the recording renderer. */
+    onInput(callback: (event: RecordingInputEvent) => void): () => void;
   };
   /** App-level (software) garbage collector for external resources and caches. */
   memory: {
@@ -591,7 +722,17 @@ export const IPC = {
   hotkeyResume: 'hotkey:resume',
 
   captureStartRegion: 'capture:start-region',
+  captureRepeatRegion: 'capture:repeat-region',
   captureStartFullscreen: 'capture:start-fullscreen',
+  captureListWindows: 'capture:list-windows',
+  captureWindow: 'capture:capture-window',
+  captureWindowAt: 'capture:window-at',
+  captureSelectionDragStart: 'capture:selection-drag-start',
+  captureSelectionDragStop: 'capture:selection-drag-stop',
+  captureSelectionPointer: 'capture:selection-pointer',
+  captureShareSelection: 'capture:share-selection',
+  captureSharedSelection: 'capture:shared-selection',
+  captureDisplayImage: 'capture:display-image',
   captureOverlayInit: 'capture:overlay-init',
   captureOverlayReady: 'capture:overlay-ready',
   captureOverlayPush: 'capture:overlay-push',
@@ -602,7 +743,9 @@ export const IPC = {
   captureCancel: 'capture:cancel',
   captureFocus: 'capture:focus',
   captureInteractive: 'capture:interactive',
+  captureOverlayIsolate: 'capture:overlay-isolate',
   captureRecordingMode: 'capture:recording-mode',
+  captureRecordingAnnotations: 'capture:recording-annotations',
   captureFrame: 'capture:frame',
   captureAutoScrollStart: 'capture:auto-scroll-start',
   captureAutoScrollStop: 'capture:auto-scroll-stop',
@@ -610,6 +753,7 @@ export const IPC = {
 
   editorGetCapture: 'editor:get-capture',
   editorGetImage: 'editor:get-image',
+  editorClipboardImage: 'editor:clipboard-image',
   editorSave: 'editor:save',
   editorCopy: 'editor:copy',
   editorPrint: 'editor:print',
@@ -625,6 +769,14 @@ export const IPC = {
   libraryDeleteCapture: 'library:delete-capture',
   libraryOpenCapture: 'library:open-capture',
   libraryImportImage: 'library:import-image',
+  libraryImportClipboard: 'library:import-clipboard',
+  libraryOpenRecording: 'library:open-recording',
+  libraryDeleteRecording: 'library:delete-recording',
+  librarySaveRecordingEdit: 'library:save-recording-edit',
+  libraryTranscribeRecording: 'library:transcribe-recording',
+  libraryBulkExport: 'library:bulk-export',
+  libraryBulkDelete: 'library:bulk-delete',
+  libraryCleanup: 'library:cleanup',
   libraryOpenCaptures: 'library:open-captures',
   libraryChanged: 'library:changed',
 
@@ -652,6 +804,7 @@ export const IPC = {
   annotateInit: 'annotate:init',
   annotateState: 'annotate:state',
   annotateSelectTool: 'annotate:select-tool',
+  annotateRememberDefaults: 'annotate:remember-defaults',
   annotateMoveToolbar: 'annotate:move-toolbar',
   annotateToolbarDragBegin: 'annotate:toolbar-drag-begin',
   annotateToolbarDragEnd: 'annotate:toolbar-drag-end',
@@ -683,6 +836,8 @@ export const IPC = {
   recordingSave: 'recording:save',
   recordingSaveGif: 'recording:save-gif',
   recordingDiscard: 'recording:discard',
+  recordingDetach: 'recording:detach',
+  recordingInput: 'recording:input',
 
   memoryStats: 'memory:stats',
   memoryCollect: 'memory:collect',

@@ -208,7 +208,9 @@ export class LiveAnnotationService {
   private promptOpen = false;
   private tool: LiveAnnotateTool = 'pen';
   private heldTool: LiveAnnotateTool | null = null;
-  private hoveredToolbar = false;
+  private hoveredToolbars = new Set<number>();
+  private recordingMode = false;
+  private followTimer: ReturnType<typeof setInterval> | null = null;
   private spotlight: SelectionRect | null = null;
   private toolbarDisplayId: number | null = null;
   private windows = new Map<number, AnnotateEntry>();
@@ -275,7 +277,8 @@ export class LiveAnnotationService {
     this.toolbarDisplayId = cursorDisplay.id;
     this.tool = settings.annotate.defaultTool;
     this.heldTool = null;
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
+    this.recordingMode = false;
     this.promptOpen = false;
     this.paused = false;
     this.locked = false;
@@ -291,6 +294,7 @@ export class LiveAnnotationService {
     this.sendInits(true);
     this.sendState();
     this.syncInput(true);
+    this.syncFollowTimer();
     log.info('Live annotation opened', {
       tool: this.tool,
       display: cursorDisplay.label,
@@ -352,8 +356,10 @@ export class LiveAnnotationService {
     if (this.paused) return true;
     this.paused = true;
     this.promptOpen = false;
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
+    this.recordingMode = false;
     this.heldTool = null;
+    this.stopFollowTimer();
     this.stopSpotlightRefresh();
     this.cancelToolbarDrag();
     this.hideWindows();
@@ -368,7 +374,7 @@ export class LiveAnnotationService {
     if (!this.active || this.disposed) return false;
     if (!this.paused) return true;
     this.paused = false;
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
     this.deps.windows.hideAnnotatePause();
     const displays = screen.getAllDisplays();
     this.syncWindows(displays);
@@ -377,6 +383,7 @@ export class LiveAnnotationService {
     this.sendState();
     this.syncInput(true);
     if (this.spotlight) this.startSpotlightRefresh();
+    this.syncFollowTimer();
     log.info('Live annotation resumed');
     return true;
   }
@@ -404,7 +411,76 @@ export class LiveAnnotationService {
       this.stop();
       return;
     }
+    if (!settings.annotate.includeInRecording && this.recordingMode) {
+      this.recordingMode = false;
+      this.hideWindows();
+    }
     this.sendState();
+    this.syncInput(false);
+    this.syncFollowTimer();
+  }
+
+  /**
+   * Started/stopped by the capture overlay while recording. When the user
+   * enables "Include in recordings", the live ink layer stays visible above
+   * the recording overlay with its toolbar/pointer UI hidden and input
+   * pass-through so its strokes appear in the recorded desktop composition.
+   */
+  setRecordingMode(active: boolean): void {
+    const settings = this.deps.settings.get().annotate;
+    const next = Boolean(active) && settings.includeInRecording && this.active && !this.paused && !this.disposed;
+    if (this.recordingMode === next) return;
+    this.recordingMode = next;
+    this.hoveredToolbars.clear();
+    if (!this.active || this.paused) {
+      this.sendState();
+      return;
+    }
+    if (next) {
+      this.cancelToolbarDrag();
+      this.stopFollowTimer();
+      this.sendState();
+      for (const entry of this.windows.values()) {
+        if (entry.win.isDestroyed()) continue;
+        allowDisplayCapture(entry.win.webContents.id);
+        entry.win.setAlwaysOnTop(true, 'screen-saver');
+        entry.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+        entry.win.showInactive();
+      }
+    } else {
+      this.hideWindows();
+      this.sendState();
+      this.syncInput(false);
+      this.syncFollowTimer();
+      return;
+    }
+    this.syncInput(false);
+  }
+
+  /** Called before a frozen capture when the live layer is kept for recording. */
+  prepareForCapture(): void {
+    if (!this.active || this.disposed) return;
+    this.cancelToolbarDrag();
+    this.hoveredToolbars.clear();
+    this.stopFollowTimer();
+    this.recordingMode = false;
+    this.sendState();
+    this.syncInput(false);
+  }
+
+  /** Re-show the ink layer after a capture-overlay session finishes or cancels. */
+  restoreAfterCapture(): void {
+    if (!this.active || this.disposed || this.paused) return;
+    this.recordingMode = false;
+    this.hoveredToolbars.clear();
+    const displays = screen.getAllDisplays();
+    if (displays.length === 0) return;
+    this.migrateDocuments(displays);
+    this.syncWindows(displays);
+    this.showWindows(false);
+    this.sendState();
+    this.syncInput(false);
+    this.syncFollowTimer();
   }
 
   /** Rebuild transparent layers when the monitor layout or DPI changes. */
@@ -425,13 +501,15 @@ export class LiveAnnotationService {
     // rather than leaving a hole at the old coordinates.
     this.spotlight = null;
     this.stopSpotlightRefresh();
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
     this.heldTool = null;
+    this.stopFollowTimer();
     if (!this.paused) this.showWindows(false);
     else this.deps.windows.showAnnotatePause(this.toolbarDisplayId);
     this.sendInits(false);
     this.sendState();
     this.syncInput(false);
+    this.syncFollowTimer();
   }
 
   getInit(senderId: number): LiveAnnotateInit | null {
@@ -461,7 +539,7 @@ export class LiveAnnotationService {
     if (!target || target.id === this.toolbarDisplayId || !this.windows.has(target.id)) return;
     this.cancelToolbarDrag();
     this.toolbarDisplayId = target.id;
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
     this.heldTool = null;
     this.sendState();
     this.syncInput(true);
@@ -471,8 +549,9 @@ export class LiveAnnotationService {
   beginToolbarDrag(senderId: number, value: unknown): boolean {
     const entry = this.entryForSender(senderId);
     const drag = asToolbarDrag(value);
-    if (!entry || !drag || !this.active || this.paused) return false;
-    if (entry.display.id !== this.toolbarDisplayId) return false;
+    if (!entry || !drag || !this.active || this.paused || this.recordingMode) return false;
+    const everyMonitor = this.deps.settings.get().annotate.toolbarOnEveryMonitor;
+    if (!everyMonitor && entry.display.id !== this.toolbarDisplayId) return false;
     this.cancelToolbarDrag();
     this.drag = {
       sourceDisplayId: entry.display.id,
@@ -529,7 +608,7 @@ export class LiveAnnotationService {
 
     if (display.id !== this.toolbarDisplayId) {
       this.toolbarDisplayId = display.id;
-      this.hoveredToolbar = false;
+      this.hoveredToolbars.clear();
       this.heldTool = null;
       this.sendState();
     }
@@ -559,11 +638,12 @@ export class LiveAnnotationService {
 
   setToolbarHover(senderId: number, hover: unknown): void {
     const entry = this.entryForSender(senderId);
-    if (!entry || !this.active) return;
-    if (entry.display.id !== this.toolbarDisplayId) return;
+    if (!entry || !this.active || this.recordingMode) return;
+    const settings = this.deps.settings.get().annotate;
+    if (!settings.toolbarOnEveryMonitor && entry.display.id !== this.toolbarDisplayId) return;
     const next = Boolean(hover);
-    if (this.hoveredToolbar === next) return;
-    this.hoveredToolbar = next;
+    if (next) this.hoveredToolbars.add(entry.display.id);
+    else this.hoveredToolbars.delete(entry.display.id);
     this.syncInput(false);
   }
 
@@ -573,7 +653,10 @@ export class LiveAnnotationService {
     if (!entry || !this.active) return;
     if (tool !== null && !LIVE_ANNOTATE_TOOLS.includes(tool as LiveAnnotateTool)) return;
     this.heldTool = tool === null ? null : (tool as LiveAnnotateTool);
-    this.syncInput(entry.display.id === this.toolbarDisplayId);
+    const settings = this.deps.settings.get().annotate;
+    this.syncInput(
+      settings.toolbarOnEveryMonitor || entry.display.id === this.toolbarDisplayId
+    );
   }
 
   /** Renderer-owned drawings are mirrored here for crash and display recovery. */
@@ -693,6 +776,7 @@ export class LiveAnnotationService {
     let path: string | undefined;
     let galleryRecordId: string | undefined;
     let canceled = false;
+    let copied = false;
 
     if (destination === 'folder') {
       const result = await this.deps.saveDataUrlToFolder(
@@ -713,14 +797,20 @@ export class LiveAnnotationService {
       if (result.canceled) canceled = true;
       else path = result.path;
     }
-    if (destination === 'gallery' || destination === 'both') {
+    if (destination === 'gallery' || destination === 'both' || destination === 'clipboard-gallery') {
       const record = this.deps.library.addCapture(request.dataUrl, 'annotation', label);
       galleryRecordId = record.id;
       canceled = false;
     }
+    if (destination === 'clipboard' || destination === 'clipboard-gallery') {
+      await this.deps.copyDataUrl(request.dataUrl, false);
+      copied = true;
+      canceled = false;
+    }
     if (path) log.info('Live annotation snapshot saved', { path });
     if (galleryRecordId) log.info('Live annotation snapshot added to Gallery', { id: galleryRecordId });
-    return { canceled, path, galleryRecordId };
+    if (copied) log.info('Live annotation snapshot copied to clipboard');
+    return { canceled, path, galleryRecordId, copied };
   }
 
   async copySnapshot(senderId: number, dataUrl: unknown): Promise<void> {
@@ -784,6 +874,9 @@ export class LiveAnnotationService {
     for (const entry of this.windows.values()) {
       revokeDisplayCapture(entry.webContentsId);
     }
+    this.stopFollowTimer();
+    this.hoveredToolbars.clear();
+    this.recordingMode = false;
     this.windows.clear();
     this.documents.clear();
     this.deps.windows.destroyAnnotateWindows();
@@ -803,11 +896,14 @@ export class LiveAnnotationService {
       this.spotlight = null;
       this.stopSpotlightRefresh();
       this.heldTool = null;
+      this.hoveredToolbars.clear();
+      this.recordingMode = false;
       if (!this.paused) this.showWindows(false);
       else this.deps.windows.showAnnotatePause(this.toolbarDisplayId);
       this.sendInits(false);
       this.sendState();
       this.syncInput(false);
+      this.syncFollowTimer();
       log.info('Live annotation reattached after resume');
     }, 700);
   };
@@ -820,10 +916,12 @@ export class LiveAnnotationService {
     this.active = false;
     this.paused = false;
     this.locked = false;
+    this.recordingMode = false;
     this.promptOpen = false;
-    this.hoveredToolbar = false;
+    this.hoveredToolbars.clear();
     this.heldTool = null;
     this.spotlight = null;
+    this.stopFollowTimer();
     for (const entry of this.windows.values()) {
       revokeDisplayCapture(entry.webContentsId);
       if (entry.win.isDestroyed()) continue;
@@ -855,6 +953,7 @@ export class LiveAnnotationService {
     for (const [displayId, entry] of [...this.windows]) {
       if (wanted.has(displayId)) continue;
       this.windows.delete(displayId);
+      this.hoveredToolbars.delete(displayId);
       revokeDisplayCapture(entry.webContentsId);
       if (!entry.win.isDestroyed()) entry.win.destroy();
     }
@@ -962,13 +1061,15 @@ export class LiveAnnotationService {
   private buildInit(entry: AnnotateEntry, fresh: boolean): LiveAnnotateInit {
     const document = this.documents.get(entry.display.id);
     const displays = screen.getAllDisplays();
+    const settings = this.deps.settings.get();
     return {
       tool: this.tool,
-      settings: this.deps.settings.get(),
+      settings,
       display: entry.display,
       displays: displays.map((display) => toDisplayInfo(display, displays)),
       windowBounds: { ...entry.display.bounds },
-      toolbar: entry.display.id === this.toolbarDisplayId,
+      toolbar:
+        settings.annotate.toolbarOnEveryMonitor || entry.display.id === this.toolbarDisplayId,
       fresh,
       document: document?.annotations ?? [],
       documentBounds: document
@@ -987,9 +1088,9 @@ export class LiveAnnotationService {
     allowDisplayCapture(entry.win.webContents.id);
     entry.win.setAlwaysOnTop(true, 'screen-saver');
     entry.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    const isToolbar = entry.display.id === this.toolbarDisplayId;
+    const isPrimaryToolbar = entry.display.id === this.toolbarDisplayId;
     const effective = this.locked ? 'pointer' : (this.heldTool ?? this.tool);
-    if (isToolbar && focus && effective !== 'pointer' && !this.locked && !this.promptOpen) {
+    if (isPrimaryToolbar && focus && effective !== 'pointer' && !this.locked && !this.promptOpen) {
       entry.win.show();
       entry.win.focus();
       entry.win.webContents.focus();
@@ -1031,30 +1132,86 @@ export class LiveAnnotationService {
       settings: this.deps.settings.get(),
       toolbarDisplayId: this.toolbarDisplayId,
       spotlight: this.spotlight,
-      promptOpen: this.promptOpen
+      promptOpen: this.promptOpen,
+      recordingMode: this.recordingMode
     };
   }
 
   private syncInput(focus: boolean): void {
+    const toolbarOnEveryMonitor = this.deps.settings.get().annotate.toolbarOnEveryMonitor;
     const effective = this.locked ? 'pointer' : (this.heldTool ?? this.tool);
     for (const [displayId, entry] of this.windows) {
       if (entry.win.isDestroyed()) continue;
-      const isToolbar = displayId === this.toolbarDisplayId;
+      const isPrimaryToolbar = displayId === this.toolbarDisplayId;
+      const isToolbar = toolbarOnEveryMonitor || isPrimaryToolbar;
       const draggingToolbar = this.drag?.sourceDisplayId === displayId;
-      const interactiveToolbar = isToolbar && (this.hoveredToolbar || this.promptOpen || draggingToolbar);
-      const ignore = !this.active || this.paused || this.promptOpen
-        ? !interactiveToolbar
-        : effective === 'pointer' && !interactiveToolbar;
-      entry.win.setIgnoreMouseEvents(ignore, { forward: true });
+      const interactiveToolbar =
+        isToolbar &&
+        (this.hoveredToolbars.has(displayId) || this.promptOpen || draggingToolbar);
+      const ignore = this.recordingMode || (
+        !this.active || this.paused || this.promptOpen
+          ? !interactiveToolbar
+          : effective === 'pointer' && !interactiveToolbar
+      );
+      entry.win.setIgnoreMouseEvents(ignore, { forward: !this.recordingMode });
       if (ignore && !draggingToolbar) {
         // Base Pointer mode hands focus back to the app underneath. A held
         // temporary pointer keeps focus so the key-up that releases it arrives.
         if (!this.heldTool) entry.win.blur();
-      } else if (focus && isToolbar) {
+      } else if (focus && isPrimaryToolbar) {
         entry.win.focus();
         entry.win.webContents.focus();
       }
     }
+  }
+
+  private syncFollowTimer(): void {
+    const settings = this.deps.settings.get().annotate;
+    if (
+      !this.active ||
+      this.paused ||
+      this.disposed ||
+      this.recordingMode ||
+      !settings.toolbarFollowMouse ||
+      settings.toolbarOnEveryMonitor
+    ) {
+      this.stopFollowTimer();
+      return;
+    }
+    if (this.followTimer) return;
+    this.followTimer = setInterval(() => this.followTick(), 250);
+    (this.followTimer as { unref?: () => void }).unref?.();
+  }
+
+  private stopFollowTimer(): void {
+    if (this.followTimer) clearInterval(this.followTimer);
+    this.followTimer = null;
+  }
+
+  private followTick(): void {
+    if (
+      !this.active ||
+      this.paused ||
+      this.recordingMode ||
+      this.disposed ||
+      this.drag ||
+      this.promptOpen
+    ) {
+      return;
+    }
+    const settings = this.deps.settings.get().annotate;
+    if (!settings.toolbarFollowMouse || settings.toolbarOnEveryMonitor) {
+      this.stopFollowTimer();
+      return;
+    }
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    if (!display || display.id === this.toolbarDisplayId || !this.windows.has(display.id)) return;
+    this.toolbarDisplayId = display.id;
+    this.hoveredToolbars.clear();
+    this.heldTool = null;
+    this.sendState();
+    this.syncInput(false);
+    log.info('Live annotation toolbar followed cursor', { display: display.label });
   }
 
   private fallbackSpotlight(display: DisplayInfo): SelectionRect {

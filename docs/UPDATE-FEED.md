@@ -32,39 +32,47 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 
 ```json
 {
-  "version": "5.0.0",
-  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v5.0.0",
-  "notes": "Recording pause/resume, GIF downloads, and full-page scrolling capture.",
-  "publishedAt": "2026-12-10T10:00:00Z",
+  "version": "8.0.0",
+  "releaseUrl": "https://github.com/malikrajat/snapleaf/releases/tag/v8.0.0",
+  "notes": "Major release: editor/capture/recording workflow, localization, security and release tooling.",
+  "publishedAt": "2026-12-26T10:00:00Z",
   "assets": [
     {
-      "name": "Snapleaf-5.0.0-Setup.exe",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-Setup.exe",
+      "name": "Snapleaf-8.0.0-Setup.exe",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v8.0.0/Snapleaf-8.0.0-Setup.exe",
       "size": 87000000,
       "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "platform": "windows",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-universal.dmg",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-universal.dmg",
+      "name": "Snapleaf-8.0.0-universal.dmg",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v8.0.0/Snapleaf-8.0.0-universal.dmg",
       "size": 120000000,
       "platform": "macos",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-x86_64.AppImage",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-x86_64.AppImage",
+      "name": "Snapleaf-8.0.0-x86_64.AppImage",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v8.0.0/Snapleaf-8.0.0-x86_64.AppImage",
       "size": 98000000,
       "platform": "linux",
       "kind": "installer"
     },
     {
-      "name": "Snapleaf-5.0.0-win-x64.zip",
-      "url": "https://github.com/malikrajat/snapleaf/releases/download/v5.0.0/Snapleaf-5.0.0-win-x64.zip",
+      "name": "Snapleaf-8.0.0-win-x64.zip",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v8.0.0/Snapleaf-8.0.0-win-x64.zip",
       "size": 93000000,
       "platform": "windows",
       "kind": "portable"
+    }
+  ],
+  "deltas": [
+    {
+      "fromVersion": "7.2.0",
+      "url": "https://github.com/malikrajat/snapleaf/releases/download/v8.0.0/Snapleaf-7.2.0-to-8.0.0.sdelta",
+      "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "size": 4200000
     }
   ]
 }
@@ -78,6 +86,7 @@ $env:SNAPLEAF_UPDATE_FEED = 'http://127.0.0.1:8123/latest.json'
 | `publishedAt` | No | ISO date shown on the update card and About page. |
 | `assets` | No | Per-platform files. When absent, `downloadUrl` is used as a single fallback. |
 | `downloadUrl` | No | Legacy fallback: a page or file opened in the browser. |
+| `deltas` | No | Optional `block-delta-v1` patches. When the previous installer is cached (`update-cache`), Snapleaf downloads the small patch, verifies its SHA-256, reconstructs the installer and checks the installer's full SHA-256; otherwise it falls back to the full download. Generate patches with `node scripts/make-delta.mjs old.exe new.exe out.sdelta`. |
 
 ### Asset fields
 
@@ -106,8 +115,10 @@ Draft releases are ignored.
 - The notification is posted once per version and is skipped when
   **Settings → General → Notifications** is off.
 - Packaged builds require an HTTPS manifest feed (plain HTTP is limited to a
-  loopback dev/test server). In-app downloads must be HTTPS and from GitHub's
-  release hosts, `rajatmalik.dev`, or the manifest's own HTTPS origin. URLs
+  loopback dev/test server; in development, same-origin loopback HTTP asset/delta
+  URLs are also accepted for integration tests). In-app downloads must be HTTPS
+  in packaged builds and from GitHub's release hosts, `rajatmalik.dev`, or the
+  manifest's own HTTPS origin. URLs
   with credentials are rejected.
 - Network failures and invalid manifests are reported in Settings after a launch
   check, but never as a pop-up. A failure does not replace an update card that is

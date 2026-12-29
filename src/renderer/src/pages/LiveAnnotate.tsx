@@ -17,6 +17,7 @@ import {
   Grid2X2X,
   GripVertical,
   Highlighter,
+  History as HistoryIcon,
   LineSquiggle,
   ListOrdered,
   Loader2,
@@ -56,6 +57,11 @@ import {
 import { formatLaserHotkey } from '@shared/laser';
 import {
   COLOR_SWATCHES,
+  LIVE_ANNOTATE_CLICK_EFFECTS,
+  LIVE_ANNOTATE_DIM_PRESETS,
+  LIVE_ANNOTATE_TOOLS,
+  type LiveAnnotateClickEffect,
+  type LiveAnnotateRememberPatch,
   type LiveAnnotateTool,
   type Settings
 } from '@shared/settings';
@@ -106,6 +112,17 @@ interface ClickRing {
   y: number;
   start: number;
   color: string;
+  style: LiveAnnotateClickEffect;
+}
+
+interface HistorySummary {
+  index: number;
+  label: string;
+}
+
+interface HistorySnapshot {
+  undo: HistorySummary[];
+  redo: HistorySummary[];
 }
 
 interface Reaction {
@@ -181,6 +198,10 @@ interface AnnotationEngine {
   clearSelection(): void;
   editableAt(x: number, y: number): EditableInfo | null;
   renderNow(): void;
+  count(): number;
+  history(): HistorySnapshot;
+  undoTo(index: number): void;
+  redoTo(index: number): void;
 }
 
 type TimerMode = 'stopwatch' | 'countdown';
@@ -217,11 +238,79 @@ interface LiveState {
   shapeDashed: boolean;
   emoji: string;
   showClicks: boolean;
+  clickEffect: LiveAnnotateClickEffect;
+  clickEffectTools: LiveAnnotateTool[];
+  showPointerRing: boolean;
   dimOpacity: number;
+  autoClearSeconds: number;
+  includeInRecording: boolean;
+  reduceMotion: boolean;
+  toolbarOnEveryMonitor: boolean;
+  toolbarFollowMouse: boolean;
   fontFamily: string;
   laserMode: 'line' | 'dot' | 'comet';
   magnifierSize: number;
   magnifierZoom: number;
+}
+
+const LIVE_REMEMBER_MAP: Partial<Record<keyof LiveState, keyof LiveAnnotateRememberPatch>> = {
+  tool: 'defaultTool',
+  penColor: 'color',
+  penWidth: 'width',
+  highlighterColor: 'highlighterColor',
+  highlighterWidth: 'highlighterWidth',
+  textSize: 'textSize',
+  textBold: 'textBold',
+  textBackground: 'textBackground',
+  textOutline: 'textOutline',
+  noteColor: 'noteColor',
+  shapeFill: 'shapeFill',
+  shapeDashed: 'shapeDashed',
+  emoji: 'emoji',
+  showClicks: 'showClicks',
+  clickEffect: 'clickEffect',
+  clickEffectTools: 'clickEffectTools',
+  showPointerRing: 'showPointerRing',
+  dimOpacity: 'dimOpacity',
+  autoClearSeconds: 'autoClearSeconds',
+  includeInRecording: 'includeInRecording',
+  reduceMotion: 'reduceMotion',
+  toolbarOnEveryMonitor: 'toolbarOnEveryMonitor',
+  toolbarFollowMouse: 'toolbarFollowMouse',
+  laserMode: 'laserMode',
+  magnifierSize: 'magnifierSize',
+  magnifierZoom: 'magnifierZoom'
+};
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function shapeToolLabel(tool: LiveAnnotateTool): string {
+  switch (tool) {
+    case 'line':
+      return 'Line';
+    case 'curve':
+      return 'Curved line';
+    case 'curvedArrow':
+      return 'Curved arrow';
+    case 'arrow':
+      return 'Arrow';
+    case 'rect':
+      return 'Rectangle';
+    case 'ellipse':
+      return 'Ellipse';
+    case 'triangle':
+      return 'Triangle';
+    case 'diamond':
+      return 'Diamond';
+    default:
+      return 'Shape';
+  }
 }
 
 type IconComponent = typeof MousePointer2;
@@ -362,7 +451,15 @@ const DEFAULT_LIVE_STATE: LiveState = {
   shapeDashed: false,
   emoji: '👍',
   showClicks: true,
+  clickEffect: 'ring',
+  clickEffectTools: [...LIVE_ANNOTATE_TOOLS],
+  showPointerRing: true,
   dimOpacity: 0,
+  autoClearSeconds: 0,
+  includeInRecording: false,
+  reduceMotion: false,
+  toolbarOnEveryMonitor: false,
+  toolbarFollowMouse: false,
   fontFamily: 'system-ui, sans-serif',
   laserMode: 'line',
   magnifierSize: 120,
@@ -484,7 +581,15 @@ function liveStateFrom(init: LiveAnnotateInit): LiveState {
     shapeDashed: settings.annotate.shapeDashed,
     emoji: settings.annotate.emoji,
     showClicks: settings.annotate.showClicks,
+    clickEffect: settings.annotate.clickEffect,
+    clickEffectTools: settings.annotate.clickEffectTools,
+    showPointerRing: settings.annotate.showPointerRing,
     dimOpacity: settings.annotate.dimOpacity,
+    autoClearSeconds: settings.annotate.autoClearSeconds,
+    includeInRecording: settings.annotate.includeInRecording,
+    reduceMotion: settings.annotate.reduceMotion,
+    toolbarOnEveryMonitor: settings.annotate.toolbarOnEveryMonitor,
+    toolbarFollowMouse: settings.annotate.toolbarFollowMouse,
     fontFamily: settings.editor.fontFamily,
     laserMode: settings.annotate.laserMode,
     magnifierSize: settings.annotate.magnifierSize,
@@ -549,13 +654,21 @@ export function LiveAnnotatePage() {
   const textDraftRef = useRef<TextDraft | null>(null);
   const textCancelRef = useRef(false);
   const lastPointerRef = useRef({ x: 0, y: 0 });
+  const pointerInWindowRef = useRef(false);
+  const strokeActiveRef = useRef(false);
   const hoverRef = useRef(false);
   const settingsRef = useRef<Settings | null>(null);
   const liveRef = useRef<LiveState>(DEFAULT_LIVE_STATE);
   const temporaryToolRef = useRef<LiveAnnotateTool | null>(null);
-  const popoversRef = useRef({ palette: false, emoji: false, options: false });
+  const popoversRef = useRef({ palette: false, emoji: false, options: false, history: false });
   const busyRef = useRef(false);
   const collapsedRef = useRef(false);
+  const recordingModeRef = useRef(false);
+  const rememberTimerRef = useRef<number | null>(null);
+  const rememberQueueRef = useRef<Record<string, unknown>>({});
+  const toggleSpotlightRef = useRef<() => void>(() => undefined);
+  const toggleTimerRef = useRef<() => void>(() => undefined);
+  const beginAreaSaveRef = useRef<() => void>(() => undefined);
   const magnifierRef = useRef<{
     stream: MediaStream;
     video: HTMLVideoElement;
@@ -594,6 +707,8 @@ export function LiveAnnotatePage() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [recordingMode, setRecordingMode] = useState(false);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
   const [historyVersion, setHistoryVersion] = useState(0);
   const [capturing, setCapturing] = useState(false);
@@ -631,16 +746,59 @@ export function LiveAnnotatePage() {
   textDraftRef.current = textDraft;
   liveRef.current = live;
   temporaryToolRef.current = temporaryTool;
-  popoversRef.current = { palette: paletteOpen, emoji: emojiOpen, options: optionsOpen };
+  popoversRef.current = {
+    palette: paletteOpen,
+    emoji: emojiOpen,
+    options: optionsOpen,
+    history: historyOpen
+  };
   busyRef.current = capturing;
   collapsedRef.current = collapsed;
   lockedRef.current = locked;
   closePromptRef.current = closePromptOpen;
+  recordingModeRef.current = recordingMode;
   areaModeRef.current = areaMode;
 
-  const patchLive = useCallback((patch: Partial<LiveState>) => {
-    setLive((current) => ({ ...current, ...patch }));
+  const scheduleRemember = useCallback((patch: Partial<LiveState>) => {
+    const mapped: Record<string, unknown> = {};
+    for (const [liveKey, settingKey] of Object.entries(LIVE_REMEMBER_MAP) as Array<
+      [keyof LiveState, keyof LiveAnnotateRememberPatch]
+    >) {
+      if (liveKey in patch && patch[liveKey] !== undefined) {
+        mapped[settingKey] = patch[liveKey];
+      }
+    }
+    if (Object.keys(mapped).length === 0) return;
+    rememberQueueRef.current = { ...rememberQueueRef.current, ...mapped };
+    if (rememberTimerRef.current !== null) return;
+    rememberTimerRef.current = window.setTimeout(() => {
+      rememberTimerRef.current = null;
+      const payload = rememberQueueRef.current as LiveAnnotateRememberPatch;
+      rememberQueueRef.current = {};
+      void api.annotate.rememberDefaults(payload).catch((reason) => {
+        api.app.log('warn', 'Could not remember live annotation defaults', {
+          error: errorMessage(reason)
+        });
+      });
+    }, 250);
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (rememberTimerRef.current !== null) {
+        window.clearTimeout(rememberTimerRef.current);
+        rememberTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const patchLive = useCallback(
+    (patch: Partial<LiveState>) => {
+      setLive((current) => ({ ...current, ...patch }));
+      scheduleRemember(patch);
+    },
+    [scheduleRemember]
+  );
 
   const addRecentColor = useCallback((color: string) => {
     if (!/^#[0-9a-f]{6}$/i.test(color)) return;
@@ -655,8 +813,18 @@ export function LiveAnnotatePage() {
     setPaletteOpen(false);
     setEmojiOpen(false);
     setOptionsOpen(false);
+    setHistoryOpen(false);
     setTimerOpen(false);
   }, []);
+
+  const toggleHistoryPanel = useCallback(() => {
+    const opening = !popoversRef.current.history;
+    closePopovers();
+    if (opening) {
+      setCollapsed(false);
+      setHistoryOpen(true);
+    }
+  }, [closePopovers]);
 
   closePopoversRef.current = closePopovers;
 
@@ -692,13 +860,16 @@ export function LiveAnnotatePage() {
       setPaletteOpen(false);
       setEmojiOpen(false);
       setOptionsOpen(false);
+      setHistoryOpen(false);
       setTimerOpen(false);
+      setRecordingMode(false);
       setNotice(null);
       setSelectionBox(null);
       setSpotlight(null);
       setClosePromptOpen(false);
       setLocked(false);
       setPaused(false);
+      pointerInWindowRef.current = false;
       setDraggingToolbar(false);
       dragRef.current = null;
       pillDragRef.current = null;
@@ -747,10 +918,14 @@ export function LiveAnnotatePage() {
     setPaletteOpen(false);
     setEmojiOpen(false);
     setOptionsOpen(false);
+    setHistoryOpen(false);
+    setTimerOpen(false);
+    setRecordingMode(false);
     setNotice(null);
     setSelectionBox(null);
     setLocked(next.locked);
     setClosePromptOpen(false);
+    pointerInWindowRef.current = false;
     setToolbarHovered(false);
     setDraggingToolbar(false);
     dragRef.current = null;
@@ -975,7 +1150,11 @@ export function LiveAnnotatePage() {
         displayLabel: result.displayLabel
       });
       if (saved.canceled) setNotice({ text: 'Save canceled', kind: 'error' });
-      else if (saved.path) setNotice({ text: `Saved ${saved.path.split(/[\\/]/).pop() ?? 'image'}`, kind: 'success' });
+      else if (saved.copied && saved.galleryRecordId) {
+        setNotice({ text: crop ? 'Selected area copied and saved to Gallery' : 'Snapshot copied and added to Gallery', kind: 'success' });
+      } else if (saved.copied) {
+        setNotice({ text: crop ? 'Selected area copied to clipboard' : 'Snapshot copied to clipboard', kind: 'success' });
+      } else if (saved.path) setNotice({ text: `Saved ${saved.path.split(/[\\/]/).pop() ?? 'image'}`, kind: 'success' });
       else if (saved.galleryRecordId) setNotice({ text: crop ? 'Selected area saved to Gallery' : 'Snapshot saved to Gallery', kind: 'success' });
       else setNotice({ text: crop ? 'Selected area saved' : 'Snapshot saved', kind: 'success' });
     } catch (reason) {
@@ -1062,6 +1241,7 @@ export function LiveAnnotatePage() {
       const color = rgbToHex(ctx.getImageData(0, 0, 1, 1).data);
       addRecentColor(color);
       setLive((current) => ({ ...current, penColor: color, tool: 'pen' }));
+      scheduleRemember({ penColor: color, tool: 'pen' });
       void api.annotate.selectTool('pen');
       setNotice({ text: `Picked ${color.toUpperCase()}`, kind: 'success' });
     } catch (reason) {
@@ -1070,7 +1250,7 @@ export function LiveAnnotatePage() {
       busyRef.current = false;
       setCapturing(false);
     }
-  }, [active, addRecentColor]);
+  }, [active, addRecentColor, scheduleRemember]);
 
   const cancelAreaSelection = useCallback(() => {
     if (!areaModeRef.current) return;
@@ -1102,6 +1282,8 @@ export function LiveAnnotatePage() {
     setToolbarUse((value) => value + 1);
     setNotice({ text: 'Drag the area to save. Esc cancels.', kind: 'success' });
   }, [active, chooseTool, closePopovers, commitText]);
+
+  beginAreaSaveRef.current = () => beginAreaSave();
 
   const finishAreaSelection = useCallback(
     (rect: SelectionRect) => {
@@ -1147,6 +1329,17 @@ export function LiveAnnotatePage() {
       if (!alive) return;
       setLocked(next.locked);
       setPaused(next.paused);
+      setRecordingMode(next.recordingMode);
+      if (next.recordingMode) {
+        setPaletteOpen(false);
+        setEmojiOpen(false);
+        setOptionsOpen(false);
+        setHistoryOpen(false);
+        setTimerOpen(false);
+        setAreaMode(false);
+        setAreaSelection(null);
+        setTextDraft(null);
+      }
       setToolbarDisplayId(next.toolbarDisplayId);
       setSpotlight(next.spotlight);
       setClosePromptOpen(next.promptOpen);
@@ -1156,6 +1349,7 @@ export function LiveAnnotatePage() {
         setPaletteOpen(false);
         setEmojiOpen(false);
         setOptionsOpen(false);
+        setHistoryOpen(false);
         setTimerOpen(false);
         areaModeRef.current = false;
         areaReturnToolRef.current = null;
@@ -1170,6 +1364,7 @@ export function LiveAnnotatePage() {
         setPaletteOpen(false);
         setEmojiOpen(false);
         setOptionsOpen(false);
+        setHistoryOpen(false);
         setTimerOpen(false);
         setSelectionBox(null);
         setClosePromptOpen(false);
@@ -1201,7 +1396,15 @@ export function LiveAnnotatePage() {
               shapeDashed: next.settings.annotate.shapeDashed,
               emoji: next.settings.annotate.emoji,
               showClicks: next.settings.annotate.showClicks,
+              clickEffect: next.settings.annotate.clickEffect,
+              clickEffectTools: next.settings.annotate.clickEffectTools,
+              showPointerRing: next.settings.annotate.showPointerRing,
               dimOpacity: next.settings.annotate.dimOpacity,
+              autoClearSeconds: next.settings.annotate.autoClearSeconds,
+              includeInRecording: next.settings.annotate.includeInRecording,
+              reduceMotion: next.settings.annotate.reduceMotion,
+              toolbarOnEveryMonitor: next.settings.annotate.toolbarOnEveryMonitor,
+              toolbarFollowMouse: next.settings.annotate.toolbarFollowMouse,
               fontFamily: next.settings.editor.fontFamily,
               laserMode: next.settings.annotate.laserMode,
               magnifierSize: next.settings.annotate.magnifierSize,
@@ -1216,6 +1419,7 @@ export function LiveAnnotatePage() {
       setPaletteOpen(false);
       setEmojiOpen(false);
       setOptionsOpen(false);
+      setHistoryOpen(false);
       setTimerOpen(false);
     });
     const offDrop = api.annotate.onToolbarDrop((drop) => {
@@ -1249,6 +1453,7 @@ export function LiveAnnotatePage() {
     interface HistoryEntry {
       annotations: LiveAnnotation[];
       bytes: number;
+      label: string;
     }
 
     let annotations: LiveAnnotation[] = [];
@@ -1293,13 +1498,13 @@ export function LiveAnnotatePage() {
       }
     };
 
-    const snapshotEntry = (source: LiveAnnotation[]): HistoryEntry => {
+    const snapshotEntry = (source: LiveAnnotation[], label: string): HistoryEntry => {
       const copy = cloneLiveAnnotations(source);
-      return { annotations: copy, bytes: estimateAnnotationBytes(copy) };
+      return { annotations: copy, bytes: estimateAnnotationBytes(copy), label };
     };
 
-    const saveUndo = () => {
-      undoStack.push(snapshotEntry(annotations));
+    const saveUndo = (label = 'Change') => {
+      undoStack.push(snapshotEntry(annotations, label));
       trimHistory(undoStack);
       redoStack = [];
       bump();
@@ -1388,6 +1593,7 @@ export function LiveAnnotatePage() {
     };
 
     const drawShapeSelection = () => {
+      if (recordingModeRef.current) return;
       if (activeTool() !== 'select') return;
       if (!selectedId) return;
       const annotation = annotations.find((item) => item.id === selectedId);
@@ -1509,6 +1715,7 @@ export function LiveAnnotatePage() {
       const height = window.innerHeight;
       const now = performance.now();
       const state = liveRef.current;
+      const reduceMotion = state.reduceMotion || prefersReducedMotion();
       const context = ctx as CanvasRenderingContext2D;
       context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.clearRect(0, 0, width, height);
@@ -1550,7 +1757,9 @@ export function LiveAnnotatePage() {
           const remaining = Math.max(0, Math.min(1, (fadeMs - (now - to.t)) / Math.min(fadeMs * 0.25, 300)));
           context.globalAlpha = remaining;
           context.lineWidth =
-            mode === 'comet' ? Math.max(1, laserWidth * (0.35 + remaining * 0.9)) : laserWidth;
+            mode === 'comet' && !reduceMotion
+              ? Math.max(1, laserWidth * (0.35 + remaining * 0.9))
+              : laserWidth;
           context.beginPath();
           context.moveTo(from.x, from.y);
           context.lineTo(to.x, to.y);
@@ -1563,34 +1772,72 @@ export function LiveAnnotatePage() {
       rings = rings.filter((ring) => now - ring.start < ringLife);
       for (const ring of rings) {
         const progress = (now - ring.start) / ringLife;
-        context.globalAlpha = 1 - progress;
+        const alpha = Math.max(0, 1 - progress);
+        context.globalAlpha = alpha;
         context.strokeStyle = ring.color;
-        context.lineWidth = 3;
-        context.beginPath();
-        context.arc(ring.x, ring.y, 10 + progress * 30, 0, Math.PI * 2);
-        context.stroke();
+        context.fillStyle = ring.color;
+        if (ring.style === 'dot') {
+          context.beginPath();
+          context.arc(ring.x, ring.y, reduceMotion ? 4 : 5, 0, Math.PI * 2);
+          context.fill();
+        } else if (ring.style === 'ripple') {
+          const grow = reduceMotion ? 0 : progress;
+          context.lineWidth = 2.5;
+          context.beginPath();
+          context.arc(ring.x, ring.y, 10 + grow * 26, 0, Math.PI * 2);
+          context.stroke();
+          context.globalAlpha = alpha * 0.55;
+          context.beginPath();
+          context.arc(ring.x, ring.y, 6 + grow * 14, 0, Math.PI * 2);
+          context.stroke();
+        } else {
+          context.lineWidth = 3;
+          context.beginPath();
+          context.arc(ring.x, ring.y, reduceMotion ? 14 : 10 + progress * 30, 0, Math.PI * 2);
+          context.stroke();
+        }
       }
       context.globalAlpha = 1;
 
       reactions = reactions.filter((reaction) => now - reaction.start < 1700);
       for (const reaction of reactions) {
         const progress = (now - reaction.start) / 1700;
-        const grow = Math.min(1, progress * 3);
-        const scale = 0.7 + grow * 0.5 + Math.sin(Math.min(1, progress * 1.4) * Math.PI) * 0.18;
+        const grow = reduceMotion ? 1 : Math.min(1, progress * 3);
+        const scale = reduceMotion
+          ? 1
+          : 0.7 + grow * 0.5 + Math.sin(Math.min(1, progress * 1.4) * Math.PI) * 0.18;
         const alpha = progress < 0.7 ? 1 : Math.max(0, (1 - progress) / 0.3);
         context.save();
         context.globalAlpha = alpha;
         context.font = `${Math.round(54 * scale)}px "Segoe UI Emoji", "Apple Color Emoji", system-ui, sans-serif`;
         context.textAlign = 'center';
         context.textBaseline = 'middle';
-        context.fillText(reaction.emoji, reaction.x, reaction.y - progress * 70);
+        context.fillText(reaction.emoji, reaction.x, reaction.y - (reduceMotion ? 0 : progress * 70));
         context.restore();
       }
 
       uiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       uiCtx.clearRect(0, 0, width, height);
-      drawShapeSelection();
-      if (activeTool() === 'magnifier') drawMagnifier();
+      if (!recordingModeRef.current) {
+        drawShapeSelection();
+        if (activeTool() === 'magnifier') drawMagnifier();
+        if (state.showPointerRing && pointerInWindowRef.current) {
+          const cursor = lastPointerRef.current;
+          const radius = Math.max(12, Math.min(28, 8 + state.penWidth * 2));
+          uiCtx.save();
+          uiCtx.beginPath();
+          uiCtx.arc(cursor.x, cursor.y, radius, 0, Math.PI * 2);
+          uiCtx.lineWidth = 4;
+          uiCtx.strokeStyle = 'rgba(6, 12, 20, 0.7)';
+          uiCtx.stroke();
+          uiCtx.beginPath();
+          uiCtx.arc(cursor.x, cursor.y, radius, 0, Math.PI * 2);
+          uiCtx.lineWidth = 2;
+          uiCtx.strokeStyle = state.penColor;
+          uiCtx.stroke();
+          uiCtx.restore();
+        }
+      }
 
       if (laser.length > 0 || rings.length > 0 || reactions.length > 0 || activeTool() === 'magnifier') {
         frame = window.requestAnimationFrame(paint);
@@ -1601,10 +1848,16 @@ export function LiveAnnotatePage() {
       if (!frame) frame = window.requestAnimationFrame(paint);
     };
 
-    const addRing = (x: number, y: number) => {
+    const addRing = (x: number, y: number, tool: LiveAnnotateTool) => {
       const state = liveRef.current;
-      if (!state.showClicks) return;
-      rings.push({ x, y, start: performance.now(), color: state.penColor });
+      if (!state.showClicks || !state.clickEffectTools.includes(tool)) return;
+      rings.push({
+        x,
+        y,
+        start: performance.now(),
+        color: state.penColor,
+        style: state.clickEffect
+      });
     };
 
     const pointFrom = (event: PointerEvent) => ({ x: event.clientX, y: event.clientY });
@@ -1671,7 +1924,8 @@ export function LiveAnnotatePage() {
         if (!erasePushed && eraseBefore) {
           undoStack.push({
             annotations: eraseBefore,
-            bytes: estimateAnnotationBytes(eraseBefore)
+            bytes: estimateAnnotationBytes(eraseBefore),
+            label: 'Erase drawing'
           });
           trimHistory(undoStack);
           redoStack = [];
@@ -1687,7 +1941,7 @@ export function LiveAnnotatePage() {
 
     const addStep = (x: number, y: number) => {
       const state = liveRef.current;
-      saveUndo();
+      saveUndo('Numbered step');
       const annotation: StepAnnotation = {
         id: uid(),
         type: 'step',
@@ -1708,7 +1962,7 @@ export function LiveAnnotatePage() {
 
     const addText = (x: number, y: number, text: string) => {
       const state = liveRef.current;
-      saveUndo();
+      saveUndo('Text');
       const annotation: TextAnnotation = {
         id: uid(),
         type: 'text',
@@ -1730,7 +1984,7 @@ export function LiveAnnotatePage() {
     };
 
     const addNote = (draft: NoteDraft) => {
-      saveUndo();
+      saveUndo('Note');
       ctx.save();
       ctx.font = `${draft.bold ? '700' : '400'} ${draft.fontSize}px ${draft.fontFamily}`;
       const lines = wrapText(ctx, draft.text, Math.max(30, draft.width - 24));
@@ -1762,7 +2016,7 @@ export function LiveAnnotatePage() {
       const annotation = annotations.find((item) => item.id === id);
       if (!annotation || isEraseMask(annotation)) return;
       if (annotation.type !== 'text' && annotation.type !== 'note') return;
-      saveUndo();
+      saveUndo('Edit text');
       annotation.text = text;
       if (annotation.type === 'note') {
         ctx.save();
@@ -1782,7 +2036,7 @@ export function LiveAnnotatePage() {
       if (!selectedId) return;
       const index = annotations.findIndex((item) => item.id === selectedId);
       if (index < 0) return;
-      saveUndo();
+      saveUndo('Delete drawing');
       annotations.splice(index, 1);
       clearSelection();
       inkDirty = true;
@@ -1888,7 +2142,7 @@ export function LiveAnnotatePage() {
       const distance = Math.hypot(point.x - selectionStart.x, point.y - selectionStart.y);
       if (!selectionMoved && distance < 1) return;
       if (!selectionMoved) {
-        saveUndo();
+        saveUndo(selectionMode === 'move' ? 'Move drawing' : 'Resize drawing');
         selectionMoved = true;
       }
       docDirty = true;
@@ -1945,6 +2199,7 @@ export function LiveAnnotatePage() {
       closePopoversRef.current();
       setToolbarUse((value) => value + 1);
       event.preventDefault();
+      strokeActiveRef.current = true;
       const point = pointFrom(event);
       if (
         tool !== 'select' &&
@@ -1953,7 +2208,7 @@ export function LiveAnnotatePage() {
         tool !== 'eraser' &&
         tool !== 'pixelEraser'
       ) {
-        addRing(point.x, point.y);
+        addRing(point.x, point.y, tool);
       }
 
       if (tool === 'select') {
@@ -2002,7 +2257,7 @@ export function LiveAnnotatePage() {
         return;
       }
       if (tool === 'emoji') {
-        saveUndo();
+        saveUndo('Emoji stamp');
         const fontSize = state.textSize * 1.8;
         annotations.push({
           id: uid(),
@@ -2033,7 +2288,7 @@ export function LiveAnnotatePage() {
         return;
       }
       if (tool === 'pixelEraser') {
-        saveUndo();
+        saveUndo('Pixel eraser');
         const mask: EraseMask = {
           id: uid(),
           type: 'erase',
@@ -2055,10 +2310,10 @@ export function LiveAnnotatePage() {
         return;
       }
       if (tool === 'pen' || tool === 'highlighter') {
-        saveUndo();
+        saveUndo(tool === 'pen' ? 'Pen stroke' : 'Highlighter stroke');
         current = pushPath(point);
       } else if (isShapeTool(tool)) {
-        saveUndo();
+        saveUndo(shapeToolLabel(tool));
         current = pushShape(point, tool);
       } else {
         return;
@@ -2098,7 +2353,6 @@ export function LiveAnnotatePage() {
         return;
       }
       if (!drawing && !erasing) return;
-      const state = liveRef.current;
       if (tool === 'laser') {
         const stroke = laser[laser.length - 1];
         if (stroke) {
@@ -2150,12 +2404,16 @@ export function LiveAnnotatePage() {
         selectionOriginalBounds = null;
         if (selectedId) setSelection(selectedId);
       }
+      strokeActiveRef.current = false;
       drawing = false;
       erasing = false;
       current = null;
       eraseBefore = null;
       erasePushed = false;
-      if (docDirty) notifyDocument();
+      if (docDirty) {
+        notifyDocument();
+        bump();
+      }
     };
 
     const onPointerUp = (event: PointerEvent) => {
@@ -2214,7 +2472,7 @@ export function LiveAnnotatePage() {
     const undo = () => {
       const previous = undoStack.pop();
       if (!previous) return;
-      redoStack.push(snapshotEntry(annotations));
+      redoStack.push(snapshotEntry(annotations, previous.label));
       trimHistory(redoStack);
       annotations = previous.annotations;
       clearSelection();
@@ -2227,7 +2485,7 @@ export function LiveAnnotatePage() {
     const redo = () => {
       const next = redoStack.pop();
       if (!next) return;
-      undoStack.push(snapshotEntry(annotations));
+      undoStack.push(snapshotEntry(annotations, next.label));
       trimHistory(undoStack);
       annotations = next.annotations;
       clearSelection();
@@ -2237,9 +2495,30 @@ export function LiveAnnotatePage() {
       wake();
     };
 
+    const undoTo = (index: number) => {
+      let guard = 0;
+      while (undoStack.length > index && guard < MAX_UNDO_STEPS + 2) {
+        undo();
+        guard += 1;
+      }
+    };
+
+    const redoTo = (index: number) => {
+      let guard = 0;
+      while (redoStack.length > index && guard < MAX_UNDO_STEPS + 2) {
+        redo();
+        guard += 1;
+      }
+    };
+
+    const history = (): HistorySnapshot => ({
+      undo: undoStack.map((entry, index) => ({ index, label: entry.label })).reverse(),
+      redo: redoStack.map((entry, index) => ({ index, label: entry.label })).reverse()
+    });
+
     const clear = () => {
       if (annotations.length === 0) return;
-      saveUndo();
+      saveUndo('Clear all');
       annotations = [];
       laser = [];
       rings = [];
@@ -2310,6 +2589,10 @@ export function LiveAnnotatePage() {
       load,
       canUndo: () => undoStack.length > 0,
       canRedo: () => redoStack.length > 0,
+      count: () => annotations.length,
+      history,
+      undoTo,
+      redoTo,
       addText,
       addNote,
       updateAnnotation,
@@ -2335,6 +2618,8 @@ export function LiveAnnotatePage() {
 
     const onMouseMove = (event: MouseEvent) => {
       lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      pointerInWindowRef.current = true;
+      if (liveRef.current.showPointerRing && !recordingModeRef.current) wake();
       if (liveRef.current.tool !== 'pointer' && !lockedRef.current) return;
       const inside = pointerOverToolbar(event.clientX, event.clientY);
       if (inside !== hoverRef.current) {
@@ -2344,12 +2629,55 @@ export function LiveAnnotatePage() {
     };
 
     const onMouseLeave = () => {
+      pointerInWindowRef.current = false;
+      if (liveRef.current.showPointerRing && !recordingModeRef.current) wake();
       if ((liveRef.current.tool !== 'pointer' && !lockedRef.current) || !hoverRef.current) return;
       hoverRef.current = false;
       api.annotate.setToolbarHover(false);
     };
 
     const swallow = (event: Event) => event.preventDefault();
+
+    const focusToolbarControl = () => {
+      const root = shellRef.current;
+      if (!root) return;
+      const selector = closePromptRef.current
+        ? '.annotate-close-prompt button:not(:disabled)'
+        : collapsedRef.current
+          ? '.annotate-pill'
+          : '.annotate-popover button:not(:disabled), .annotate-popover input:not(:disabled), .annotate-popover select:not(:disabled), .annotate-toolbar button:not(:disabled):not(.annotate-drag-handle)';
+      const targetElement =
+        root.querySelector<HTMLElement>(selector) ??
+        root.querySelector<HTMLElement>('.annotate-toolbar button:not(:disabled), .annotate-pill');
+      targetElement?.focus();
+    };
+
+    const moveControlFocus = (event: KeyboardEvent, backwards: boolean) => {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement)) return;
+      const root = active.closest<HTMLElement>(
+        '.annotate-toolbar, .annotate-popover, .annotate-pill, .annotate-timer-widget, .annotate-selection-bar, .annotate-close-prompt'
+      );
+      if (!root) return;
+      const controls = [...root.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]'
+      )].filter((element) => element.offsetWidth > 0 || element.offsetHeight > 0);
+      if (controls.length === 0) return;
+      const currentIndex = Math.max(0, controls.indexOf(active));
+      let nextIndex = currentIndex;
+      if (event.key === 'Home') nextIndex = 0;
+      else if (event.key === 'End') nextIndex = controls.length - 1;
+      else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        nextIndex = (currentIndex + 1) % controls.length;
+      } else {
+        nextIndex = backwards
+          ? (currentIndex - 1 + controls.length) % controls.length
+          : (currentIndex + 1) % controls.length;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      controls[nextIndex]?.focus();
+    };
 
     const clearHold = () => {
       if (areaSelecting) {
@@ -2367,6 +2695,12 @@ export function LiveAnnotatePage() {
 
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      const key = event.key.toLowerCase();
+      if (event.key === 'F6') {
+        event.preventDefault();
+        focusToolbarControl();
+        return;
+      }
       if (
         target &&
         (target.tagName === 'TEXTAREA' ||
@@ -2376,12 +2710,53 @@ export function LiveAnnotatePage() {
       ) {
         return;
       }
-      const key = event.key.toLowerCase();
+      const activeElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const controlRoot = activeElement?.closest<HTMLElement>(
+        '.annotate-toolbar, .annotate-popover, .annotate-pill, .annotate-timer-widget, .annotate-selection-bar, .annotate-close-prompt'
+      );
+      if (
+        controlRoot &&
+        (event.key === 'ArrowRight' ||
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'Home' ||
+          event.key === 'End')
+      ) {
+        const backwards = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+        moveControlFocus(event, backwards);
+        return;
+      }
+      if (controlRoot && (event.key === 'Enter' || event.key === ' ')) {
+        // Native button activation; do not treat Space as a hold-to-switch key
+        // while the keyboard focus is on a toolbar or popover control.
+        return;
+      }
       if (closePromptRef.current) {
         if (event.key === 'Escape') {
           event.preventDefault();
           void api.annotate.closeDecision('cancel').catch(() => undefined);
         }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === 'h') {
+        event.preventDefault();
+        toggleHistoryPanel();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'f') {
+        event.preventDefault();
+        toggleSpotlightRef.current();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 't') {
+        event.preventDefault();
+        toggleTimerRef.current();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'a') {
+        event.preventDefault();
+        beginAreaSaveRef.current();
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'p') {
@@ -2453,7 +2828,12 @@ export function LiveAnnotatePage() {
           void api.annotate.closeDecision('cancel').catch(() => undefined);
           return;
         }
-        if (popoversRef.current.palette || popoversRef.current.emoji || popoversRef.current.options) {
+        if (
+          popoversRef.current.palette ||
+          popoversRef.current.emoji ||
+          popoversRef.current.options ||
+          popoversRef.current.history
+        ) {
           closePopoversRef.current();
           return;
         }
@@ -2466,9 +2846,14 @@ export function LiveAnnotatePage() {
         void api.annotate.stop();
         return;
       }
-      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) {
+      if (event.key === 'Delete' || event.key === 'Backspace') {
         event.preventDefault();
-        deleteSelected();
+        if (selectedId) {
+          deleteSelected();
+        } else {
+          clear();
+          setNotice({ text: 'Drawings cleared', kind: 'success' });
+        }
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -2532,6 +2917,7 @@ export function LiveAnnotatePage() {
     canvas.addEventListener('dblclick', onDblClick);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseleave', onMouseLeave);
+    document.addEventListener('mouseleave', onMouseLeave);
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('blur', clearHold);
@@ -2548,6 +2934,7 @@ export function LiveAnnotatePage() {
       canvas.removeEventListener('dblclick', onDblClick);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseleave', onMouseLeave);
+      document.removeEventListener('mouseleave', onMouseLeave);
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('blur', clearHold);
@@ -2558,7 +2945,7 @@ export function LiveAnnotatePage() {
       if (engineRef.current === engine) engineRef.current = null;
       engine.reset();
     };
-  }, [closePopovers]);
+  }, [closePopovers, toggleHistoryPanel]);
 
   const shortcut = settings
     ? formatAccelerator(settings.hotkeys.annotate.accelerator)
@@ -2632,14 +3019,48 @@ export function LiveAnnotatePage() {
     }),
     [historyVersion]
   );
+  const historyInfo = useMemo<HistorySnapshot>(
+    () => engineRef.current?.history() ?? { undo: [], redo: [] },
+    [historyVersion]
+  );
 
-  const isToolbarWindow = Boolean(init && toolbarDisplayId === init.display.id);
+  useEffect(() => {
+    if (!active || paused) return;
+    const seconds = live.autoClearSeconds;
+    if (seconds <= 0) return;
+    if ((engineRef.current?.count() ?? 0) === 0) return;
+    const timer = window.setTimeout(() => {
+      const engine = engineRef.current;
+      if (!engine || engine.count() === 0) return;
+      if (strokeActiveRef.current) return;
+      engine.clear();
+      setNotice({ text: `Drawings cleared after ${seconds}s`, kind: 'success' });
+    }, seconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [active, paused, live.autoClearSeconds, historyVersion]);
+
+  useEffect(() => {
+    engineRef.current?.renderNow();
+  }, [
+    live.showPointerRing,
+    live.dimOpacity,
+    live.clickEffect,
+    live.clickEffectTools,
+    live.reduceMotion
+  ]);
+
   const toolbarScale = settings?.annotate.toolbarScale ?? 1;
   const toolbarOpacity = settings?.annotate.toolbarOpacity ?? 0.93;
   const compactToolbar = settings?.annotate.compactToolbar ?? false;
   const hideCursor = settings?.annotate.showSystemCursor === false;
   const highContrastToolbar = settings?.annotate.highContrastToolbar === true;
   const autoHideSeconds = settings?.annotate.autoHideToolbarSeconds ?? 0;
+  const toolbarOnEveryMonitor =
+    settings?.annotate.toolbarOnEveryMonitor ?? live.toolbarOnEveryMonitor;
+  const isPrimaryToolbarWindow = Boolean(init && toolbarDisplayId === init.display.id);
+  const isToolbarWindow = Boolean(
+    init && (isPrimaryToolbarWindow || toolbarOnEveryMonitor)
+  );
   const toolbarDisplays = init?.displays ?? [];
   const nextToolbarDisplay = useMemo(() => {
     if (!init || toolbarDisplays.length < 2) return null;
@@ -2677,6 +3098,16 @@ export function LiveAnnotatePage() {
       setNotice({ text: errorMessage(reason), kind: 'error' });
     });
   };
+
+  const toggleTimerPanel = () => {
+    const opening = !timerOpen;
+    closePopovers();
+    touchToolbar();
+    if (opening) setCollapsed(false);
+    setTimerOpen(opening);
+  };
+
+  toggleTimerRef.current = toggleTimerPanel;
 
   const toggleTimerMode = (mode: TimerMode) => {
     setTimer((current) => ({
@@ -2754,6 +3185,8 @@ export function LiveAnnotatePage() {
       setNotice({ text: errorMessage(reason), kind: 'error' });
     }
   };
+
+  toggleSpotlightRef.current = () => void toggleSpotlight();
 
   const respondClose = (decision: LiveAnnotateCloseDecision) => {
     setClosePromptOpen(false);
@@ -2957,7 +3390,7 @@ export function LiveAnnotatePage() {
 
   useEffect(() => {
     const drop = dropRequest;
-    if (!drop || !init || !isToolbarWindow) return;
+    if (!drop || !init || drop.displayId !== init.display.id || !isToolbarWindow) return;
     if (collapsed !== drop.collapsed) {
       setCollapsed(drop.collapsed);
       return;
@@ -3131,10 +3564,13 @@ export function LiveAnnotatePage() {
     <div
       className={`live-annotate-root ${live.tool === 'pointer' || locked ? 'is-pointer' : ''} ${
         hideCursor ? 'is-cursor-hidden' : ''
-      } ${locked ? 'is-locked' : ''} ${areaMode ? 'is-area-mode' : ''}`}
+      } ${locked ? 'is-locked' : ''} ${areaMode ? 'is-area-mode' : ''} ${
+        recordingMode ? 'is-recording' : ''
+      }`}
       data-tool={effectiveTool}
       data-locked={locked}
       data-area-mode={areaMode}
+      data-recording={recordingMode}
       data-show-cursor={!hideCursor}
       style={
         {
@@ -3143,14 +3579,14 @@ export function LiveAnnotatePage() {
         } as CSSProperties
       }
     >
-      {spotlightStyle && spotlight ? (
+      {spotlightStyle && spotlight && !recordingMode ? (
         <div className="annotate-spotlight" aria-hidden="true">
           <div className="annotate-spotlight-hole" style={spotlightStyle} />
         </div>
       ) : null}
       <canvas ref={canvasRef} className="live-annotate-canvas" />
       <canvas ref={uiCanvasRef} className="live-annotate-ui-canvas" />
-      {areaSelection ? (
+      {areaSelection && !recordingMode ? (
         <div
           className="annotate-area-selection"
           style={{
@@ -3162,7 +3598,7 @@ export function LiveAnnotatePage() {
         />
       ) : null}
 
-      {active && init && isToolbarWindow ? (
+      {active && init && isToolbarWindow && !recordingMode ? (
         <div
           ref={shellRef}
           className={`annotate-toolbar-shell ${compactToolbar ? 'is-compact' : ''} ${
@@ -3222,7 +3658,7 @@ export function LiveAnnotatePage() {
               >
                 <GripVertical size={16} />
               </button>
-              {toolbarDisplays.length > 1 && nextToolbarDisplay ? (
+              {toolbarDisplays.length > 1 && nextToolbarDisplay && !toolbarOnEveryMonitor ? (
                 <button
                   type="button"
                   className="annotate-tool"
@@ -3287,8 +3723,17 @@ export function LiveAnnotatePage() {
               </button>
               <button
                 type="button"
+                className={`annotate-tool ${historyOpen ? 'is-active' : ''}`}
+                title="Undo history (Ctrl+H)"
+                aria-label="Undo history"
+                onClick={() => toggleHistoryPanel()}
+              >
+                <HistoryIcon size={18} />
+              </button>
+              <button
+                type="button"
                 className="annotate-tool"
-                title="Clear all drawings"
+                title="Clear all drawings (Delete when nothing is selected)"
                 aria-label="Clear all drawings"
                 onClick={() => engineRef.current?.clear()}
               >
@@ -3299,22 +3744,16 @@ export function LiveAnnotatePage() {
               <button
                 type="button"
                 className={`annotate-tool ${timerOpen || timerRunning ? 'is-active' : ''}`}
-                title="On-screen timer / countdown"
+                title="On-screen timer / countdown (Ctrl+Shift+T)"
                 aria-label="Timer and countdown"
-                onClick={() => {
-                  touchToolbar();
-                  setTimerOpen((open) => !open);
-                  setPaletteOpen(false);
-                  setEmojiOpen(false);
-                  setOptionsOpen(false);
-                }}
+                onClick={toggleTimerPanel}
               >
                 <Timer size={18} />
               </button>
               <button
                 type="button"
                 className={`annotate-tool ${spotlight ? 'is-active' : ''}`}
-                title="Spotlight around the active window"
+                title="Spotlight around the active window (Ctrl+Shift+F)"
                 aria-label="Toggle spotlight"
                 onClick={() => void toggleSpotlight()}
               >
@@ -3351,6 +3790,7 @@ export function LiveAnnotatePage() {
                   setPaletteOpen((open) => !open);
                   setEmojiOpen(false);
                   setOptionsOpen(false);
+                  setHistoryOpen(false);
                   setTimerOpen(false);
                 }}
               >
@@ -3417,6 +3857,7 @@ export function LiveAnnotatePage() {
                   setOptionsOpen((open) => !open);
                   setPaletteOpen(false);
                   setEmojiOpen(false);
+                  setHistoryOpen(false);
                   setTimerOpen(false);
                 }}
               >
@@ -3605,6 +4046,62 @@ export function LiveAnnotatePage() {
             </div>
           ) : null}
 
+          {!collapsed && historyOpen ? (
+            <div
+              className="annotate-popover annotate-history-popover"
+              {...toolbarHoverProps}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <div className="annotate-popover-head">
+                <strong>Undo history</strong>
+                <span>
+                  {historyInfo.undo.length} undo · {historyInfo.redo.length} redo
+                </span>
+              </div>
+              {historyInfo.undo.length === 0 && historyInfo.redo.length === 0 ? (
+                <div className="annotate-note">
+                  No history yet. Drawings and style edits appear here as undoable steps.
+                </div>
+              ) : null}
+              {historyInfo.undo.length > 0 ? (
+                <>
+                  <div className="annotate-history-label"><Undo2 size={12} /> Undo</div>
+                  <div className="annotate-history-list">
+                    {historyInfo.undo.map((item) => (
+                      <button
+                        key={`undo-${item.index}-${item.label}`}
+                        type="button"
+                        className="annotate-history-item"
+                        title={`Undo to before: ${item.label}`}
+                        onClick={() => engineRef.current?.undoTo(item.index)}
+                      >
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+              {historyInfo.redo.length > 0 ? (
+                <>
+                  <div className="annotate-history-label"><Redo2 size={12} /> Redo</div>
+                  <div className="annotate-history-list">
+                    {historyInfo.redo.map((item) => (
+                      <button
+                        key={`redo-${item.index}-${item.label}`}
+                        type="button"
+                        className="annotate-history-item"
+                        title={`Redo: ${item.label}`}
+                        onClick={() => engineRef.current?.redoTo(item.index)}
+                      >
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+
           {!collapsed && emojiOpen ? (
             <div className="annotate-popover annotate-emoji-popover" {...toolbarHoverProps} onPointerDown={(event) => event.stopPropagation()}>
               <div className="annotate-popover-head">
@@ -3649,9 +4146,9 @@ export function LiveAnnotatePage() {
             <div className="annotate-popover annotate-options-popover" {...toolbarHoverProps} onPointerDown={(event) => event.stopPropagation()}>
               <div className="annotate-popover-head">
                 <strong>Options</strong>
-                <span>This session</span>
+                <span>Saved defaults</span>
               </div>
-              {toolbarDisplays.length > 1 ? (
+              {toolbarDisplays.length > 1 && !toolbarOnEveryMonitor ? (
                 <>
                   <div className="annotate-popover-head">
                     <strong>Toolbar display</strong>
@@ -3677,10 +4174,14 @@ export function LiveAnnotatePage() {
                   </div>
                 </>
               ) : null}
-              <div className="annotate-note">
-                Drag the toolbar grip — or the collapsed Annotate pill — to any position,
-                including another display.
-              </div>
+              {toolbarOnEveryMonitor ? (
+                <div className="annotate-note">The toolbar is shown on every monitor.</div>
+              ) : (
+                <div className="annotate-note">
+                  Drag the toolbar grip — or the collapsed Annotate pill — to any position,
+                  including another display.
+                </div>
+              )}
               <div className="annotate-popover-head">
                 <strong>Presets</strong>
                 <span>Tool + style</span>
@@ -3704,7 +4205,27 @@ export function LiveAnnotatePage() {
                   checked={live.showClicks}
                   onChange={(event) => patchLive({ showClicks: event.target.checked })}
                 />
-                <span>Round highlight where you click</span>
+                <span>Click highlight where you click</span>
+              </label>
+              <div className="annotate-segmented annotate-click-effect">
+                {LIVE_ANNOTATE_CLICK_EFFECTS.map((effect) => (
+                  <button
+                    key={effect}
+                    type="button"
+                    className={live.clickEffect === effect ? 'is-active' : ''}
+                    onClick={() => patchLive({ clickEffect: effect })}
+                  >
+                    {effect === 'ring' ? 'Ring' : effect === 'ripple' ? 'Ripple' : 'Dot'}
+                  </button>
+                ))}
+              </div>
+              <label className="annotate-check">
+                <input
+                  type="checkbox"
+                  checked={live.showPointerRing}
+                  onChange={(event) => patchLive({ showPointerRing: event.target.checked })}
+                />
+                <span>Pointer ring around the cursor</span>
               </label>
               <label className="annotate-range">
                 <span>Dim screen</span>
@@ -3716,6 +4237,32 @@ export function LiveAnnotatePage() {
                   onChange={(event) => patchLive({ dimOpacity: Number(event.target.value) / 100 })}
                 />
                 <b>{Math.round(live.dimOpacity * 100)}%</b>
+              </label>
+              <div className="annotate-dim-presets" role="group" aria-label="Screen dim presets">
+                {LIVE_ANNOTATE_DIM_PRESETS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`annotate-small-button ${
+                      Math.abs(live.dimOpacity - value) < 0.005 ? 'is-active' : ''
+                    }`}
+                    onClick={() => patchLive({ dimOpacity: value })}
+                  >
+                    {Math.round(value * 100)}%
+                  </button>
+                ))}
+              </div>
+              <label className="annotate-range">
+                <span>Auto-clear</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={300}
+                  step={5}
+                  value={Math.min(300, live.autoClearSeconds)}
+                  onChange={(event) => patchLive({ autoClearSeconds: Number(event.target.value) })}
+                />
+                <b>{live.autoClearSeconds === 0 ? 'Off' : `${live.autoClearSeconds}s`}</b>
               </label>
               <label className="annotate-range">
                 <span>Lens size</span>
@@ -3739,6 +4286,45 @@ export function LiveAnnotatePage() {
                   onChange={(event) => patchLive({ magnifierZoom: Number(event.target.value) })}
                 />
                 <b>{live.magnifierZoom.toFixed(1)}×</b>
+              </label>
+              <div className="annotate-popover-head">
+                <strong>Toolbar & recording</strong>
+                <span>Saved</span>
+              </div>
+              <label className="annotate-check">
+                <input
+                  type="checkbox"
+                  checked={live.toolbarOnEveryMonitor}
+                  onChange={(event) =>
+                    patchLive({ toolbarOnEveryMonitor: event.target.checked })
+                  }
+                />
+                <span>Show the toolbar on every monitor</span>
+              </label>
+              <label className="annotate-check">
+                <input
+                  type="checkbox"
+                  checked={live.toolbarFollowMouse}
+                  disabled={live.toolbarOnEveryMonitor}
+                  onChange={(event) => patchLive({ toolbarFollowMouse: event.target.checked })}
+                />
+                <span>Toolbar follows the mouse between monitors</span>
+              </label>
+              <label className="annotate-check">
+                <input
+                  type="checkbox"
+                  checked={live.includeInRecording}
+                  onChange={(event) => patchLive({ includeInRecording: event.target.checked })}
+                />
+                <span>Include live drawings in screen recordings</span>
+              </label>
+              <label className="annotate-check">
+                <input
+                  type="checkbox"
+                  checked={live.reduceMotion}
+                  onChange={(event) => patchLive({ reduceMotion: event.target.checked })}
+                />
+                <span>Reduce click, laser and reaction animations</span>
               </label>
               <div className="annotate-note">
                 Hold <b>{holdLabel(holdKeys?.pointer)}</b> for the pointer,{' '}
@@ -3865,7 +4451,7 @@ export function LiveAnnotatePage() {
         </div>
       ) : null}
 
-      {timerVisible && active && isToolbarWindow ? (
+      {timerVisible && active && isPrimaryToolbarWindow && !recordingMode ? (
         <button
           type="button"
           className={`annotate-timer-widget ${timerFinished ? 'is-finished' : ''}`}
@@ -3883,14 +4469,14 @@ export function LiveAnnotatePage() {
         </button>
       ) : null}
 
-      {countdownVisible && active && isToolbarWindow ? (
+      {countdownVisible && active && isPrimaryToolbarWindow && !recordingMode ? (
         <div className={`annotate-countdown ${timerFinished ? 'is-finished' : ''}`} aria-live="polite">
           <div>{timerFinished ? 'Time’s up' : formatClock(timerRemainingMs)}</div>
           <span>{timerFinished ? 'Countdown complete' : 'Countdown to start'}</span>
         </div>
       ) : null}
 
-      {closePromptOpen && active && isToolbarWindow ? (
+      {closePromptOpen && active && isPrimaryToolbarWindow && !recordingMode ? (
         <div
           className="annotate-close-prompt"
           role="dialog"
@@ -3923,7 +4509,7 @@ export function LiveAnnotatePage() {
         </div>
       ) : null}
 
-      {selectionBox && live.tool === 'select' ? (
+      {selectionBox && live.tool === 'select' && !recordingMode ? (
         <div
           className="annotate-selection-bar"
           style={selectionBarStyle}
@@ -3952,7 +4538,7 @@ export function LiveAnnotatePage() {
         </div>
       ) : null}
 
-      {textDraft ? (
+      {textDraft && !recordingMode ? (
         <textarea
           className={`annotate-text-input ${noteTextarea ? 'is-note' : ''}`}
           style={{

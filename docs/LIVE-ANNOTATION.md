@@ -16,9 +16,43 @@ demoing. It behaves like the annotation bar in a meeting app:
 - Closing follows **Settings → Live annotation → When closing**: keep the
   drawings hidden for next time (default), clear them, or ask each time.
 
-The default shortcut is **Alt+Shift+A**. Change it, choose a default tool and set
-colors, styles, tool keys, toolbar position, click highlight, optional dim,
-magnifier size and snapshot destination in **Settings → Live annotation**.
+- The default shortcut is **Alt+Shift+A**. Change it, choose a default tool and set
+  colors, styles, tool keys, toolbar position, click highlight, optional dim,
+  magnifier size and snapshot destination in **Settings → Live annotation**.
+
+New in Phase 2:
+
+- **Pointer ring** — persistent contrast ring around the system pointer (`showPointerRing`).
+- **Click effect styles** — ring, ripple or dot; per-tool click highlight switches
+  in Settings (`clickEffect`, `clickEffectTools`) with the global `showClicks` switch.
+- **Dim presets** — 0%, 10%, 20%, 30% quick buttons beside the dim slider.
+- **Toolbar on every monitor** — `toolbarOnEveryMonitor` shows a toolbar on each
+  display; `toolbarFollowMouse` moves the primary toolbar to the display under the
+  pointer automatically.
+- **Undo history panel** — every change gets a label (Pen stroke, Step, Move drawing,
+  Clear all, ...). Open it from the History toolbar button or `Ctrl+H`; click any
+  step to undo/redo to that point.
+- **Remembered defaults** — last-used tool, colors, widths, fills, dim/click options,
+  recording and motion toggles are saved back into Settings automatically.
+- **Auto-clear** — `autoClearSeconds` clears temporary drawings after the configured
+  idle time via an undoable Clear-all step; 0 keeps drawings until you clear them.
+- **Recording integration** — `includeInRecording` keeps the live ink layer visible
+  during a screen recording (toolbar, selection bar and pointer UI hidden, input
+  click-through) so the drawings are captured in the recording. Normal captures still
+  hide the live layer and restore it after the capture overlay closes.
+- **Clipboard + Gallery snapshot** — the Save destination list adds **Copy to
+  clipboard** and **Copy to clipboard + Gallery** in addition to Gallery/folder/file.
+- **Keyboard-only control** — `F6` focuses the toolbar (or the open popover), arrows /
+  Home / End move focus, Enter/Space activate, and shortcuts cover history, spotlight,
+  timer, save-area, lock, pause, tools, stroke size and clearing:
+  - `Ctrl+H` history panel
+  - `Ctrl+Shift+F` spotlight
+  - `Ctrl+Shift+T` timer
+  - `Ctrl+Shift+A` save selected area
+  - `Delete` deletes the selected drawing, or clears all drawings when nothing is selected
+  - `F6` then arrows/Enter operate the toolbar and popovers without a mouse
+- **Reduced motion** — `reduceMotion` (and the OS `prefers-reduced-motion` preference)
+  uses static click effects, calmer laser strokes and stationary reactions.
 
 Each display gets its own transparent layer, anchored to that display's own DPI.
 That keeps pointer coordinates exact on mixed-scaling multi-monitor setups and

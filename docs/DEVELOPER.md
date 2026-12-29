@@ -57,3 +57,10 @@ The following excerpts are published on the portfolio's testimonial section. Ref
 The same profile is available at **Settings → Developer**, with links to hire, the
 portfolio, LinkedIn, GitHub, resume, selected services, and the reference excerpts.
 The Home footer also links to **Rajat Malik** and **Hire me**.
+
+## Sponsor
+
+A **Sponsor on GitHub** button links to <https://github.com/sponsors/malikrajat> from
+**Settings → About**, **Settings → Developer**, and the Home footer. The repository's
+`.github/FUNDING.yml` enables the GitHub Sponsor button in the repository header, and the
+README carries the matching sponsor badge.

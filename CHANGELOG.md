@@ -7,6 +7,129 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Camera bubble recording permission.** The recording owner can request camera video
+  while a session is starting/recording; previously only audio was allowed for the overlay
+  and camera video was denied. Permission decisions are isolated in a tested policy module.
+- **Stale settings across windows.** Every `SettingsStore` mutation now broadcasts
+  `settings:changed`, fixing Home's “Repeat last region” staying disabled after a capture
+  and preventing stale Settings windows from overwriting newer capture/recording fields.
+- **Settings save race.** Settings saves are serialized and version-checked so an older
+  in-flight response cannot overwrite edits made while it was pending.
+- **Full-screen actions during a region capture** now close the existing selector session
+  first instead of capturing the overlay and leaving a second session active.
+- **Update deltas** are streamed under the 1 GB ceiling, capped by the declared output size,
+  and written with the exclusive-create helper; reconstructing unbounded output is rejected.
+- **PNG saving** runs optimization in a worker thread with bounded `inflateSync`, avoiding
+  main-process freezes and decompression bombs.
+- **E2E failures** now set a nonzero exit code when renderer errors are captured.
+- **Multi-monitor fallback** matches display IDs/labels/sizes instead of silently using
+  `sources[0]` for every monitor; ambiguous matches now fail explicitly.
+- **macOS tray startup** detects `wasOpenedAtLogin` instead of relying on Windows-only
+  login-item arguments.
+- **IPC log privacy.** Failed IPC handlers log only redacted allowlisted metadata and byte
+  counts, never OCR text, settings values, URLs or image payloads.
+- **Local transcription cleanup.** Stale `snapleaf-whisper-*` temp directories are swept;
+  zero-byte recordings and unbounded recording metadata are rejected before library add.
+- **Recording editor export** tries WebAudio routing before element `captureStream` so
+  export audio does not play through speakers where WebAudio can read the media.
+- **`snapleaf://` byte ranges** handle suffix ranges (`bytes=-N`) correctly and avoid
+  reading capture bodies for HEAD requests.
+- **Accessibility:** primary button contrast now meets WCAG AA, modal dialogs trap/restore
+  focus and handle Escape, icon/search controls have accessible names, and destructive
+  confirmations use an accessible alert dialog instead of `window.confirm`.
+- **E2E regressions:** added assertions for repeat-last-region unlocking without restart,
+  camera-bubble fake-device permission (no warning), and accessible confirm cancel/Escape.
+- **Live update integration test:** local HTTP loopback manifest + checksum + full
+  download, and cached-installer delta reconstruction/launch path (spawn mocked), now
+  covered by `src/main/updates.integration.test.ts`; loopback HTTP assets are allowed for
+  same-origin dev feeds while packaged builds still require HTTPS.
+- **Capture overlay shadow:** selected-display inset glow/target ring now uses a neutral
+  shadow instead of a blue-tinted one. Packaged E2E starts from a clean profile.
+- **Multi-monitor interaction release:** once a region/window/full-screen selection is made
+  on one display (or chosen from the Screens menu), overlays on all other monitors are
+  hidden and made click-through so their live desktops are visible and usable; clearing or
+  redrawing the selection brings all overlays back. E2E asserts only one overlay stays
+  visible after selecting a region on a multi-monitor setup.
+- Dead code, unused imports/state and the last explicit `any` in the IPC wrapper were
+  removed; TypeScript now enforces `noUnusedLocals`/`noUnusedParameters`.
+
+### Changed
+
+- Renderer routes are lazy-loaded per window; prewarmed overlays no longer download the
+  editor, Settings, Gallery or live-annotation chunks. Renderer entry bundle dropped from
+  ~1.17 MB to ~627 kB with per-route chunks.
+- Duplicate reduced-motion CSS block removed; `capture-cursor.ps1` runs with `RemoteSigned`
+  consistent with the OCR helper.
+- CI now runs `security:fuzz`, `security:scan`, a full dependency audit and packaged fuse
+  verification on Linux/macOS; release workflow validates tags, uses read-only permissions,
+  and runs security preflight checks.
+- `@electron/fuses` is a direct devDependency; `THIRD-PARTY.md` reflects actual
+  dependencies (removed stale `qrcode`, added `uiohook-napi` and `@electron/fuses`).
+- Updated Electron 45.4.1 → 45.8.2, Vite 8.3.8 → 8.4.6, Vitest 5.1.1 → 5.1.2,
+  Playwright Core 1.65.1 → 1.66.1, lucide-react 1.78.0 → 1.96.0, @vitejs/plugin-react
+  6.3.0 → 6.4.0 and @types patches; re-verified build, visual, load and E2E suites.
+
+## [8.0.0] - 2026-12-26
+
+### Added
+
+- **Live annotation Phase 2 controls.** Pointer ring around the cursor, click
+  effect styles (ring/ripple/dot), per-tool click highlight switches, dim presets
+  (0/10/20/30%), toolbar on every monitor, automatic toolbar follow across displays,
+  a labeled clickable undo history panel (`Ctrl+H`), remembered last-used tool and
+  colors across sessions, auto-clear temporary drawings after a configurable idle
+  time, clipboard + Gallery snapshot destination, recording integration for the
+  live ink layer, full keyboard navigation (`F6`, arrows, `Enter`/`Space` and
+  shortcuts), and a reduced-motion mode for click/laser/reaction animations.
+- **Roadmap phase 3: editor, capture and platform workflow.** The full editor now
+  supports selecting, moving, resizing and deleting existing annotations; filled and
+  rounded shapes; dashed strokes; dim and spotlight overlays; pixelate/blur redaction
+  with adjustable strength; rectangle/ellipse/lasso crop with undoable crop history;
+  saved colour/width/font presets; and pasting (`Ctrl+V`) or drag-and-dropping images
+  as movable patches. Capture adds a 3/5/10-second delay picker (Home and tray), a
+  repeat-last-region action, and clipboard image import into the gallery. Linux now
+  writes an XDG autostart entry when launch-at-login is enabled, and Settings copy is
+  platform-aware on Windows, macOS and Linux.
+- **Phase 3 completion across capture, recording, gallery, platform and quality.**
+  Capture gains cross-monitor drag selection composited from frozen displays, a
+  Windows one-click window picker and window-under-cursor detection, real system
+  cursor capture for full-screen quick actions on Windows, and a freeze-frame overlay
+  transition. Recording gains camera bubble, cursor emphasis, click highlights,
+  post-recording trim, editable/local Whisper captions with explicit language and SRT
+  export, timeline highlight annotations, a first-class Gallery Recordings tab and
+  improved Linux PipeWire monitor-source detection. Gallery adds multi-select bulk
+  export/delete and storage cleanup. Platform work adds portable builds/data mode,
+  Windows signing + macOS notarization release workflow hooks, block-delta update
+  patches, an offline localization catalog with RTL/CJK font stacks and core-shell
+  translations. Quality adds opt-in local crash reports, 8K/long-gallery load tests,
+  a high-contrast theme, focus-visible/reduced-motion accessibility CSS and expanded
+  E2E recording-editor coverage.
+- **Sponsor links and in-app support.** Added `.github/FUNDING.yml`, shared
+  `SPONSOR_URL`, a Home footer sponsor button, Settings → About/Developer sponsor
+  buttons, and matching README/DEVELOPER sponsor documentation.
+- **Security and release verification tooling.** Added `npm run release:check`
+  (production audit + typecheck + tests + build), `release:manifest` (SHA-256 update
+  manifest generator), `security:scan` (native binary inventory + runtime audit),
+  `security:fuzz` (deterministic input fuzzing for data URLs, manifests, captions,
+  deltas and settings), `verify:packaged` (Electron fuse/resources verification),
+  `test:load` (8K capture + long gallery load smoke test), `update:delta` (block-delta
+  patch builder), explicit macOS hardened-runtime entitlements, and release workflow
+  preflight, signing/notarization and manifest jobs.
+- **Built-in PNG optimizer.** PNG saves now recompress with adaptive row filters and
+  maximum zlib compression, keeping the smaller valid PNG instead of relying only on
+  Chromium's re-encode. Covered by unit tests (`src/main/png-optimize.test.ts`).
+- **Post-7.2 hardening and cleanup.** Updated `node-screenshots` to 0.2.10; removed
+  dead 5.x upload/share CSS; refreshed `6-SERIES-VS-5.0.0`, `LIGHTSHOT-ANALYSIS`,
+  `RECORDING`, `PRIVACY`, `FEATURE-PARITY`, `ROADMAP`, `ARCHITECTURE`, `TEST-REPORT`,
+  `UPDATE-FEED`, `SECURITY-AUDIT` and README documentation; added `docs/RELEASE.md`
+  and verification checks for sponsor buttons and release artifacts.
+- **Major version 8.** Promoted the accumulated Phase 2/3 and security/release work
+  to Snapleaf 8.0.0, including optional local Whisper captions, recordings library,
+  portable mode, delta updates, localization foundations and the complete audit
+  checklist.
+
 ## [7.2.0] - 2026-12-20
 
 ### Fixed
@@ -21,7 +144,7 @@ and Snapleaf follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [7.1.0] - 2026-12-20
 
-### Fixed
+### Added
 
 - Region capture with a multi-monitor aware selector, per-display DPI handling, and
   last-region memory.
