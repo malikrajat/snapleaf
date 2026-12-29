@@ -190,7 +190,11 @@ WebM fallback) video first and converts it on demand:
 
 ## Live overlay and annotation capture
 
-The capture overlay window is created transparent. While recording:
+The capture overlay window is created transparent. While recording (and when
+**Settings → Live annotation → Include live drawings in screen recordings** is on
+for an active live-annotation layer, its ink layer is shown click-through above the
+overlay with its toolbar/UI hidden so only the drawings are captured; normal captures
+hide it and restore it when the overlay closes):
 
 - The screenshot image and dim are still painted outside the selection.
 - Inside the selection, the canvas is cleared so the real desktop shows through
@@ -246,28 +250,29 @@ this is the known limitation of using one real overlay window.
 
 ## Verification
 
-- Unit tests cover recording settings normalization, MIME preference/fallback,
-  container mapping, output sizing, bitrate bounds, GIF sizing/sampling and
-  vertical-scroll overlap detection.
-- Pause/resume: record for a few seconds, pause, wait, resume, stop, and confirm
-  the saved duration excludes the paused period while audio and video resume
-  together. With audio set to No audio, resume continues video only.
-- Mute: record speech, mute for several seconds, unmute, then inspect the file
-  and confirm the muted section is silent but the audio track remains.
-- Electron smoke: existing capture overlay → drag selection → action bar has
-  Record/Audio → Record starts with the dock in the same overlay → live
-  annotation → Stop → ready dock → Download writes a playable MP4.
-- Extracted MP4 frames confirm the transparent selection hole records the live
-  desktop (not a black box), that a live red annotation line is present in the
-  encoded video, and that the animated dashed boundary visible during recording
-  is outside the crop and absent from the encoded frames.
-- Pixelate is exercised while recording: the icon stays enabled, the live frame
-  is sampled, and a pixelated patch is visible in the saved MP4.
-- Window list during/after recording contains only the normal capture overlay,
-  home and laser windows; no recorder or preview windows.
-- Settings → Capture renders the recording cards; the audio menu enumerates
-  devices lazily and shows the OS system-audio note.
+Automated coverage:
 
-Recommended manual checks: macOS permission relaunch, Linux Wayland portal and
-monitor-source audio, full-screen recording controls visibility, and long
-session disk throughput.
+- Unit tests (`npm test`) cover recording settings normalization (including camera/cursor/click
+  effects and caption language), caption language defaults, SRT parsing/formatting, MIME
+  preference/fallback, container mapping, output sizing, bitrate bounds, and GIF sizing/sampling.
+- Electron E2E (`npm run test:e2e`) drives the real capture overlay with a fake media device:
+  Record → Pause → Resume → Mute/Unmute → Stop → ready dock → Download MP4 through a stubbed
+  native save dialog with the overlay as dialog parent. It also opens the Recording Editor,
+  verifies the trim/language controls, adds a caption cue, exports an edited copy into the
+  recordings library, and closes/discards the ready session.
+- Visual regression covers the live recording dock and ready dock fixtures; the load test seeds
+  recordings in the Gallery library and verifies the Recordings tab/list.
+
+Manual checks (still recommended because they depend on hardware, OS permissions or long runs):
+
+- Pause/resume: record with microphone + system audio, pause for several seconds, resume, and
+  listen to confirm no stale buffered audio and that duration excludes the paused period.
+- Mute: record speech, mute for several seconds, unmute, then confirm the muted section is
+  silent while the audio track remains.
+- Inspect an MP4 from a live region recording to confirm the transparent selection hole records
+  the live desktop (not a black box), live annotation ink appears, and the animated dashed
+  boundary outside the crop is absent.
+- Exercise camera bubble, cursor emphasis and click highlights visually in a short recording
+  (webcam permission and global input hook).
+- Platform checks: macOS permission relaunch, Linux Wayland portal and PipeWire monitor-source
+  audio, full-screen recording controls visibility, and long-session disk throughput.

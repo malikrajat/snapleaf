@@ -1,6 +1,6 @@
 {
   "name": "snapleaf",
-  "version": "7.2.0",
+  "version": "8.0.0",
   "description": "Fast, local-first screenshot and screen recording with annotation.",
   "main": "./out/main/index.js",
   "author": {
@@ -23,6 +23,8 @@
     "icon": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icon.ps1",
     "dist": "npm run dist:win",
     "dist:win": "npm run build && electron-builder --win nsis --publish never",
+    "dist:portable": "npm run build && electron-builder --win portable --publish never",
+    "build:test": "npm run build && electron-builder --win --dir --publish never --config.electronFuses.enableNodeCliInspectArguments=true",
     "build:exe": "npm run build && electron-builder --win nsis --publish never",
     "dist:mac": "npm run build && electron-builder --mac dmg --universal --publish never",
     "dist:linux": "npm run build && electron-builder --linux AppImage --x64 --publish never",
@@ -31,28 +33,38 @@
     "dist:linux:all": "npm run build && electron-builder --linux AppImage rpm deb --x64 --publish never",
     "dist:linux:arm64": "npm run build && electron-builder --linux AppImage --arm64 --publish never",
     "test:e2e": "node scripts/e2e.mjs",
-    "test:e2e:packaged": "node scripts/e2e-packaged.mjs"
+    "test:e2e:packaged": "node scripts/e2e-packaged.mjs",
+    "test:visual": "node scripts/visual-regression.mjs",
+    "test:visual:update": "node scripts/visual-regression.mjs --update",
+    "test:load": "node scripts/load-test.mjs",
+    "update:delta": "node scripts/make-delta.mjs",
+    "release:check": "npm audit --audit-level=high && npm run typecheck && npm test && npm run build",
+    "release:manifest": "node scripts/make-manifest.mjs",
+    "security:scan": "node scripts/scan-native.mjs",
+    "security:fuzz": "vitest run src/main/security-fuzz.test.ts",
+    "verify:packaged": "node scripts/verify-packaged.mjs"
   },
   "dependencies": {
     "gifenc": "^1.0.3",
-    "lucide-react": "^1.78.0",
-    "node-screenshots": "0.2.8",
+    "lucide-react": "^1.96.0",
+    "node-screenshots": "0.2.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "uiohook-napi": "1.5.5"
   },
   "devDependencies": {
-    "@types/node": "^24.10.0",
-    "@types/react": "^19.2.0",
+    "@electron/fuses": "^1.8.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.0",
-    "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^45.4.1",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
-    "playwright-core": "^1.65.1",
+    "playwright-core": "^1.66.1",
     "typescript": "^5.9.3",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.1"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
   },
   "build": {
     "appId": "tools.snapleaf.app",
@@ -85,6 +97,11 @@
       "target": "dmg",
       "icon": "resources/icon.png",
       "category": "public.app-category.graphics-design",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "notarize": true,
+      "entitlements": "resources/entitlements.mac.plist",
+      "entitlementsInherit": "resources/entitlements.mac.plist",
       "mergeASARs": true,
       "x64ArchFiles": "**/uiohook-napi/prebuilds/**/*.node",
       "artifactName": "Snapleaf-${version}-${arch}.${ext}",
@@ -117,6 +134,9 @@
       "icon": "resources/icon.ico",
       "artifactName": "Snapleaf-${version}-Setup.${ext}"
     },
+    "portable": {
+      "artifactName": "Snapleaf-${version}-portable.${ext}"
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
@@ -143,6 +163,10 @@
       {
         "from": "resources/ocr-windows.ps1",
         "to": "ocr-windows.ps1"
+      },
+      {
+        "from": "resources/capture-cursor.ps1",
+        "to": "capture-cursor.ps1"
       }
     ]
   },

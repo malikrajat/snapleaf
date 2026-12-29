@@ -75,6 +75,29 @@ async function canvasCursor(page) {
   return page.locator('canvas.capture-canvas').evaluate((canvas) => getComputedStyle(canvas).cursor);
 }
 
+async function countVisibleWindows(app, hashFragment) {
+  return app.evaluate(({ BrowserWindow }, fragment) => {
+    return BrowserWindow.getAllWindows().filter((win) => {
+      if (win.isDestroyed() || !win.isVisible()) return false;
+      try {
+        const url = new URL(win.webContents.getURL());
+        return url.hash.split('?')[0] === fragment;
+      } catch {
+        return false;
+      }
+    }).length;
+  }, hashFragment);
+}
+
+async function waitForCondition(check, timeout = 15000, label = 'condition') {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    if (await check()) return;
+    await delay(120);
+  }
+  throw new Error(`Timed out waiting for ${label}`);
+}
+
 async function dragMouse(page, from, to, steps = 8) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -108,7 +131,11 @@ const childEnv = { ...process.env, SNAPLEAF_E2E: '1' };
 delete childEnv.ELECTRON_RUN_AS_NODE;
 
 const app = await electron.launch({
-  args: ['.', `--user-data-dir=${userDataDir}`],
+  args: [
+    '.',
+    `--user-data-dir=${userDataDir}`,
+    '--use-fake-device-for-media-stream'
+  ],
   cwd: root,
   env: childEnv
 });
@@ -129,10 +156,15 @@ try {
   // Upgrade path: the previous version is in update-state, so the What's New
   // card must appear once with the current changelog.
   await home.waitForSelector('.whats-new-dialog', { timeout: 15000 });
-  console.log('WHATS_NEW', await home.locator('#whats-new-title').textContent());
+  const whatsNewTitle = await home.locator('#whats-new-title').textContent();
+  console.log('WHATS_NEW', whatsNewTitle);
   const whatsNewNotes = await home.locator('.whats-new-body').textContent();
-  if (!whatsNewNotes || !whatsNewNotes.includes('In-app updates')) {
-    throw new Error(`What's New notes did not include the current release: ${whatsNewNotes?.slice(0, 200)}`);
+  const packageVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
+  if (!whatsNewTitle?.includes(packageVersion)) {
+    throw new Error(`What's New title did not name ${packageVersion}: ${whatsNewTitle}`);
+  }
+  if (!whatsNewNotes || whatsNewNotes.trim().length < 20) {
+    throw new Error(`What's New notes were empty: ${whatsNewNotes?.slice(0, 200)}`);
   }
   await home.screenshot({ path: path.join(out, 'e2e-whats-new.png') });
   await home.getByRole('button', { name: 'Done', exact: true }).click();
@@ -144,7 +176,6 @@ try {
     await window.snapleaf.settings.update({
       ...settings,
       capture: { ...settings.capture, lastRegion: null },
-      upload: { ...settings.upload, localServer: true },
       hotkeys: {
         ...settings.hotkeys,
         capture: { enabled: true, accelerator: 'PrintScreen' }
@@ -153,6 +184,9 @@ try {
   });
   await delay(300);
   await home.screenshot({ path: path.join(out, 'e2e-home.png') });
+  const homeSponsorButtons = await home.locator('.home-footer .sponsor-button').count();
+  console.log('HOME_SPONSOR', homeSponsorButtons);
+  if (homeSponsorButtons < 1) throw new Error('Home footer sponsor button is missing');
 
   // Shortcut sheet: `?` opens it, Escape closes it, and it must not let the
   // keypress leak into the page.
@@ -187,6 +221,24 @@ try {
   await delay(500);
   await overlay.screenshot({ path: path.join(out, 'e2e-overlay-selection.png') });
   console.log('INLINE_RAIL', await overlay.locator('.inline-rail').isVisible());
+  const overlayIsolation = await app.evaluate(({ BrowserWindow }) => {
+    const overlays = BrowserWindow.getAllWindows().filter(
+      (win) => !win.isDestroyed() && win.webContents.getURL().includes('#/overlay')
+    );
+    return {
+      total: overlays.length,
+      visible: overlays.filter((win) => win.isVisible()).length,
+      visibleUrls: overlays
+        .filter((win) => win.isVisible())
+        .map((win) => win.webContents.getURL())
+    };
+  });
+  console.log('OVERLAY_ISOLATION', JSON.stringify(overlayIsolation));
+  if (overlayIsolation.total > 1 && overlayIsolation.visible !== 1) {
+    throw new Error(
+      `Other monitors were not released after selecting a region: ${JSON.stringify(overlayIsolation)}`
+    );
+  }
 
   // The shape switcher must stay visible after the first rectangle and reshape
   // the existing box in place. Freehand needs a drag, so it waits for one and
@@ -440,6 +492,61 @@ try {
   console.log('UNDO_ERASE_STATUS', restoredText);
   if (restoredText !== beforeTextErase) throw new Error(`Undo did not restore the erased annotation: ${erasedText} -> ${restoredText}`);
 
+  // Phase 3 editor checks: spotlight overlay, select/delete/undo, and blur redaction.
+  const beforeSpot = await markupCount(editor);
+  await editor.getByRole('button', { name: /^Spotlight$/ }).click();
+  await delay(200);
+  const spotBox = await canvas.boundingBox();
+  if (!spotBox) throw new Error('Canvas lost its bounding box');
+  await editor.mouse.move(spotBox.x + spotBox.width * 0.08, spotBox.y + spotBox.height * 0.08);
+  await editor.mouse.down();
+  await editor.mouse.move(spotBox.x + spotBox.width * 0.2, spotBox.y + spotBox.height * 0.2, { steps: 5 });
+  await editor.mouse.up();
+  await delay(300);
+  const afterSpot = await markupCount(editor);
+  console.log('EDITOR_SPOTLIGHT', beforeSpot, afterSpot);
+  if (afterSpot !== beforeSpot + 1) throw new Error(`Spotlight did not add one overlay: ${beforeSpot} -> ${afterSpot}`);
+  await editor.getByRole('button', { name: /Undo/ }).first().click();
+  await delay(250);
+
+  await editor.getByRole('button', { name: /^Select$/ }).click();
+  await delay(150);
+  const beforeSelectDelete = await markupCount(editor);
+  await editor.mouse.click(stepBox.x + stepBox.width * 0.78, stepBox.y + stepBox.height * 0.2);
+  await delay(250);
+  const selectStatus = await editor.locator('.editor-status').textContent();
+  console.log('EDITOR_SELECT_STATUS', selectStatus);
+  if (!selectStatus?.toLowerCase().includes('markup selected')) {
+    throw new Error(`Select tool did not select an existing annotation: ${selectStatus}`);
+  }
+  await editor.keyboard.press('Delete');
+  await delay(250);
+  const afterSelectDelete = await markupCount(editor);
+  console.log('EDITOR_SELECT_DELETE', beforeSelectDelete, afterSelectDelete);
+  if (afterSelectDelete !== beforeSelectDelete - 1) {
+    throw new Error(`Selected annotation was not deleted: ${beforeSelectDelete} -> ${afterSelectDelete}`);
+  }
+  await editor.getByRole('button', { name: /Undo/ }).first().click();
+  await delay(250);
+
+  await editor.getByRole('button', { name: /Pixelate/ }).click();
+  await delay(150);
+  await editor.getByRole('button', { name: 'Blur', exact: true }).click();
+  await delay(100);
+  const beforeBlur = await markupCount(editor);
+  const blurBox = await canvas.boundingBox();
+  if (!blurBox) throw new Error('Canvas lost its bounding box');
+  await editor.mouse.move(blurBox.x + blurBox.width * 0.07, blurBox.y + blurBox.height * 0.75);
+  await editor.mouse.down();
+  await editor.mouse.move(blurBox.x + blurBox.width * 0.17, blurBox.y + blurBox.height * 0.88, { steps: 5 });
+  await editor.mouse.up();
+  await delay(600);
+  const afterBlur = await markupCount(editor);
+  console.log('EDITOR_BLUR', beforeBlur, afterBlur);
+  if (afterBlur !== beforeBlur + 1) throw new Error(`Blur redaction did not add one patch: ${beforeBlur} -> ${afterBlur}`);
+  await editor.getByRole('button', { name: /Undo/ }).first().click();
+  await delay(250);
+
   const undo = editor.getByRole('button', { name: /Undo/ }).first();
   await undo.click();
   await delay(250);
@@ -463,62 +570,54 @@ try {
   );
   console.log('CLIPBOARD_TYPES', JSON.stringify(clipboardTypes));
 
-  await editor.getByRole('button', { name: /^Share$/ }).click();
-  const upload = await waitForWindow(app, 'upload');
-  watch(upload, 'upload');
-  await upload.waitForSelector('.upload-preview-card img', { timeout: 15000 });
-  await delay(1200);
-  console.log(
-    'UPLOAD_LAYOUT',
-    JSON.stringify(
-      await upload.evaluate(() => {
-        const rect = (selector) => {
-          const element = document.querySelector(selector);
-          if (!element) return null;
-          const box = element.getBoundingClientRect();
-          return { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height) };
-        };
-        const main = document.querySelector('.upload-main');
-        return {
-          innerWidth,
-          innerHeight,
-          columns: main ? getComputedStyle(main).gridTemplateColumns : null,
-          main: rect('.upload-main'),
-          preview: rect('.upload-preview-card'),
-          details: rect('.upload-details'),
-          qr: rect('.qr-card')
-        };
-      })
-    )
-  );
-  await upload.screenshot({ path: path.join(out, 'e2e-upload.png') });
-
-  const pageUrl = await upload.locator('.link-row code').first().textContent();
-  const server = await upload.evaluate(async () => window.snapleaf.upload.serverInfo());
-  const api = await fetch(`${server.localUrl}/api/images`).then((response) => response.json());
-  const pageHtml = await fetch(pageUrl).then((response) => response.text());
-  const galleryHtml = await fetch(server.localUrl).then((response) => response.text());
-  console.log('SHARE_URL', pageUrl);
-  console.log('UPLOAD_API', JSON.stringify(api));
-  console.log('SHARE_PAGE', pageHtml.includes('og:image') && pageHtml.includes('Shared with Snapleaf'));
-  console.log('GALLERY_PAGE', galleryHtml.includes('Snapleaf gallery'));
-  await upload.getByRole('button', { name: /Copy link/ }).click();
-  await delay(400);
-  const clipText = await app.evaluate(({ clipboard }) => clipboard.readText());
-  console.log('CLIPBOARD_TEXT', clipText);
-
-  await upload.close();
-  await delay(300);
   await editor.close();
   await delay(500);
 
-  const homeAgain = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    const homeWindow = BrowserWindow.getAllWindows().find((win) =>
+      win.webContents.getURL().includes('#/home')
+    );
+    if (homeWindow) {
+      homeWindow.show();
+      homeWindow.focus();
+    }
+  });
+  const homeAgain = app.windows().find((page) => page.url().includes('#/home'));
+  if (!homeAgain) throw new Error('Home window disappeared after closing the editor');
+  // The capture wrote capture.lastRegion in the main process. Home must have
+  // received the settings broadcast and unlocked "Repeat last region" without
+  // needing a restart or reopening Home.
+  const repeatRegionState = await homeAgain.evaluate(async () => {
+    const current = await window.snapleaf.settings.get();
+    const button = [...document.querySelectorAll('button.quick-card')].find((item) =>
+      (item.textContent ?? '').includes('Repeat last region')
+    );
+    return {
+      lastRegion: current.capture.lastRegion,
+      disabled: button instanceof HTMLButtonElement ? button.disabled : null
+    };
+  });
+  console.log('REPEAT_REGION_READY', JSON.stringify(repeatRegionState));
+  if (!repeatRegionState.lastRegion || repeatRegionState.disabled !== false) {
+    throw new Error(
+      `Repeat last region was not unlocked after capture: ${JSON.stringify(repeatRegionState)}`
+    );
+  }
   await homeAgain.click('button:has-text("Gallery")');
   const gallery = await waitForWindow(app, 'gallery');
   watch(gallery, 'gallery');
   await gallery.waitForLoadState('domcontentloaded');
   await delay(800);
   await gallery.screenshot({ path: path.join(out, 'e2e-gallery.png') });
+  // Destructive actions use an accessible alertdialog with Escape-to-cancel
+  // instead of window.confirm; verify the cancel path without deleting.
+  const deleteCaptureButton = gallery.getByRole('button', { name: /^Delete / }).first();
+  await deleteCaptureButton.click();
+  await gallery.waitForSelector('.confirm-dialog[role="alertdialog"]', { timeout: 5000 });
+  const confirmDialogTitle = await gallery.locator('.confirm-dialog h2').textContent();
+  await gallery.keyboard.press('Escape');
+  await gallery.waitForSelector('.confirm-dialog', { state: 'detached', timeout: 5000 });
+  console.log('CONFIRM_DIALOG', JSON.stringify({ title: confirmDialogTitle, canceledWithEscape: true }));
   await gallery.close();
   await delay(300);
 
@@ -532,6 +631,34 @@ try {
   await delay(1100);
   const theme = await settings.evaluate(async () => (await window.snapleaf.settings.get()).general.theme);
   console.log('THEME_PERSISTED', theme);
+  await settings.getByRole('button', { name: /Live annotation/ }).click();
+  await delay(400);
+  const liveSettingsUi = await settings.evaluate(() => {
+    const text = document.body.textContent ?? '';
+    return {
+      clickTools: document.querySelectorAll('.click-tool-item').length,
+      hasPointerRing: text.includes('Pointer ring around the cursor'),
+      hasClickEffect: text.includes('Click effect style'),
+      hasRecordingToggle: text.includes('Include live drawings in screen recordings'),
+      hasReduceMotion: text.includes('Reduce click, laser and reaction animations'),
+      hasEveryMonitor: text.includes('Show the toolbar on every monitor'),
+      hasClipboardGallery: [...document.querySelectorAll('option')].some(
+        (option) => option.value === 'clipboard-gallery'
+      )
+    };
+  });
+  console.log('LIVE_SETTINGS_UI', JSON.stringify(liveSettingsUi));
+  if (liveSettingsUi.clickTools < 10) throw new Error('Settings did not render the per-tool click highlight grid');
+  if (
+    !liveSettingsUi.hasPointerRing ||
+    !liveSettingsUi.hasClickEffect ||
+    !liveSettingsUi.hasRecordingToggle ||
+    !liveSettingsUi.hasReduceMotion ||
+    !liveSettingsUi.hasEveryMonitor ||
+    !liveSettingsUi.hasClipboardGallery
+  ) {
+    throw new Error('Settings is missing Phase 2 live-annotation controls');
+  }
   await settings.getByRole('button', { name: /Shortcuts/ }).click();
   await delay(500);
   await settings.evaluate(async () => {
@@ -578,14 +705,16 @@ try {
   await settings.screenshot({ path: path.join(out, 'e2e-settings-shortcuts.png') });
   await settings.getByRole('button', { name: /^Developer$/ }).click();
   await delay(500);
-  console.log(
-    'DEVELOPER_SECTION',
-    JSON.stringify({
-      name: await settings.locator('.developer-profile h2').textContent(),
-      references: await settings.locator('.reference-card').count(),
-      services: await settings.locator('.developer-service').count()
-    })
-  );
+  const developerSection = {
+    name: await settings.locator('.developer-profile h2').textContent(),
+    references: await settings.locator('.reference-card').count(),
+    services: await settings.locator('.developer-service').count(),
+    sponsors: await settings.locator('.sponsor-button').count()
+  };
+  console.log('DEVELOPER_SECTION', JSON.stringify(developerSection));
+  if (developerSection.sponsors < 1) {
+    throw new Error('Settings → Developer sponsor button is missing');
+  }
   await settings.screenshot({ path: path.join(out, 'e2e-settings-developer.png') });
   await settings.getByRole('button', { name: /^Advanced$/ }).click();
   await delay(500);
@@ -618,34 +747,608 @@ try {
   const afterDimensions = await cropEditor.locator('.editor-title span').first().textContent();
   console.log('CROP_DIMENSIONS', JSON.stringify({ before: beforeDimensions, after: afterDimensions }));
   await cropEditor.screenshot({ path: path.join(out, 'e2e-crop.png') });
+  await cropEditor.getByRole('button', { name: /Undo/ }).first().click();
+  await delay(600);
+  const restoredCropDimensions = await cropEditor.locator('.editor-title span').first().textContent();
+  console.log('CROP_UNDO', restoredCropDimensions);
+  if (restoredCropDimensions !== beforeDimensions) {
+    throw new Error(`Undo did not restore the crop: ${beforeDimensions} -> ${afterDimensions} -> ${restoredCropDimensions}`);
+  }
+  await cropEditor.getByRole('button', { name: /Redo/ }).first().click();
+  await delay(600);
+  const redoneCropDimensions = await cropEditor.locator('.editor-title span').first().textContent();
+  if (redoneCropDimensions !== afterDimensions) {
+    throw new Error(`Redo did not reapply the crop: ${afterDimensions} -> ${redoneCropDimensions}`);
+  }
   await cropEditor.close();
   await delay(300);
 
+  // OCR, full-page capture and regional recording live inside the same overlay.
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      capture: { ...settings.capture, lastRegion: null },
+      recording: {
+        ...settings.recording,
+        format: 'mp4',
+        quality: '720p',
+        fps: 30,
+        audioSource: 'microphone',
+        cameraBubble: true
+      }
+    });
+  });
   await homeAgain.click('button:has-text("Capture a region")');
-  const overlay2 = await waitForWindow(app, 'overlay');
-  watch(overlay2, 'inline-share-overlay');
-  await overlay2.waitForSelector('canvas.capture-canvas', { timeout: 15000 });
+  const featureOverlay = await waitForWindow(app, 'overlay');
+  watch(featureOverlay, 'features-overlay');
+  await featureOverlay.waitForSelector('canvas.capture-canvas', { timeout: 15000 });
   await delay(600);
-  await overlay2.mouse.move(350, 380);
-  await overlay2.mouse.down();
-  await overlay2.mouse.move(950, 690, { steps: 10 });
-  await overlay2.mouse.up();
-  await delay(400);
-  await overlay2.getByRole('button', { name: 'Arrow', exact: true }).click();
-  await delay(200);
-  await overlay2.mouse.move(460, 460);
-  await overlay2.mouse.down();
-  await overlay2.mouse.move(700, 520, { steps: 8 });
-  await overlay2.mouse.up();
+  await featureOverlay.mouse.move(350, 380);
+  await featureOverlay.mouse.down();
+  await featureOverlay.mouse.move(950, 690, { steps: 10 });
+  await featureOverlay.mouse.up();
+  await delay(500);
+  console.log('FEATURE_ACTIONBAR', await featureOverlay.locator('.inline-actionbar').isVisible());
+
+  // Offline OCR reads the original crop. Hosts without an OCR engine still
+  // resolve to the error state, so either ready text or a visible error passes.
+  await featureOverlay.getByRole('button', { name: 'Extract text', exact: true }).click();
+  await featureOverlay.waitForSelector('.ocr-dock', { timeout: 10000 });
+  await featureOverlay.waitForFunction(
+    () => {
+      const dock = document.querySelector('.ocr-dock');
+      if (!dock) return false;
+      return Boolean(dock.querySelector('textarea.ocr-text')) || dock.classList.contains('is-error');
+    },
+    null,
+    { timeout: 45000 }
+  );
+  const ocrState = await featureOverlay.evaluate(() => {
+    const dock = document.querySelector('.ocr-dock');
+    const textarea = dock?.querySelector('textarea.ocr-text');
+    return {
+      state: textarea ? 'ready' : dock?.classList.contains('is-error') ? 'error' : 'loading',
+      textLength: textarea instanceof HTMLTextAreaElement ? textarea.value.length : 0,
+      language: document.querySelector('.ocr-language select')?.value ?? ''
+    };
+  });
+  console.log('OCR_STATE', JSON.stringify(ocrState));
+  await featureOverlay.screenshot({ path: path.join(out, 'e2e-ocr.png') });
+  await featureOverlay.getByTitle('Close text extraction').click();
+  await featureOverlay.waitForSelector('.ocr-dock', { state: 'detached', timeout: 5000 });
+  await delay(250);
+
+  // Full-page capture entry and cancel from the inline action bar.
+  await featureOverlay.getByRole('button', { name: 'Full-page capture', exact: true }).click();
+  await featureOverlay.waitForSelector('.scroll-dock', { timeout: 10000 });
+  const fullPageState = await featureOverlay.evaluate(() => ({
+    text: document.querySelector('.scroll-dock')?.textContent ?? '',
+    finishDisabled: document.querySelector('.scroll-dock .primary')?.hasAttribute('disabled') ?? true
+  }));
+  console.log('FULL_PAGE_STATE', JSON.stringify(fullPageState));
+  if (!fullPageState.text.includes('Full-page capture')) {
+    throw new Error(`Full-page dock did not open correctly: ${fullPageState.text}`);
+  }
+  await featureOverlay.screenshot({ path: path.join(out, 'e2e-full-page.png') });
+  await featureOverlay.getByTitle('Cancel full-page capture').click();
+  await featureOverlay.waitForSelector('.scroll-dock', { state: 'detached', timeout: 5000 });
   await delay(300);
-  await overlay2.getByRole('button', { name: 'Share', exact: true }).click();
-  const inlineUpload = await waitForWindow(app, 'upload');
-  watch(inlineUpload, 'inline-upload');
-  await inlineUpload.waitForSelector('.upload-preview-card img', { timeout: 15000 });
-  await delay(800);
-  await inlineUpload.screenshot({ path: path.join(out, 'e2e-inline-share.png') });
-  console.log('INLINE_SHARE_URL', await inlineUpload.locator('.link-row code').first().textContent());
-  await inlineUpload.close();
+
+  // Regional recording with the fake media device: pause, resume, mute,
+  // unmute, stop, and save through a stubbed native save dialog.
+  await featureOverlay.getByRole('button', { name: 'Record', exact: true }).click();
+  await featureOverlay.waitForSelector('.recording-dock.is-live', { timeout: 30000 });
+  await featureOverlay.waitForSelector('.recording-dock-stop', { timeout: 10000 });
+  await delay(1200);
+  const recordingLiveText = await featureOverlay.locator('.recording-dock').textContent();
+  console.log('RECORDING_LIVE', JSON.stringify(await featureOverlay.locator('.recording-dock-copy').textContent()));
+  console.log('CAMERA_BUBBLE_WARNING', JSON.stringify(recordingLiveText?.includes('Camera bubble unavailable') ?? false));
+  if (recordingLiveText?.includes('Camera bubble unavailable')) {
+    throw new Error(`Camera bubble was rejected during recording: ${recordingLiveText}`);
+  }
+  await featureOverlay.getByRole('button', { name: 'Pause recording', exact: true }).click();
+  await featureOverlay.waitForFunction(
+    () => (document.querySelector('.recording-dock-copy strong')?.textContent ?? '').includes('Paused'),
+    null,
+    { timeout: 5000 }
+  );
+  await delay(600);
+  await featureOverlay.getByRole('button', { name: 'Resume recording', exact: true }).click();
+  await featureOverlay.waitForFunction(
+    () => (document.querySelector('.recording-dock-copy strong')?.textContent ?? '').includes('Recording'),
+    null,
+    { timeout: 5000 }
+  );
+  await delay(600);
+  const muteButton = featureOverlay.locator('.recording-dock.is-live .recording-dock-button[aria-pressed]');
+  const muteEnabled = await muteButton.isEnabled();
+  if (muteEnabled) {
+    await muteButton.click();
+    await featureOverlay.waitForFunction(
+      () => document.querySelector('.recording-dock.is-live .recording-dock-button[aria-pressed]')?.getAttribute('aria-pressed') === 'true',
+      null,
+      { timeout: 3000 }
+    );
+    await delay(400);
+    await featureOverlay.getByRole('button', { name: 'Unmute recording audio', exact: true }).click();
+    await delay(300);
+  }
+  console.log('RECORDING_MUTE', JSON.stringify({ muteEnabled }));
+  await featureOverlay.locator('.recording-dock-stop').click();
+  await featureOverlay.waitForSelector('.recording-dock.is-ready', { timeout: 30000 });
+  await delay(400);
+  const readyDock = await featureOverlay.locator('.recording-dock.is-ready').textContent();
+  console.log('RECORDING_READY', JSON.stringify(readyDock));
+  if (!readyDock?.includes('Recording ready')) {
+    throw new Error(`Recording did not reach the ready dock: ${readyDock}`);
+  }
+  if (readyDock?.includes('Camera bubble unavailable')) {
+    throw new Error(`Camera bubble warning persisted after recording: ${readyDock}`);
+  }
+  for (const extension of ['.mp4', '.webm', '.gif']) {
+    fs.rmSync(path.join(out, `e2e-recording${extension}`), { force: true });
+  }
+  await app.evaluate(({ dialog }, base) => {
+    dialog.showSaveDialog = async (...args) => {
+      const options = args.length > 1 ? args[1] : args[0];
+      const extension = String(options?.defaultPath || '').toLowerCase().endsWith('.webm') ? '.webm' : '.mp4';
+      globalThis.__recordingSaveHadParent = Boolean(args.length > 1 && args[0] && args[0].webContents);
+      globalThis.__recordingSavePath = `${base}${extension}`;
+      return { canceled: false, filePath: globalThis.__recordingSavePath };
+    };
+  }, path.join(out, 'e2e-recording'));
+  await featureOverlay.locator('.recording-dock.is-ready .recording-dock-button.primary').click();
+  await featureOverlay.waitForFunction(
+    () => (document.querySelector('.recording-dock.is-ready .recording-dock-button.primary')?.textContent ?? '').includes('Download again'),
+    null,
+    { timeout: 15000 }
+  );
+  const savedRecording = await app.evaluate(() => ({
+    path: globalThis.__recordingSavePath,
+    hadParent: globalThis.__recordingSaveHadParent
+  }));
+  const recordingSaved = Boolean(savedRecording.path && fs.existsSync(savedRecording.path) && fs.statSync(savedRecording.path).size > 0);
+  console.log('RECORDING_SAVED', JSON.stringify({
+    ...savedRecording,
+    saved: recordingSaved,
+    bytes: recordingSaved ? fs.statSync(savedRecording.path).size : 0
+  }));
+  if (!recordingSaved) throw new Error('Recording Download did not write a non-empty file');
+  if (!savedRecording.hadParent) throw new Error('Recording save dialog did not get the overlay as parent');
+  await featureOverlay.screenshot({ path: path.join(out, 'e2e-recording-ready.png') });
+  await featureOverlay.getByRole('button', { name: 'Edit', exact: true }).click();
+  const recordingEditor = await waitForWindow(app, '#/recording');
+  watch(recordingEditor, 'recording-editor');
+  await recordingEditor.waitForSelector('.recording-editor-shell', { timeout: 10000 });
+  await delay(300);
+  const recordingEditorUi = await recordingEditor.evaluate(() => ({
+    trim: Boolean(document.querySelector('.recording-trim-bar')),
+    language: document.querySelector('select[aria-label="Caption language"]')?.value ?? '',
+    hasTranscriptButton: (document.body.textContent ?? '').includes('Transcribe locally')
+  }));
+  console.log('RECORDING_EDITOR_UI', JSON.stringify(recordingEditorUi));
+  if (!recordingEditorUi.trim || !recordingEditorUi.language || !recordingEditorUi.hasTranscriptButton) {
+    throw new Error(`Recording editor UI is incomplete: ${JSON.stringify(recordingEditorUi)}`);
+  }
+  await recordingEditor.locator('input[placeholder^="Add caption"]').fill('Local caption');
+  await recordingEditor.getByRole('button', { name: 'Add', exact: true }).click();
+  await delay(200);
+  if ((await recordingEditor.locator('.recording-cue-item').count()) < 1) {
+    throw new Error('Recording editor did not add a caption cue');
+  }
+  await recordingEditor.getByRole('button', { name: /Export edited copy/ }).click();
+  await recordingEditor.waitForFunction(
+    () => (document.querySelector('.recording-footer-note')?.textContent ?? '').includes('Edited recording added'),
+    null,
+    { timeout: 45000 }
+  );
+  console.log('RECORDING_EDIT_EXPORT', await recordingEditor.locator('.recording-footer-note').textContent());
+  await recordingEditor.close();
+  await delay(300);
+  await featureOverlay.getByTitle('Close without keeping the temp file').click();
+  await featureOverlay.waitForSelector('.recording-dock', { state: 'detached', timeout: 10000 });
+  await delay(400);
+
+  // Live annotation: open, draw, pause/resume card, and close (clear mode).
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, enabled: true, defaultTool: 'pen', closeBehavior: 'clear' }
+    });
+  });
+  await delay(300);
+  const liveOpened = await homeAgain.evaluate(() => window.snapleaf.annotate.toggle());
+  console.log('LIVE_TOGGLE', JSON.stringify(liveOpened));
+  if (!liveOpened) throw new Error('Live annotation did not open');
+  let annotatePage = null;
+  for (let index = 0; index < 120 && !annotatePage; index += 1) {
+    for (const page of app.windows()) {
+      const url = page.url();
+      if (url.includes('annotate-paused') || !url.includes('/annotate')) continue;
+      try {
+        if (await page.locator('.annotate-toolbar-shell').count()) {
+          annotatePage = page;
+          break;
+        }
+      } catch {
+        // The warm layer may still be navigating; retry on the next tick.
+      }
+    }
+    if (!annotatePage) await delay(150);
+  }
+  if (!annotatePage) throw new Error('Live annotation toolbar window did not appear');
+  watch(annotatePage, 'live-annotate');
+  await annotatePage.waitForSelector('.annotate-toolbar-shell', { timeout: 10000 });
+  await annotatePage.bringToFront();
+  await delay(500);
+  const liveToolLabels = await annotatePage.evaluate(() =>
+    [...document.querySelectorAll('.annotate-tool')].map((button) => button.getAttribute('aria-label') ?? '')
+  );
+  console.log('LIVE_TOOLS', JSON.stringify({
+    count: liveToolLabels.length,
+    missingLabels: liveToolLabels.filter((label) => !label)
+  }));
+  if (liveToolLabels.length < 10) throw new Error(`Live annotation toolbar has too few tools: ${liveToolLabels.length}`);
+  if (liveToolLabels.some((label) => !label)) throw new Error('Live annotation has an unlabeled tool button');
+  console.log('LIVE_STATE', JSON.stringify(await annotatePage.evaluate(() => {
+    const root = document.querySelector('.live-annotate-root');
+    const canvas = document.querySelector('.live-annotate-canvas');
+    const rect = canvas?.getBoundingClientRect();
+    return {
+      tool: root?.getAttribute('data-tool'),
+      locked: root?.getAttribute('data-locked'),
+      canvas: rect ? { width: rect.width, height: rect.height } : null
+    };
+  })));
+  const liveUndo = annotatePage.getByRole('button', { name: 'Undo', exact: true });
+  const undoBeforeDraw = await liveUndo.isDisabled();
+  await annotatePage.mouse.move(320, 300);
+  await annotatePage.mouse.down();
+  await annotatePage.mouse.move(460, 360, { steps: 8 });
+  await annotatePage.mouse.move(520, 330, { steps: 4 });
+  await annotatePage.mouse.up();
+  await delay(450);
+  const undoAfterDraw = await liveUndo.isDisabled();
+  console.log('LIVE_DRAW', JSON.stringify({ undoDisabledBefore: undoBeforeDraw, undoDisabledAfter: undoAfterDraw }));
+  if (!undoBeforeDraw || undoAfterDraw) throw new Error('Live annotation pen stroke did not reach undo history');
+  await annotatePage.screenshot({ path: path.join(out, 'e2e-live-annotate.png') });
+
+  // Keyboard-only focus and roving toolbar navigation (F6 + arrows).
+  await annotatePage.keyboard.press('F6');
+  await delay(150);
+  const firstFocused = await annotatePage.evaluate(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement.getAttribute('aria-label') ?? '' : ''
+  );
+  await annotatePage.keyboard.press('ArrowRight');
+  await delay(150);
+  const secondFocused = await annotatePage.evaluate(() =>
+    document.activeElement instanceof HTMLElement ? document.activeElement.getAttribute('aria-label') ?? '' : ''
+  );
+  console.log('LIVE_KEYBOARD_FOCUS', JSON.stringify({ firstFocused, secondFocused }));
+  if (!firstFocused || !secondFocused || firstFocused === secondFocused) {
+    throw new Error('Live annotation keyboard focus navigation did not move between toolbar controls');
+  }
+
+  // Persistent pointer ring is painted on the UI canvas around the cursor.
+  await annotatePage.mouse.move(600, 380);
+  await delay(220);
+  const ringPixels = await annotatePage.evaluate(() => {
+    const canvas = document.querySelector('canvas.live-annotate-ui-canvas');
+    if (!(canvas instanceof HTMLCanvasElement)) return -1;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return -1;
+    const dpr = window.devicePixelRatio || 1;
+    const cx = Math.round(600 * dpr);
+    const cy = Math.round(380 * dpr);
+    const radius = Math.round(34 * dpr);
+    const left = Math.max(0, cx - radius);
+    const top = Math.max(0, cy - radius);
+    const width = Math.max(1, Math.min(canvas.width - left, radius * 2));
+    const height = Math.max(1, Math.min(canvas.height - top, radius * 2));
+    const data = ctx.getImageData(left, top, width, height).data;
+    let count = 0;
+    for (let index = 3; index < data.length; index += 4) {
+      if (data[index] > 0) count += 1;
+    }
+    return count;
+  });
+  console.log('LIVE_POINTER_RING_PIXELS', ringPixels);
+  if (ringPixels <= 0) throw new Error('Pointer ring did not draw on the live annotation UI canvas');
+
+  // Undo history panel: Ctrl+H, labeled step, click undo and redo items.
+  await annotatePage.keyboard.press('Control+H');
+  await annotatePage.waitForSelector('.annotate-history-popover', { timeout: 5000 });
+  const liveHistoryLabels = await annotatePage.locator('.annotate-history-item').allTextContents();
+  console.log('LIVE_HISTORY', JSON.stringify(liveHistoryLabels));
+  if (!liveHistoryLabels.some((label) => label.includes('Pen stroke'))) {
+    throw new Error(`Undo history did not label the pen stroke: ${JSON.stringify(liveHistoryLabels)}`);
+  }
+  await annotatePage.locator('.annotate-history-item').first().click();
+  await delay(350);
+  const liveHistoryUndoDoc = await annotatePage.evaluate(async () => {
+    const init = await window.snapleaf.annotate.getInit();
+    return Array.isArray(init?.document) ? init.document.length : -1;
+  });
+  console.log('LIVE_HISTORY_UNDO_DOC', liveHistoryUndoDoc);
+  if (liveHistoryUndoDoc !== 0) throw new Error('Clicking an undo history item did not undo the stroke');
+  const liveRedoLabels = await annotatePage.locator('.annotate-history-item').allTextContents();
+  console.log('LIVE_HISTORY_REDO', JSON.stringify(liveRedoLabels));
+  if (!liveRedoLabels.some((label) => label.includes('Pen stroke'))) {
+    throw new Error(`Undo history did not offer the stroke for redo: ${JSON.stringify(liveRedoLabels)}`);
+  }
+  await annotatePage.locator('.annotate-history-item').first().click();
+  await delay(350);
+  const liveHistoryRedoDoc = await annotatePage.evaluate(async () => {
+    const init = await window.snapleaf.annotate.getInit();
+    return Array.isArray(init?.document) ? init.document.length : -1;
+  });
+  console.log('LIVE_HISTORY_REDO_DOC', liveHistoryRedoDoc);
+  if (liveHistoryRedoDoc < 1) throw new Error('Clicking a redo history item did not restore the stroke');
+  await annotatePage.keyboard.press('Escape');
+  await annotatePage.waitForSelector('.annotate-history-popover', { state: 'detached', timeout: 5000 });
+
+  // Auto-clear temporary drawings after the configured idle window.
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, autoClearSeconds: 1 }
+    });
+  });
+  await delay(1700);
+  const autoClearedDoc = await annotatePage.evaluate(async () => {
+    const init = await window.snapleaf.annotate.getInit();
+    return Array.isArray(init?.document) ? init.document.length : -1;
+  });
+  console.log('LIVE_AUTO_CLEAR_DOC', autoClearedDoc);
+  if (autoClearedDoc !== 0) throw new Error('Auto-clear did not clear the temporary drawing');
+  await annotatePage.keyboard.press('Control+Z');
+  await delay(350);
+  const autoClearUndoDoc = await annotatePage.evaluate(async () => {
+    const init = await window.snapleaf.annotate.getInit();
+    return Array.isArray(init?.document) ? init.document.length : -1;
+  });
+  console.log('LIVE_AUTO_CLEAR_UNDO_DOC', autoClearUndoDoc);
+  if (autoClearUndoDoc < 1) throw new Error('Undo did not restore an auto-cleared drawing');
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, autoClearSeconds: 0 }
+    });
+  });
+  await delay(350);
+
+  // Toolbar on every monitor (when the test host has multiple displays).
+  const displayCount = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
+  const countAnnotateToolbars = async () => {
+    let count = 0;
+    for (const page of app.windows()) {
+      if (!page.url().includes('/annotate') || page.url().includes('annotate-paused')) continue;
+      try {
+        if ((await page.locator('.annotate-toolbar-shell').count()) > 0) count += 1;
+      } catch {
+        // A warming window may not have a document yet.
+      }
+    }
+    return count;
+  };
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, toolbarOnEveryMonitor: true }
+    });
+  });
+  await delay(550);
+  const everyMonitorToolbars = await countAnnotateToolbars();
+  console.log('LIVE_TOOLBARS_EVERY_MONITOR', JSON.stringify({ displayCount, toolbars: everyMonitorToolbars }));
+  if (everyMonitorToolbars < displayCount) {
+    throw new Error(`Expected a toolbar per display (${displayCount}), found ${everyMonitorToolbars}`);
+  }
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, toolbarOnEveryMonitor: false }
+    });
+  });
+  await delay(400);
+  const singleToolbarCount = await countAnnotateToolbars();
+  console.log('LIVE_TOOLBARS_SINGLE', singleToolbarCount);
+  if (singleToolbarCount !== 1) throw new Error(`Expected one toolbar after disabling every-monitor, found ${singleToolbarCount}`);
+
+  // Last-used tool and color are remembered across sessions.
+  await annotatePage.getByRole('button', { name: 'Highlighter', exact: true }).click();
+  await annotatePage.getByRole('button', { name: 'Color and size', exact: true }).click();
+  await annotatePage.getByRole('button', { name: 'Use #007aff', exact: true }).click();
+  await delay(700);
+  const rememberedDefaults = await homeAgain.evaluate(async () => {
+    const current = (await window.snapleaf.settings.get()).annotate;
+    return { defaultTool: current.defaultTool, color: current.color };
+  });
+  console.log('LIVE_REMEMBERED_DEFAULTS', JSON.stringify(rememberedDefaults));
+  if (rememberedDefaults.defaultTool !== 'highlighter' || rememberedDefaults.color !== '#007aff') {
+    throw new Error(`Live annotation did not remember last tool/color: ${JSON.stringify(rememberedDefaults)}`);
+  }
+  await annotatePage.getByRole('button', { name: 'Pen', exact: true }).click();
+  await annotatePage.getByRole('button', { name: 'Color and size', exact: true }).click();
+  await annotatePage.getByRole('button', { name: 'Use #ff3b30', exact: true }).click();
+  await delay(500);
+
+  // Copy + Gallery destination in one Save action.
+  const libraryBefore = await homeAgain.evaluate(async () => (await window.snapleaf.library.list()).captures.length);
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, snapshotDestination: 'clipboard-gallery' }
+    });
+  });
+  await delay(350);
+  await annotatePage.getByRole('button', { name: 'Save snapshot', exact: true }).click();
+  await annotatePage.waitForSelector('.annotate-notice', { timeout: 10000 });
+  const saveNotice = await annotatePage.locator('.annotate-notice').textContent();
+  const saveResult = await homeAgain.evaluate(async () => {
+    const library = await window.snapleaf.library.list();
+    return { captures: library.captures.length };
+  });
+  const clipboardTypes2 = await app.evaluate(async ({ clipboard }) =>
+    (await clipboard.read()).flatMap((item) => item.types)
+  );
+  console.log('LIVE_SAVE_CLIPBOARD_GALLERY', JSON.stringify({
+    notice: saveNotice,
+    capturesBefore: libraryBefore,
+    capturesAfter: saveResult.captures,
+    clipboardTypes: clipboardTypes2
+  }));
+  if (!saveNotice?.toLowerCase().includes('gallery') || !saveNotice.toLowerCase().includes('copied')) {
+    throw new Error(`Clipboard + Gallery save notice was not shown: ${saveNotice}`);
+  }
+  if (saveResult.captures <= libraryBefore) throw new Error('Clipboard + Gallery save did not add a Gallery capture');
+  if (!clipboardTypes2.includes('image/png')) throw new Error('Clipboard + Gallery save did not copy the snapshot');
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, snapshotDestination: 'folder' }
+    });
+  });
+  await delay(300);
+
+  // Include live drawings in a screen recording: hidden during normal capture,
+  // restored as click-through ink-only layers while recording, then restored.
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, includeInRecording: true },
+      recording: { ...settings.recording, audioSource: 'none' },
+      capture: { ...settings.capture, lastRegion: null }
+    });
+  });
+  await delay(350);
+  await homeAgain.evaluate(() => window.snapleaf.capture.startRegion());
+  const liveCaptureOverlay = await waitForWindow(app, 'overlay');
+  watch(liveCaptureOverlay, 'live-recording-overlay');
+  await liveCaptureOverlay.waitForSelector('canvas.capture-canvas', { timeout: 15000 });
+  await delay(600);
+  const liveHiddenForSelector = await countVisibleWindows(app, '#/annotate');
+  console.log('LIVE_CAPTURE_HIDDEN', liveHiddenForSelector);
+  if (liveHiddenForSelector !== 0) throw new Error('Live annotation stayed visible over the capture selector');
+  await liveCaptureOverlay.bringToFront();
+  await delay(150);
+  await liveCaptureOverlay.mouse.move(350, 380);
+  await liveCaptureOverlay.mouse.down();
+  await liveCaptureOverlay.mouse.move(950, 690, { steps: 10 });
+  await liveCaptureOverlay.mouse.up();
+  await delay(400);
+  console.log('LIVE_CAPTURE_BEFORE_RECORD', JSON.stringify(await liveCaptureOverlay.evaluate(() => ({
+    actionbar: Boolean(document.querySelector('.inline-actionbar')),
+    recordButtons: document.querySelectorAll('[aria-label="Record"]').length,
+    hint: document.querySelector('.capture-hint')?.textContent ?? '',
+    hash: location.hash
+  }))));
+  await liveCaptureOverlay.getByRole('button', { name: 'Record', exact: true }).click();
+  try {
+    await liveCaptureOverlay.waitForSelector('.recording-dock.is-live', { timeout: 20000 });
+  } catch (error) {
+    const debug = await liveCaptureOverlay.evaluate(() => ({
+      docks: [...document.querySelectorAll('.recording-dock')].map((dock) => ({
+        className: dock.className,
+        text: (dock.textContent ?? '').slice(0, 300)
+      })),
+      actionbar: Boolean(document.querySelector('.inline-actionbar')),
+      recordButtons: document.querySelectorAll('[aria-label="Record"]').length,
+      url: location.hash
+    }));
+    console.log('LIVE_RECORDING_DEBUG', JSON.stringify(debug));
+    throw error;
+  }
+  await waitForCondition(
+    async () => (await countVisibleWindows(app, '#/annotate')) > 0,
+    10000,
+    'live ink layer visible during recording'
+  );
+  await delay(500);
+  const recordingModeData = await annotatePage.evaluate(() => ({
+    recording: document.querySelector('.live-annotate-root')?.getAttribute('data-recording') ?? '',
+    toolbars: document.querySelectorAll('.annotate-toolbar-shell').length,
+    uiDisplay: (() => {
+      const canvas = document.querySelector('.live-annotate-ui-canvas');
+      return canvas ? getComputedStyle(canvas).display : '';
+    })()
+  }));
+  console.log('LIVE_RECORDING_MODE', JSON.stringify(recordingModeData));
+  if (recordingModeData.recording !== 'true') throw new Error('Live annotation did not enter recording mode');
+  if (recordingModeData.toolbars !== 0) throw new Error('Live annotation toolbar was still rendered during recording');
+  if (recordingModeData.uiDisplay !== 'none') throw new Error('Live annotation UI canvas was still visible during recording');
+  await liveCaptureOverlay.locator('.recording-dock-stop').click();
+  await liveCaptureOverlay.waitForSelector('.recording-dock.is-ready', { timeout: 30000 });
+  await liveCaptureOverlay.getByTitle('Close without keeping the temp file').click();
+  await liveCaptureOverlay.waitForSelector('.recording-dock', { state: 'detached', timeout: 10000 });
+  await waitForCondition(
+    async () =>
+      (await countVisibleWindows(app, '#/overlay')) === 0 &&
+      (await countVisibleWindows(app, '#/annotate')) > 0,
+    10000,
+    'live annotation restored after capture'
+  );
+  await delay(450);
+  const afterCaptureData = await annotatePage.evaluate(() => ({
+    recording: document.querySelector('.live-annotate-root')?.getAttribute('data-recording') ?? '',
+    toolbars: document.querySelectorAll('.annotate-toolbar-shell').length
+  }));
+  console.log('LIVE_AFTER_CAPTURE', JSON.stringify(afterCaptureData));
+  if (afterCaptureData.recording !== 'false') throw new Error('Live annotation stayed in recording mode after capture');
+  if (afterCaptureData.toolbars < 1) throw new Error('Live annotation toolbar did not return after capture');
+  await homeAgain.evaluate(async () => {
+    const settings = await window.snapleaf.settings.get();
+    await window.snapleaf.settings.update({
+      ...settings,
+      annotate: { ...settings.annotate, includeInRecording: false }
+    });
+  });
+  await delay(350);
+
+  await annotatePage.getByRole('button', { name: 'Pause annotation', exact: true }).click();
+  await waitForCondition(
+    async () => (await countVisibleWindows(app, '#/annotate-paused')) > 0,
+    10000,
+    'live annotation pause card'
+  );
+  const pausedPage = app.windows().find((page) => page.url().includes('annotate-paused')) ?? null;
+  if (!pausedPage) throw new Error('Live annotation pause page was not found');
+  watch(pausedPage, 'live-annotate-paused');
+  await pausedPage.waitForSelector('.annotate-paused-card', { timeout: 5000 });
+  console.log('LIVE_PAUSED', await pausedPage.locator('.annotate-paused-copy strong').textContent());
+  await pausedPage.screenshot({ path: path.join(out, 'e2e-live-paused.png') });
+  await pausedPage.getByRole('button', { name: 'Resume', exact: true }).click();
+  await waitForCondition(
+    async () =>
+      (await countVisibleWindows(app, '#/annotate')) > 0 &&
+      (await countVisibleWindows(app, '#/annotate-paused')) === 0,
+    10000,
+    'live annotation resume'
+  );
+  await delay(400);
+  const resumedDocumentCount = await annotatePage.evaluate(async () => {
+    const init = await window.snapleaf.annotate.getInit();
+    return Array.isArray(init?.document) ? init.document.length : 0;
+  });
+  console.log('LIVE_RESUMED_DOCUMENT', resumedDocumentCount);
+  if (resumedDocumentCount < 1) throw new Error('Live annotation resume lost the drawing');
+  await annotatePage.getByRole('button', { name: 'Close live annotation', exact: true }).click();
+  await waitForCondition(
+    async () =>
+      (await countVisibleWindows(app, '#/annotate')) === 0 &&
+      (await countVisibleWindows(app, '#/annotate-paused')) === 0,
+    10000,
+    'live annotation close'
+  );
+  console.log('LIVE_CLOSED', true);
   await delay(300);
 
   await homeAgain.click('button:has-text("Capture a region")');
@@ -928,4 +1631,9 @@ try {
   console.log('ERRORS', errors.length);
   for (const error of errors) console.log(error);
   console.log('LOGS', logs.length);
+}
+
+if (errors.length > 0) {
+  console.error(`E2E failed with ${errors.length} renderer error${errors.length === 1 ? '' : 's'}`);
+  process.exitCode = 1;
 }

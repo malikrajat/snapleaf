@@ -20,6 +20,8 @@ export interface ShapeAnnotation {
   width: number;
   dashed?: boolean;
   fill?: boolean;
+  /** Draw a rectangle with soft rounded corners. */
+  rounded?: boolean;
 }
 
 export interface TextAnnotation {
@@ -75,13 +77,26 @@ export interface PatchAnnotation {
   dataUrl: string;
 }
 
+/** A full-area dim or spotlight cut-out saved into the edited image. */
+export interface ShadeAnnotation {
+  id: string;
+  type: 'shade';
+  mode: 'dim' | 'spotlight';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  opacity: number;
+}
+
 export type Annotation =
   | PathAnnotation
   | ShapeAnnotation
   | TextAnnotation
   | NoteAnnotation
   | StepAnnotation
-  | PatchAnnotation;
+  | PatchAnnotation
+  | ShadeAnnotation;
 
 /** Numbered steps keep stable labels, so erasing step 1 leaves 2..10 untouched. */
 export function nextStepNumber(annotations: Annotation[]): number {
@@ -96,6 +111,28 @@ export function nextStepNumber(annotations: Annotation[]): number {
 
 export function uid(): string {
   return crypto.randomUUID();
+}
+
+/**
+ * Deep-copy an annotation for drag/resize previews. Patch metadata keeps the
+ * same decoded HTMLImageElement because DOM nodes cannot be structured-cloned.
+ */
+export function cloneAnnotation(annotation: Annotation): Annotation {
+  if (annotation.type === 'path') {
+    return { ...annotation, points: annotation.points.map((point) => ({ ...point })) };
+  }
+  if (annotation.type === 'shape') {
+    return {
+      ...annotation,
+      start: { ...annotation.start },
+      end: { ...annotation.end },
+      ...(annotation.control ? { control: { ...annotation.control } } : {})
+    };
+  }
+  if (annotation.type === 'note') {
+    return { ...annotation, ...(annotation.tail ? { tail: { ...annotation.tail } } : {}) };
+  }
+  return { ...annotation };
 }
 
 export function normalizeRect(
@@ -287,7 +324,18 @@ function paintShape(
 
   ctx.beginPath();
   if (annotation.shape === 'rect') {
-    ctx.rect(rect.x, rect.y, rect.width, rect.height);
+    if (annotation.rounded) {
+      roundedRectPath(
+        ctx,
+        rect.x,
+        rect.y,
+        rect.width,
+        rect.height,
+        Math.min(rect.width, rect.height) * 0.18
+      );
+    } else {
+      ctx.rect(rect.x, rect.y, rect.width, rect.height);
+    }
   } else if (annotation.shape === 'ellipse') {
     ctx.ellipse(
       rect.x + rect.width / 2,
@@ -528,7 +576,21 @@ export function drawAnnotation(ctx: CanvasRenderingContext2D, annotation: Annota
     lines.slice(0, maxLines).forEach((line, index) => {
       ctx.fillText(line, annotation.x + padding, annotation.y + padding + index * lineHeight);
     });
-  } else if (annotation.image.complete) {
+  } else if (annotation.type === 'shade') {
+    ctx.fillStyle = `rgba(0, 0, 0, ${Math.max(0, Math.min(0.9, annotation.opacity))})`;
+    const rect = normalizeRect(
+      { x: annotation.x, y: annotation.y },
+      { x: annotation.x + annotation.width, y: annotation.y + annotation.height }
+    );
+    if (annotation.mode === 'dim') {
+      ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    } else {
+      ctx.beginPath();
+      ctx.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.rect(rect.x, rect.y, rect.width, rect.height);
+      ctx.fill('evenodd');
+    }
+  } else if (annotation.type === 'patch' && annotation.image.complete) {
     ctx.drawImage(annotation.image, annotation.x, annotation.y, annotation.width, annotation.height);
   }
   ctx.restore();

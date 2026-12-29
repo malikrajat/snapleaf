@@ -28,6 +28,7 @@ export interface StaleSweepResult {
 }
 
 export const OCR_TEMP_PREFIX = 'snapleaf-ocr-';
+export const WHISPER_TEMP_PREFIX = 'snapleaf-whisper-';
 export const UPDATE_TEMP_FOLDER = 'snapleaf-update';
 export const RECORDING_FILE_PATTERN = /^rec_[a-z0-9]+_[0-9a-f]{6}\.(?:part|mp4|webm|gif)$/i;
 
@@ -85,9 +86,9 @@ function directoryBytes(directory: string): number {
   return total;
 }
 
-/** Removes stale OCR working directories created under the OS temp folder. */
-export function sweepOcrTemp(
-  options: StaleSweepOptions & { directory?: string } = { maxAgeMs: 30 * 60_000 }
+function sweepTempDirectories(
+  prefixes: readonly string[],
+  options: StaleSweepOptions & { directory?: string }
 ): StaleSweepResult {
   const root = options.directory ?? tmpdir();
   const now = options.now ?? Date.now();
@@ -100,7 +101,7 @@ export function sweepOcrTemp(
     return result;
   }
   for (const name of entries) {
-    if (!name.startsWith(OCR_TEMP_PREFIX)) continue;
+    if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
     const path = join(root, name);
     if (isKept(path, options.keep)) continue;
     try {
@@ -114,6 +115,20 @@ export function sweepOcrTemp(
     }
   }
   return result;
+}
+
+/** Removes stale OCR working directories created under the OS temp folder. */
+export function sweepOcrTemp(
+  options: StaleSweepOptions & { directory?: string } = { maxAgeMs: 30 * 60_000 }
+): StaleSweepResult {
+  return sweepTempDirectories([OCR_TEMP_PREFIX], options);
+}
+
+/** Removes stale local transcription working directories left by a crash. */
+export function sweepWhisperTemp(
+  options: StaleSweepOptions & { directory?: string } = { maxAgeMs: 30 * 60_000 }
+): StaleSweepResult {
+  return sweepTempDirectories([WHISPER_TEMP_PREFIX], options);
 }
 
 /**

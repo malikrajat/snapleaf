@@ -7,7 +7,8 @@ import { appPaths } from './paths';
 import { log } from './logger';
 
 export interface TrayActions {
-  startRegion: () => void;
+  startRegion: (delaySeconds?: number) => void;
+  repeatLastRegion: () => void;
   startFullscreen: (action: CaptureAction) => void;
   toggleAnnotate: () => void;
   pauseAnnotate: () => void;
@@ -58,7 +59,19 @@ export class TrayManager {
     const menu = Menu.buildFromTemplate([
       {
         label: 'Take screenshot',
-        click: () => this.actions.startRegion()
+        click: () => this.actions.startRegion(0)
+      },
+      {
+        label: 'Delayed screenshot',
+        submenu: [3, 5, 10].map((seconds) => ({
+          label: `In ${seconds} seconds`,
+          click: () => this.actions.startRegion(seconds)
+        }))
+      },
+      {
+        label: 'Repeat last region',
+        enabled: Boolean(settings.capture.lastRegion),
+        click: () => this.actions.repeatLastRegion()
       },
       {
         label: 'Capture full screen',

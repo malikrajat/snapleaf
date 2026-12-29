@@ -1,0 +1,133 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Typecheck, unit tests, build, visual regression
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run security:fuzz
+      - run: npm run security:scan
+      - run: npm audit --audit-level=high
+      - run: npm run test:visual
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: verify-visual-output
+          path: |
+            analysis/visual
+            tests/visual/baselines
+          if-no-files-found: ignore
+
+  e2e:
+    name: Electron E2E
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-analysis
+          path: |
+            analysis/e2e-*.png
+            analysis/e2e-errors.txt
+            analysis/e2e-logs.txt
+          if-no-files-found: ignore
+
+  load-test:
+    name: Load test (8K capture + long gallery)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:load
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: load-test-result
+          path: analysis/load-test.json
+          if-no-files-found: ignore
+
+  platform-build:
+    name: Build & unit tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx electron-builder --linux --dir --publish never
+        if: runner.os == 'Linux'
+      - run: npx electron-builder --mac --dir --publish never
+        if: runner.os == 'macOS'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: npm run verify:packaged
+
+  packaged-e2e:
+    name: Packaged E2E (test artifact only)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Dedicated inspection-enabled artifact for Playwright only; never
+      # upload or publish dist/win-unpacked from this job.
+      - run: npm run build:test
+      - run: npm run verify:packaged -- --allow-inspect
+      - run: npm run test:e2e:packaged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: packaged-e2e-analysis
+          path: analysis/packaged-*.png
+          if-no-files-found: ignore

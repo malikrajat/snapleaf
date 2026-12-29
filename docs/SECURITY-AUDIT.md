@@ -1,7 +1,7 @@
-# Security, privacy and memory audit (Snapleaf 7.1)
+# Security, privacy and memory audit (Snapleaf 8.0)
 
 This document records the code-level security, privacy and memory-lifecycle review of the
-Snapleaf 7.0 codebase, the changes made, and the checks to repeat before each company release.
+Snapleaf 8.0 codebase, the changes made, and the checks to repeat before each company release.
 It is an engineering audit, not a substitute for an independent penetration test or code-signing
 ceremony.
 
@@ -54,12 +54,12 @@ recomputable caches, so the three layers cannot conflict.
 | --- | --- | --- |
 | S1 | `updates.install()` could download and execute an installer with **no SHA-256 checksum** when the manifest omitted it. | Installer execution now refuses assets without a SHA-256 digest. Digest is verified after download and re-verified immediately before launch; download size is capped at 1 GB. |
 | S2 | Update feed allowed plain HTTP in packaged builds; `SNAPLEAF_UPDATE_FEED` env override could redirect packaged updates. | Packaged builds require HTTPS feeds; HTTP is limited to a loopback test server in development. `SNAPLEAF_UPDATE_FEED` is ignored when packaged. `open()` validates URLs with the same allowlist. |
-| S3 | IPC sender was not verified; any navigated local `file://` page or subframe with the preload could reach privileged APIs. | Added `isTrustedIpcSender` (top-level frame, exact app renderer file or dev origin) and enforced per-route authorization for every IPC channel. |
+| S3 | IPC sender was not verified; any navigated local `file://` page or subframe with the preload could reach privileged APIs. | Added `isTrustedIpcSender` (top-level frame, exact app renderer file or dev origin) and per-route allowlists on sensitive IPC channels. Route checks use the renderer hash and are a confused-deputy guard, not a boundary against a compromised renderer; privileged APIs remain reachable only from trusted Snapleaf frames. |
 | S4 | Navigation allowed any `file://` URL and any `DEV_URL` prefix; `ELECTRON_RENDERER_URL` was honored even in packaged builds. | Navigation/redirects are restricted to Snapleaf's own renderer document; `DEV_URL` is disabled when packaged; webview attachment is blocked. |
 | S5 | `debug:capture-window` exposed arbitrary-path PNG writes from the renderer. | Removed the debug IPC handler, preload API, types and channel. Test file-capture env hooks (`SNAPLEAF_CAPTURE_PATH`, `SNAPLEAF_OPEN_IMAGE`, etc.) are disabled when packaged. |
 | S6 | `app.openPath` / `app.showItemInFolder` accepted arbitrary paths, allowing a compromised renderer to open/execute local files. | `path-access.ts` restricts `openPath` to existing Snapleaf folders and `showItemInFolder` to app-owned folders, configured save/recording folders, or paths remembered from Snapleaf's own save operations. The non-existent-path `openPath` fallback was removed. |
 | S7 | Renderers ran with `sandbox: false`. | All windows now use `sandbox: true` and `app.enableSandbox()`; webviews, worker/subframe node integration, insecure content and packaged devTools are disabled. |
-| S8 | CSP allowed `'unsafe-inline'` scripts and broad `ws: http: https:` connections. | CSP is now `default-src 'none'`, `script-src 'self'`, `connect-src 'self'`, with `object-src`/`base-uri`/`form-action`/`frame-ancestors` set to `'none'`. |
+| S8 | CSP allowed `'unsafe-inline'` scripts and broad `ws: http: https:` connections. | CSP meta tag is now `default-src 'none'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'` (inline style attributes remain for dynamic geometry), `img-src`/`media-src` limited to self/data/blob/`snapleaf:`, `connect-src 'self'`, and `object-src`/`base-uri`/`form-action` set to `'none'`. `frame-ancestors` is not supported in `<meta>` CSP; embedding is instead prevented by Electron window creation/navigation locks and the top-level-frame IPC check. |
 | S9 | Updater download target opened with `'w'`, allowing a pre-created symlink/file in shared temp to be followed/overwritten; installer launch followed links. | Download uses exclusive `'wx'` create, checks containment, rejects symlinks, only cleans files it created, and validates installer extensions per platform. |
 | S10 | Update prerequisite `app-builder-lib`/`cross-spawn`/`tar` dev-dependency advisories (`npm audit`). | Added pinned transitive overrides (see Dependency audit below) and verified the build. |
 
@@ -71,10 +71,10 @@ recomputable caches, so the three layers cannot conflict.
 | S12 | IPC payload limits were inconsistent; `parseDataUrl` accepted arbitrary MIME types and oversized base64. | Data URLs are restricted to PNG/JPEG, size-capped (64 MB decoded), base64-validated and checked against PNG/JPEG magic bytes. Overlay confirm/frame/autoscroll/OCR/recording payloads validate finite bounds, enums, IDs and lengths. |
 | S13 | `library.ts` trusted `library.json` paths and used fixed `.tmp` files. | Records are rebuilt from disk on load with ID/filename/extension/path containment checks; imports are size/type bounded and written from the already-read buffer (fixes TOCTOU); temp writes use a per-PID name and mode `0600`. |
 | S14 | `snapleaf://` served any existing file basename and lacked `nosniff`/explicit MIME. | Only image extensions inside `captures/` are served; traversal/symlink checks remain; GET/HEAD only; explicit image `Content-Type` and `X-Content-Type-Options: nosniff`. |
-| S15 | OCR language input flowed to child processes without strict validation; Windows OCR result read had no size cap. | Language tags are validated (`[A-Za-z0-9_-]{1,35}`) for Windows/Tesseract; result reads are capped at 8 MB; PowerShell uses `RemoteSigned` instead of `Bypass` for the packaged script and drops `-ExecutionPolicy` for static encoded helpers. |
+| S15 | OCR language input flowed to child processes without strict validation; Windows OCR result read had no size cap. | Language tags are validated (`[A-Za-z0-9_-]{1,35}`) for Windows/Tesseract; result reads are capped at 8 MB; PowerShell runs both packaged `.ps1` helpers (`ocr-windows.ps1`, `capture-cursor.ps1`) with `RemoteSigned` and uses encoded commands for static helpers. |
 | S16 | Renderer log messages could inject newlines/control characters into the log file; log lines were unbounded. | Logger strips CR/LF/control characters and truncates message/meta lengths. |
 | S17 | Recording requests lacked strict region/microphone validation and an overall temp-size ceiling. | Region numbers must be finite, microphone ID/label strings are length-bounded, chunks are capped at 64 MB each and 8 GB total. |
-| S18 | Update downloads had no maximum size. | Content-Length and streamed byte count are capped at 1 GB. |
+| S18 | Update downloads had no maximum size. | Full downloads and block-delta downloads are streamed with a 1 GB byte ceiling (declared Content-Length and observed bytes); delta reconstruction is capped by the declared installer size and written with the same exclusive-create helper. |
 | S19 | Electron packaging lacked fuse hardening. | Enabled `runAsNode: false`, `enableCookieEncryption`, `enableNodeOptionsEnvironmentVariable: false`, `enableNodeCliInspectArguments: false`, `enableEmbeddedAsarIntegrityValidation`, `onlyLoadAppFromAsar` in `package.json`. |
 | S20 | `changelog.ts` read `CHANGELOG.md` from the current working directory in packaged builds. | Working-directory fallback is development-only; packaged builds read only app resources. |
 | S21 | `print.ts` auxiliary window lacked explicit navigation/window-open locks and hardened preferences. | Sandboxed, no webviews/devTools, window-open denied, navigation/redirects prevented. |
@@ -87,13 +87,17 @@ recomputable caches, so the three layers cannot conflict.
   `src/main`, `src/preload`, `src/renderer` or `resources`.
 - Only outbound network paths are update manifest/assets (documented, HTTPS in packaged builds)
   and user-initiated external links/mail.
-- OCR and recording temp files are local and deleted; logs/diagnostics are local and user-exported.
+- OCR, recording and optional local Whisper temp files are local and deleted; stale
+  `snapleaf-ocr-*`/`snapleaf-whisper-*` folders are swept by the resource collector. Logs and
+  diagnostics are local and user-exported; failed IPC calls log only redacted metadata and
+  byte counts, never OCR text, settings values, URLs or image payloads.
 - Updated `docs/PRIVACY.md` and `docs/ARCHITECTURE.md`, which still described the removed 5.x LAN
   sharing server and uploads folder.
 
 ## Dependency audit
 
-- `npm audit --omit=dev` reports **0 vulnerabilities** in the shipped runtime dependency set.
+- `npm audit --omit=dev` and `npm audit` both report **0 vulnerabilities** at the time of the
+  last audit (runtime and development dependency trees).
 - Dev-only build tooling (`electron-builder` and transitive packages) previously reported
   `cross-spawn` (critical), `tar` (high) and several moderate advisories. `package.json` overrides
   pin fixed versions (`cross-spawn@7.1.0`, `tar@8.1.10`, `glob@14.0.9`, `minimatch@11.0.19`,
@@ -122,6 +126,8 @@ recomputable caches, so the three layers cannot conflict.
 npm run typecheck
 npm test
 npm run build
+npm run security:fuzz
+npm run security:scan
 npm audit --omit=dev
 npm audit
 ```

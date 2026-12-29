@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Settings } from '@shared/settings';
+import { localeInfo } from '@shared/i18n';
 import type {
   AppInfo,
   HotkeyStatus,
@@ -37,7 +38,11 @@ export function useSettings() {
     const root = document.documentElement;
     if (theme === 'system') delete root.dataset.theme;
     else root.dataset.theme = theme;
-    root.style.colorScheme = theme === 'system' ? 'light dark' : theme;
+    root.style.colorScheme = theme === 'system' ? 'light dark' : theme === 'contrast' ? 'dark' : theme;
+    const locale = localeInfo(settings.general.language);
+    root.lang = locale.code;
+    root.dir = locale.direction;
+    root.style.setProperty('--app-font', locale.fontStack);
   }, [settings]);
 
   async function update(next: Settings): Promise<Settings | null> {

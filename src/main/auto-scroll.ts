@@ -75,10 +75,6 @@ export function autoScrollSupported(): boolean {
   return process.platform === 'win32';
 }
 
-export function isAutoScrollRunning(): boolean {
-  return helper !== null;
-}
-
 export async function startAutoScroll(
   onEnded?: () => void
 ): Promise<{ started: boolean; message?: string }> {

@@ -1,9 +1,9 @@
-import { useEffect } from 'react';
 import { ExternalLink, Sparkles, X } from 'lucide-react';
 import { formatReleaseDate } from '@shared/release';
 import { APP_VERSION } from '@shared/version';
 import { api } from '../lib/api';
 import { useWhatsNew } from '../lib/hooks';
+import { useModalFocus } from '../lib/use-modal-focus';
 import { Logo } from './Logo';
 import { ReleaseNotes } from './ReleaseNotes';
 
@@ -18,18 +18,7 @@ import { ReleaseNotes } from './ReleaseNotes';
  */
 export function WhatsNewDialog() {
   const { info, dismiss } = useWhatsNew();
-
-  useEffect(() => {
-    if (!info) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      void dismiss();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [info, dismiss]);
-
+  const dialogRef = useModalFocus<HTMLElement>(Boolean(info), () => void dismiss());
   if (!info) return null;
 
   return (
@@ -39,6 +28,8 @@ export function WhatsNewDialog() {
       role="presentation"
     >
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="whats-new-dialog"
         role="dialog"
         aria-modal="true"

@@ -1,3 +1,4 @@
+import { cloneAnnotation } from './annotations';
 import type {
   Annotation,
   NoteAnnotation,
@@ -29,7 +30,11 @@ export function isEraseMask(annotation: LiveAnnotation): annotation is EraseMask
 }
 
 export function cloneLiveAnnotations(annotations: LiveAnnotation[]): LiveAnnotation[] {
-  return structuredClone(annotations) as LiveAnnotation[];
+  return annotations.map((annotation) =>
+    isEraseMask(annotation)
+      ? { ...annotation, points: annotation.points.map((point) => ({ ...point })) }
+      : cloneAnnotation(annotation)
+  );
 }
 
 /**
@@ -97,6 +102,14 @@ export function scaleLiveAnnotations(
       annotation.y = next.y;
       annotation.width = Math.max(1, annotation.width * sx);
       annotation.height = Math.max(1, annotation.height * sy);
+      continue;
+    }
+    if (annotation.type === 'shade') {
+      const next = point({ x: annotation.x, y: annotation.y });
+      annotation.x = next.x;
+      annotation.y = next.y;
+      annotation.width = Math.max(1, annotation.width * sx);
+      annotation.height = Math.max(1, annotation.height * sy);
     }
   }
   return clone;
@@ -121,6 +134,8 @@ export function estimateAnnotationBytes(annotations: LiveAnnotation[]): number {
       bytes += 160 + annotation.text.length * 2;
     } else if (annotation.type === 'patch') {
       bytes += 192 + annotation.dataUrl.length;
+    } else if (annotation.type === 'shade') {
+      bytes += 96;
     }
   }
   return bytes;
@@ -185,6 +200,9 @@ export function annotationBounds(
   if (annotation.type === 'patch') {
     return { x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height };
   }
+  if (annotation.type === 'shade') {
+    return { x: annotation.x, y: annotation.y, width: annotation.width, height: annotation.height };
+  }
   if (isEraseMask(annotation)) {
     return padded(pointsBounds(annotation.points), annotation.radius);
   }
@@ -220,7 +238,7 @@ export function moveAnnotation(annotation: LiveAnnotation, dx: number, dy: numbe
     }
     return;
   }
-  if (annotation.type === 'patch') {
+  if (annotation.type === 'patch' || annotation.type === 'shade') {
     annotation.x += dx;
     annotation.y += dy;
     return;
@@ -266,7 +284,7 @@ export function resizeAnnotation(
     annotation.radius = Math.max(8, Math.min(to.width, to.height) / 2);
     return;
   }
-  if (annotation.type === 'note' || annotation.type === 'text' || annotation.type === 'patch') {
+  if (annotation.type === 'note' || annotation.type === 'text' || annotation.type === 'patch' || annotation.type === 'shade') {
     const origin = mapPoint(
       { x: annotation.x, y: annotation.y },
       from,

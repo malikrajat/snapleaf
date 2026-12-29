@@ -40,7 +40,6 @@ export interface GifExportResult {
   durationMs: number;
 }
 
-const FRAME_MS = 1000 / GIF_FPS;
 const SAMPLE_STRIDE = 4 * 8;
 
 function checkAbort(signal?: AbortSignal): void {

@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   OCR_TEMP_PREFIX,
+  WHISPER_TEMP_PREFIX,
   sweepOcrTemp,
   sweepRecordings,
-  sweepUpdateFolder
+  sweepUpdateFolder,
+  sweepWhisperTemp
 } from './stale-files';
 
 const created: string[] = [];
@@ -44,6 +46,25 @@ describe('software garbage collector stale file sweeps', () => {
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
     expect(existsSync(foreign)).toBe(true);
+  });
+
+  it('removes stale local-transcription temp directories', () => {
+    const root = tempDir();
+    const old = join(root, `${WHISPER_TEMP_PREFIX}old`);
+    const fresh = join(root, `${WHISPER_TEMP_PREFIX}fresh`);
+    const ocr = join(root, `${OCR_TEMP_PREFIX}not-whisper`);
+    mkdirSync(old);
+    mkdirSync(fresh);
+    mkdirSync(ocr);
+    writeFileSync(join(old, 'audio.wav'), Buffer.alloc(1024));
+    age(old, 60 * 60_000);
+    age(ocr, 60 * 60_000);
+
+    const result = sweepWhisperTemp({ directory: root, maxAgeMs: 30 * 60_000 });
+    expect(result.removed).toEqual([old]);
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
+    expect(existsSync(ocr)).toBe(true);
   });
 
   it('keeps active recordings and removes abandoned .part files', () => {

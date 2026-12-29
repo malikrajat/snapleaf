@@ -14,6 +14,7 @@ import { printImage } from './print';
 import type {
   AppInfo,
   AutoScrollRequest,
+  BulkDeleteResult,
   CaptureAction,
   CaptureFrameRequest,
   HotkeyStatus,
@@ -26,7 +27,10 @@ import type {
   OcrRecognizeRequest,
   OcrSaveRequest,
   OverlayConfirm,
-  SaveRequest
+  RecordingSaveEditRequest,
+  SaveRequest,
+  SharedSelection,
+  StorageCleanupResult
 } from '../shared/types';
 import type {
   RecordingFinishRequest,
@@ -42,7 +46,10 @@ import type { Library } from './library';
 import type { UpdateService } from './updates';
 import type { RecordingService } from './recording';
 import type { OcrService } from './ocr';
+import { transcribeRecording } from './transcribe';
+import { writeCrashReport } from './crash-reports';
 import { isOpenPathAllowed, isRevealPathAllowed } from './path-access';
+import { summarizeIpcArgs } from './log-redaction';
 import { isSafeExternalUrl, isTrustedIpcSender, senderRoute } from './windows';
 import { appPaths } from './paths';
 import { log } from './logger';
@@ -84,6 +91,7 @@ interface IpcDependencies {
     setPaused: (senderId: number, paused: boolean) => void;
     setLocked: (senderId: number, locked: boolean) => void;
     setDocument: (senderId: number, displayId: unknown, annotations: unknown) => void;
+    setRecordingMode: (active: boolean) => void;
     toggleSpotlight: (senderId: number) => Promise<boolean>;
     magnifierSource: (senderId: number) => Promise<LiveAnnotateMagnifierSource>;
     snapshotScreen: (
@@ -102,12 +110,13 @@ interface IpcDependencies {
 
 const OVERLAY_ROUTES = ['/overlay'] as const;
 const EDITOR_ROUTES = ['/editor'] as const;
+const RECORDING_EDITOR_ROUTES = ['/recording'] as const;
 const ANNOTATE_ROUTES = ['/annotate'] as const;
 const ANNOTATE_CONTROL_ROUTES = ['/annotate', '/annotate-paused'] as const;
 const RECORDING_PERMISSION_ROUTES = ['/overlay', '/settings'] as const;
 const CAPTURE_ENTRY_ROUTES = ['/home', '/gallery', '/settings'] as const;
 const UPDATE_ROUTES = ['/home', '/gallery', '/settings'] as const;
-const OCR_ROUTES = ['/overlay', '/editor'] as const;
+const OCR_ROUTES = ['/overlay', '/editor', '/recording'] as const;
 
 const MAX_IMAGE_DATA_URL_CHARS = 100 * 1024 * 1024;
 
@@ -116,12 +125,12 @@ interface HandleOptions {
   routes?: readonly string[];
 }
 
-function handle(
+function handle<Args extends unknown[]>(
   channel: string,
-  fn: (...args: any[]) => unknown,
+  fn: (event: Electron.IpcMainInvokeEvent, ...args: Args) => unknown,
   options: HandleOptions = {}
 ): void {
-  ipcMain.handle(channel, async (event, ...args) => {
+  ipcMain.handle(channel, async (event, ...args: unknown[]) => {
     try {
       if (!isTrustedIpcSender(event)) {
         throw new Error('Unauthorized window');
@@ -129,27 +138,12 @@ function handle(
       if (options.routes && !options.routes.includes(senderRoute(event))) {
         throw new Error('This action is not available from this window');
       }
-      return await fn(event, ...args);
+      return await fn(event, ...(args as Args));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      log.error(`IPC ${channel} failed`, { message, args: summarizeArgs(args) });
+      log.error(`IPC ${channel} failed`, { message, args: summarizeIpcArgs(args) });
       throw new Error(message);
     }
-  });
-}
-
-function summarizeArgs(args: unknown[]): unknown {
-  return args.map((arg) => {
-    if (typeof arg === 'string') return arg.length > 200 ? `${arg.slice(0, 60)}…(${arg.length})` : arg;
-    if (arg instanceof ArrayBuffer) return `[ArrayBuffer ${arg.byteLength} bytes]`;
-    if (ArrayBuffer.isView(arg)) return `[${arg.constructor.name} ${arg.byteLength} bytes]`;
-    if (arg && typeof arg === 'object') {
-      const record = arg as Record<string, unknown>;
-      if (typeof record.dataUrl === 'string') {
-        return { ...record, dataUrl: `[${record.dataUrl.slice(0, 30)}… ${record.dataUrl.length} chars]` };
-      }
-    }
-    return arg;
   });
 }
 
@@ -165,9 +159,48 @@ function validateDataUrl(value: unknown): string {
   return value;
 }
 
+/** Read the first image on the system clipboard through Electron's async Clipboard API. */
+async function clipboardImageDataUrl(): Promise<string | null> {
+  try {
+    const items = await clipboard.read();
+    for (const item of items) {
+      const type = item.types.find((candidate) => candidate.toLowerCase().startsWith('image/'));
+      if (!type) continue;
+      const value = await item.getType(type);
+      if (!value || typeof (value as Blob).arrayBuffer !== 'function') continue;
+      const blob = value as Blob;
+      if (blob.size <= 0 || blob.size > MAX_IMAGE_DATA_URL_CHARS) continue;
+      const buffer = Buffer.from(await blob.arrayBuffer());
+      const image = nativeImage.createFromBuffer(buffer);
+      if (!image.isEmpty()) return image.toDataURL();
+    }
+  } catch (error) {
+    log.warn('Could not read an image from the clipboard', { error: String(error) });
+  }
+  return null;
+}
+
 function validateId(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{4,80}$/.test(value)) throw new Error('Invalid id');
   return value;
+}
+
+function validateIdList(value: unknown, max = 2000): string[] {
+  if (!Array.isArray(value)) throw new Error('Invalid id list');
+  const ids = value.slice(0, max).map(validateId);
+  return [...new Set(ids)];
+}
+
+function byteBuffer(value: unknown, maxBytes: number): Buffer | null {
+  if (value instanceof ArrayBuffer) {
+    if (value.byteLength <= 0 || value.byteLength > maxBytes) return null;
+    return Buffer.from(value);
+  }
+  if (ArrayBuffer.isView(value)) {
+    if (value.byteLength <= 0 || value.byteLength > maxBytes) return null;
+    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+  }
+  return null;
 }
 
 function finiteNumber(value: unknown, min: number, max: number, label: string): number {
@@ -320,8 +353,10 @@ export function registerIpc(deps: IpcDependencies): void {
   handle(IPC.appLog, (_event, level: unknown, message: unknown, meta: unknown) => {
     const text = typeof message === 'string' ? message.slice(0, 2000) : String(message).slice(0, 2000);
     const detail = meta && typeof meta === 'object' ? meta : undefined;
-    if (level === 'error') log.error(`renderer: ${text}`, detail);
-    else if (level === 'warn') log.warn(`renderer: ${text}`, detail);
+    if (level === 'error') {
+      log.error(`renderer: ${text}`, detail);
+      writeCrashReport('renderer', text, detail);
+    } else if (level === 'warn') log.warn(`renderer: ${text}`, detail);
     else log.info(`renderer: ${text}`, detail);
   });
 
@@ -333,23 +368,33 @@ export function registerIpc(deps: IpcDependencies): void {
     const previous = settings.get();
     const next = settings.update(raw);
     await deps.applySettings(next, previous);
-    deps.broadcast(IPC.settingsChanged, next);
     return next;
   });
   handle(IPC.settingsReset, async () => {
     const previous = settings.get();
     const next = settings.reset();
     await deps.applySettings(next, previous);
-    deps.broadcast(IPC.settingsChanged, next);
     return next;
   });
 
   handle(
     IPC.captureStartRegion,
-    () => {
+    (_event, delay: unknown) => {
+      let seconds = 0;
+      if (typeof delay === 'number' && Number.isFinite(delay)) {
+        seconds = Math.min(10, Math.max(0, Math.round(delay)));
+      }
       // If a capture overlay is already recording, startRegion focuses that same
       // overlay instead of opening a second one.
-      return capture.startRegion();
+      return capture.startRegion(seconds);
+    },
+    { routes: CAPTURE_ENTRY_ROUTES }
+  );
+  handle(
+    IPC.captureRepeatRegion,
+    () => {
+      if (deps.isRecordingActive()) throw new Error('Finish the recording first.');
+      return capture.repeatLastRegion();
     },
     { routes: CAPTURE_ENTRY_ROUTES }
   );
@@ -411,9 +456,23 @@ export function registerIpc(deps: IpcDependencies): void {
     { routes: OVERLAY_ROUTES }
   );
   handle(
+    IPC.captureOverlayIsolate,
+    (event, isolated: unknown) => {
+      capture.setDisplayIsolated(event.sender.id, Boolean(isolated));
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
     IPC.captureRecordingMode,
     (event, active: unknown) => {
       capture.setRecordingMode(event.sender.id, Boolean(active));
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureRecordingAnnotations,
+    (_event, active: unknown) => {
+      deps.liveAnnotate.setRecordingMode(Boolean(active));
     },
     { routes: OVERLAY_ROUTES }
   );
@@ -451,6 +510,71 @@ export function registerIpc(deps: IpcDependencies): void {
     },
     { routes: OVERLAY_ROUTES }
   );
+  handle(IPC.captureListWindows, () => capture.listWindows(), {
+    routes: CAPTURE_ENTRY_ROUTES
+  });
+  handle(
+    IPC.captureWindow,
+    (_event, sourceId: unknown, action: unknown) => {
+      if (typeof sourceId !== 'string' || sourceId.length < 1 || sourceId.length > 512) {
+        throw new Error('Invalid window source');
+      }
+      if (action !== undefined && !['edit', 'copy', 'save', 'print'].includes(String(action))) {
+        throw new Error('Invalid capture action');
+      }
+      if (deps.isRecordingActive()) throw new Error('Finish the recording first.');
+      return capture.captureWindow(sourceId, (action as CaptureAction | undefined) ?? 'edit');
+    },
+    { routes: CAPTURE_ENTRY_ROUTES }
+  );
+  handle(
+    IPC.captureWindowAt,
+    (_event, point: unknown) => {
+      if (!point || typeof point !== 'object') throw new Error('Invalid pointer');
+      const raw = point as Record<string, unknown>;
+      return capture.windowAtPoint({
+        x: finiteNumber(raw.x, -1e6, 1e6, 'pointer'),
+        y: finiteNumber(raw.y, -1e6, 1e6, 'pointer')
+      });
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureSelectionDragStart,
+    (event) => capture.beginSelectionDrag(event.sender.id),
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureSelectionDragStop,
+    (event) => capture.endSelectionDrag(event.sender.id),
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureShareSelection,
+    (event, payload: unknown) => {
+      if (payload === null || payload === undefined) {
+        capture.shareSelection(event.sender.id, null);
+        return;
+      }
+      if (typeof payload !== 'object') throw new Error('Invalid shared selection');
+      const raw = payload as Record<string, unknown>;
+      const rect = validateSelection(raw.globalRect);
+      if (raw.shape !== 'rect' && raw.shape !== 'ellipse') throw new Error('Invalid selection shape');
+      const shared: SharedSelection = {
+        originDisplayId: displayIdNumber(raw.originDisplayId),
+        globalRect: rect,
+        shape: raw.shape,
+        active: raw.active !== false
+      };
+      capture.shareSelection(event.sender.id, shared);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.captureDisplayImage,
+    (event, displayId: unknown) => capture.displayImage(event.sender.id, displayIdNumber(displayId)),
+    { routes: OVERLAY_ROUTES }
+  );
 
   handle(
     IPC.editorGetCapture,
@@ -468,6 +592,9 @@ export function registerIpc(deps: IpcDependencies): void {
     },
     { routes: EDITOR_ROUTES }
   );
+  handle(IPC.editorClipboardImage, () => clipboardImageDataUrl(), {
+    routes: EDITOR_ROUTES
+  });
   handle(
     IPC.editorSave,
     (event, request: SaveRequest) => {
@@ -571,6 +698,113 @@ export function registerIpc(deps: IpcDependencies): void {
     windows.showEditor(record.id);
     return record;
   });
+  handle(
+    IPC.libraryImportClipboard,
+    async () => {
+      const dataUrl = await clipboardImageDataUrl();
+      if (!dataUrl) return null;
+      const record = library.addCapture(dataUrl, 'clipboard');
+      windows.showEditor(record.id);
+      return record;
+    },
+    { routes: CAPTURE_ENTRY_ROUTES }
+  );
+  handle(
+    IPC.libraryOpenRecording,
+    (_event, id: unknown) => {
+      const record = library.getRecording(validateId(id));
+      if (!record) throw new Error('Recording not found');
+      windows.showRecordingEditor(record.id);
+    },
+    { routes: ['/home', '/gallery', '/recording', '/overlay'] }
+  );
+  handle(
+    IPC.libraryDeleteRecording,
+    (_event, id: unknown) => {
+      library.deleteRecording(validateId(id));
+    },
+    { routes: ['/home', '/gallery', '/recording'] }
+  );
+  handle(
+    IPC.librarySaveRecordingEdit,
+    (_event, raw: unknown) => {
+      if (!raw || typeof raw !== 'object') throw new Error('Invalid recording export');
+      const request = raw as Partial<RecordingSaveEditRequest>;
+      const buffer = byteBuffer(request.data, 4 * 1024 * 1024 * 1024);
+      if (!buffer) throw new Error('Invalid recording export data');
+      if (typeof request.mimeType !== 'string' || request.mimeType.length > 80) {
+        throw new Error('Invalid recording format');
+      }
+      const width = finiteNumber(request.width, 2, 100_000, 'width');
+      const height = finiteNumber(request.height, 2, 100_000, 'height');
+      const durationMs = finiteNumber(request.durationMs, 0, 24 * 60 * 60 * 1000, 'duration');
+      const fps = request.fps === 60 ? 60 : 30;
+      if (!['none', 'microphone', 'system', 'both'].includes(String(request.audioSource))) {
+        throw new Error('Invalid audio source');
+      }
+      return library.addEditedRecording(buffer, {
+        mimeType: request.mimeType,
+        width: Math.round(width),
+        height: Math.round(height),
+        fps,
+        durationMs: Math.round(durationMs),
+        hasAudio: request.hasAudio === true,
+        audioActive: request.audioActive === true,
+        audioSource: request.audioSource as RecordingSaveEditRequest['audioSource'],
+        suggestedName: typeof request.suggestedName === 'string' ? request.suggestedName.slice(0, 160) : undefined
+      });
+    },
+    { routes: RECORDING_EDITOR_ROUTES }
+  );
+  handle(
+    IPC.libraryTranscribeRecording,
+    (_event, id: unknown, language: unknown) => {
+      const clean = validateId(id);
+      if (typeof language !== 'string' || language.length > 24) throw new Error('Invalid language');
+      return transcribeRecording(library, clean, language);
+    },
+    { routes: RECORDING_EDITOR_ROUTES }
+  );
+  handle(
+    IPC.libraryBulkExport,
+    async (event, raw: unknown) => {
+      if (!raw || typeof raw !== 'object') throw new Error('Invalid export request');
+      const request = raw as Record<string, unknown>;
+      const captureIds = validateIdList(request.captureIds);
+      const recordingIds = validateIdList(request.recordingIds);
+      if (!captureIds.length && !recordingIds.length) {
+        return { canceled: true, exported: 0 };
+      }
+      const parent = BrowserWindow.fromWebContents(event.sender);
+      const options: Electron.OpenDialogOptions = {
+        title: 'Export selected items',
+        properties: ['openDirectory', 'createDirectory']
+      };
+      const result = parent
+        ? await dialog.showOpenDialog(parent, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths[0]) {
+        return { canceled: true, exported: 0 };
+      }
+      const exported = library.bulkExport(captureIds, recordingIds, result.filePaths[0]);
+      return exported;
+    },
+    { routes: ['/home', '/gallery'] }
+  );
+  handle(
+    IPC.libraryBulkDelete,
+    (_event, raw: unknown): BulkDeleteResult => {
+      if (!raw || typeof raw !== 'object') throw new Error('Invalid delete request');
+      const request = raw as Record<string, unknown>;
+      return library.bulkDelete(validateIdList(request.captureIds), validateIdList(request.recordingIds));
+    },
+    { routes: ['/home', '/gallery'] }
+  );
+  handle(
+    IPC.libraryCleanup,
+    (): StorageCleanupResult => library.cleanupStorage(),
+    { routes: ['/home', '/gallery'] }
+  );
   handle(IPC.libraryOpenCaptures, () => shell.openPath(appPaths().captures));
 
   handle(IPC.updateCheck, (_event, manual: unknown) => updates.check(Boolean(manual)), {
@@ -635,6 +869,56 @@ export function registerIpc(deps: IpcDependencies): void {
     IPC.annotateSelectTool,
     (event, tool: unknown) => {
       deps.liveAnnotate.selectTool(event.sender.id, tool);
+    },
+    { routes: ANNOTATE_ROUTES }
+  );
+  handle(
+    IPC.annotateRememberDefaults,
+    async (_event, patch: unknown) => {
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+        throw new Error('Invalid live annotation defaults');
+      }
+      const raw = patch as Record<string, unknown>;
+      const allowed = [
+        'defaultTool',
+        'color',
+        'width',
+        'highlighterColor',
+        'highlighterWidth',
+        'textSize',
+        'textBold',
+        'textBackground',
+        'textOutline',
+        'noteColor',
+        'shapeFill',
+        'shapeDashed',
+        'emoji',
+        'showClicks',
+        'clickEffect',
+        'clickEffectTools',
+        'dimOpacity',
+        'autoClearSeconds',
+        'laserMode',
+        'magnifierSize',
+        'magnifierZoom',
+        'showPointerRing',
+        'toolbarOnEveryMonitor',
+        'toolbarFollowMouse',
+        'includeInRecording',
+        'reduceMotion'
+      ];
+      const clean: Record<string, unknown> = {};
+      for (const key of allowed) {
+        if (key in raw) clean[key] = raw[key];
+      }
+      if (Object.keys(clean).length === 0) return settings.get();
+      const previous = settings.get();
+      const next = settings.update({
+        ...previous,
+        annotate: { ...previous.annotate, ...clean }
+      });
+      await deps.applySettings(next, previous);
+      return next;
     },
     { routes: ANNOTATE_ROUTES }
   );
@@ -844,6 +1128,14 @@ export function registerIpc(deps: IpcDependencies): void {
     async (event) => {
       const recording = await deps.getRecording();
       return recording.discard(event.sender.id);
+    },
+    { routes: OVERLAY_ROUTES }
+  );
+  handle(
+    IPC.recordingDetach,
+    async (event) => {
+      const recording = await deps.getRecording();
+      return recording.detach(event.sender.id);
     },
     { routes: OVERLAY_ROUTES }
   );

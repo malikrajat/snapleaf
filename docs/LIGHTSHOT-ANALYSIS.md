@@ -140,11 +140,13 @@ for instant save, and instant upload disabled.
 ## What Snapleaf does differently
 
 - Original code, UI, icon and English copy; no Lightshot assets or branding.
-- Built-in **local** share server and gallery instead of a vendor cloud account.
+- Local-only, searchable gallery instead of a vendor cloud account — no upload/share
+  server, QR share window or public hosting.
 - No analytics or telemetry.
 - Modern editor with **redo, crop, zoom, clear markup**, and a visible labeled toolbar.
 - Explicit, searchable gallery with local storage controls.
-- Local-first privacy: screenshots stay on disk unless the user shares.
+- Local-first privacy: screenshots and recordings stay on disk alongside the app unless
+  the user chooses to copy or export them.
 
 See [FEATURE-PARITY.md](FEATURE-PARITY.md) for the line-by-line comparison and
 [REA-SETUP.md](REA-SETUP.md) for reproducing the analysis environment.

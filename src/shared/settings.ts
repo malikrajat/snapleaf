@@ -1,13 +1,15 @@
 import { DEFAULT_UPDATE_FEED, migrateUpdateFeed } from './update';
+import { normalizeLanguage } from './i18n';
 import { DEFAULT_LASER_HOTKEY, normalizeLaserHotkey } from './laser';
 import { DEFAULT_RECORDING_SETTINGS, normalizeRecordingSettings, type RecordingSettings } from './recording';
 
-export type ThemeMode = 'system' | 'light' | 'dark';
+export type ThemeMode = 'system' | 'light' | 'dark' | 'contrast';
 /** off: not started with Windows; tray: started hidden in the notification area; window: started with the home window open. */
 export type StartupMode = 'off' | 'tray' | 'window';
 export const STARTUP_MODES: readonly StartupMode[] = ['off', 'tray', 'window'];
 export type ImageFormat = 'png' | 'jpeg';
 export type ToolId =
+  | 'select'
   | 'pen'
   | 'line'
   | 'arrow'
@@ -17,8 +19,27 @@ export type ToolId =
   | 'text'
   | 'step'
   | 'blur'
+  | 'dim'
+  | 'spotlight'
   | 'eraser'
   | 'crop';
+
+export type EditorRedactionMode = 'pixelate' | 'blur';
+
+/** A reusable colour, stroke, font and redaction profile for the full editor. */
+export interface EditorPreset {
+  id: string;
+  name: string;
+  color: string;
+  width: number;
+  fontSize: number;
+  fontFamily: string;
+  fill: boolean;
+  rounded: boolean;
+  dashed: boolean;
+  redactionMode: EditorRedactionMode;
+  redactionStrength: number;
+}
 
 /** Tools available in the transparent live-annotation layer. */
 export type LiveAnnotateTool =
@@ -137,10 +158,20 @@ export const DEFAULT_LIVE_ANNOTATE_HOLD_KEYS: LiveAnnotateHoldKeys = {
 
 export type LiveAnnotateToolbarPosition = 'top' | 'bottom' | 'left' | 'right';
 export type LiveAnnotateLaserMode = 'line' | 'dot' | 'comet';
-export type LiveAnnotateSnapshotDestination = 'gallery' | 'folder' | 'file' | 'both';
+export const LIVE_ANNOTATE_CLICK_EFFECTS = ['ring', 'ripple', 'dot'] as const;
+export type LiveAnnotateClickEffect = (typeof LIVE_ANNOTATE_CLICK_EFFECTS)[number];
+export type LiveAnnotateSnapshotDestination =
+  | 'gallery'
+  | 'folder'
+  | 'file'
+  | 'both'
+  | 'clipboard'
+  | 'clipboard-gallery';
 export type LiveAnnotateSnapshotFormat = 'png' | 'jpeg';
 /** clear: drawings are discarded; hide: drawings come back next time; ask: show a choice. */
 export type LiveAnnotateCloseBehavior = 'clear' | 'hide' | 'ask';
+/** Screen dim quick presets (fractions of the 0-0.6 dim range). */
+export const LIVE_ANNOTATE_DIM_PRESETS = [0, 0.1, 0.2, 0.3] as const;
 
 export interface LiveAnnotateSettings {
   enabled: boolean;
@@ -171,17 +202,64 @@ export interface LiveAnnotateSettings {
   compactToolbar: boolean;
   startCollapsed: boolean;
   showSystemCursor: boolean;
+  showPointerRing: boolean;
   highContrastToolbar: boolean;
   showClicks: boolean;
+  clickEffect: LiveAnnotateClickEffect;
+  /** Tools that show the click highlight; omit a tool to disable it there. */
+  clickEffectTools: LiveAnnotateTool[];
   /** 0 is fully transparent; 0.6 is a strong dim. */
   dimOpacity: number;
+  /** How long after the last change drawings are cleared; 0 never clears. */
+  autoClearSeconds: number;
   laserMode: LiveAnnotateLaserMode;
   magnifierSize: number;
   magnifierZoom: number;
+  /** Show the floating toolbar on every connected display at once. */
+  toolbarOnEveryMonitor: boolean;
+  /** Move the floating toolbar to the display under the pointer automatically. */
+  toolbarFollowMouse: boolean;
+  /** Keep the live ink layer visible and captured while a screen recording runs. */
+  includeInRecording: boolean;
+  /** Reduce click, laser and reaction animations for motion-sensitive viewers. */
+  reduceMotion: boolean;
   snapshotDestination: LiveAnnotateSnapshotDestination;
   snapshotFormat: LiveAnnotateSnapshotFormat;
   closeBehavior: LiveAnnotateCloseBehavior;
 }
+
+/** Settings the toolbar remembers from the last live session. */
+export type LiveAnnotateRememberPatch = Partial<
+  Pick<
+    LiveAnnotateSettings,
+    | 'defaultTool'
+    | 'color'
+    | 'width'
+    | 'highlighterColor'
+    | 'highlighterWidth'
+    | 'textSize'
+    | 'textBold'
+    | 'textBackground'
+    | 'textOutline'
+    | 'noteColor'
+    | 'shapeFill'
+    | 'shapeDashed'
+    | 'emoji'
+    | 'showClicks'
+    | 'clickEffect'
+    | 'clickEffectTools'
+    | 'dimOpacity'
+    | 'autoClearSeconds'
+    | 'laserMode'
+    | 'magnifierSize'
+    | 'magnifierZoom'
+    | 'showPointerRing'
+    | 'toolbarOnEveryMonitor'
+    | 'toolbarFollowMouse'
+    | 'includeInRecording'
+    | 'reduceMotion'
+  >
+>;
 
 export interface HotkeyBinding {
   enabled: boolean;
@@ -205,6 +283,8 @@ export interface Settings {
     startup: StartupMode;
     notifications: boolean;
     singleClickTray: boolean;
+    /** Write opt-in local crash reports when a renderer/main error occurs. */
+    crashReports: boolean;
   };
   capture: {
     includeCursor: boolean;
@@ -221,6 +301,7 @@ export interface Settings {
     defaultWidth: number;
     showLabels: boolean;
     fontFamily: string;
+    presets: EditorPreset[];
   };
   save: {
     directory: string;
@@ -260,6 +341,7 @@ export interface Settings {
 }
 
 export const TOOL_IDS: ToolId[] = [
+  'select',
   'pen',
   'line',
   'arrow',
@@ -269,8 +351,52 @@ export const TOOL_IDS: ToolId[] = [
   'text',
   'step',
   'blur',
+  'dim',
+  'spotlight',
   'eraser',
   'crop'
+];
+
+export const DEFAULT_EDITOR_PRESETS: readonly EditorPreset[] = [
+  {
+    id: 'preset_teaching',
+    name: 'Teaching',
+    color: '#ff3b30',
+    width: 4,
+    fontSize: 28,
+    fontFamily: 'system-ui, sans-serif',
+    fill: false,
+    rounded: true,
+    dashed: false,
+    redactionMode: 'pixelate',
+    redactionStrength: 8
+  },
+  {
+    id: 'preset_demo',
+    name: 'Demo',
+    color: '#ffcc00',
+    width: 6,
+    fontSize: 32,
+    fontFamily: 'system-ui, sans-serif',
+    fill: true,
+    rounded: true,
+    dashed: false,
+    redactionMode: 'blur',
+    redactionStrength: 12
+  },
+  {
+    id: 'preset_review',
+    name: 'Review',
+    color: '#007aff',
+    width: 3,
+    fontSize: 22,
+    fontFamily: '"Segoe UI", sans-serif',
+    fill: false,
+    rounded: false,
+    dashed: true,
+    redactionMode: 'pixelate',
+    redactionStrength: 6
+  }
 ];
 
 export const COLOR_SWATCHES = [
@@ -304,7 +430,8 @@ export function createDefaultSettings(): Settings {
       language: 'en',
       startup: 'tray',
       notifications: true,
-      singleClickTray: true
+      singleClickTray: true,
+      crashReports: false
     },
     capture: {
       includeCursor: false,
@@ -320,7 +447,8 @@ export function createDefaultSettings(): Settings {
       defaultColor: '#ff3b30',
       defaultWidth: 4,
       showLabels: true,
-      fontFamily: 'system-ui, sans-serif'
+      fontFamily: 'system-ui, sans-serif',
+      presets: DEFAULT_EDITOR_PRESETS.map((preset) => ({ ...preset }))
     },
     save: {
       directory: '',
@@ -371,12 +499,20 @@ export function createDefaultSettings(): Settings {
       compactToolbar: false,
       startCollapsed: false,
       showSystemCursor: true,
+      showPointerRing: true,
       highContrastToolbar: false,
       showClicks: true,
+      clickEffect: 'ring',
+      clickEffectTools: [...LIVE_ANNOTATE_TOOLS],
       dimOpacity: 0,
+      autoClearSeconds: 0,
       laserMode: 'line',
       magnifierSize: 120,
       magnifierZoom: 2.4,
+      toolbarOnEveryMonitor: false,
+      toolbarFollowMouse: false,
+      includeInRecording: false,
+      reduceMotion: false,
       snapshotDestination: 'folder',
       snapshotFormat: 'png',
       closeBehavior: 'hide'
@@ -424,6 +560,17 @@ function asHexColor(value: unknown, fallback: string): string {
   return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : fallback;
 }
 
+function asToolList(value: unknown, fallback: readonly LiveAnnotateTool[]): LiveAnnotateTool[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const allowed = new Set(
+    value.filter(
+      (item): item is LiveAnnotateTool =>
+        typeof item === 'string' && LIVE_ANNOTATE_TOOLS.includes(item as LiveAnnotateTool)
+    )
+  );
+  return LIVE_ANNOTATE_TOOLS.filter((tool) => allowed.has(tool));
+}
+
 function asEmoji(value: unknown, fallback: string): string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 16
     ? value.trim()
@@ -464,6 +611,37 @@ function asHoldKeys(value: unknown): LiveAnnotateHoldKeys {
   if (laser === pointer) laser = DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.laser;
   if (eraser === pointer || eraser === laser) eraser = DEFAULT_LIVE_ANNOTATE_HOLD_KEYS.eraser;
   return { pointer, laser, eraser };
+}
+
+function asEditorPresets(value: unknown, fallback: readonly EditorPreset[]): EditorPreset[] {
+  if (!Array.isArray(value)) return fallback.map((preset) => ({ ...preset }));
+  const used = new Set<string>();
+  const presets: EditorPreset[] = [];
+  for (const item of value.slice(0, 24)) {
+    const raw = asRecord(item);
+    const name = asString(raw.name, '', 40).trim();
+    if (!name) continue;
+    let id =
+      typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(raw.id.trim())
+        ? raw.id.trim()
+        : `preset_${presets.length + 1}`;
+    while (used.has(id)) id = `${id}_${presets.length + 1}`;
+    used.add(id);
+    presets.push({
+      id,
+      name,
+      color: asHexColor(raw.color, '#ff3b30'),
+      width: asNumber(raw.width, 4, 1, 40),
+      fontSize: asNumber(raw.fontSize, 24, 8, 160),
+      fontFamily: asString(raw.fontFamily, 'system-ui, sans-serif', 120).trim() || 'system-ui, sans-serif',
+      fill: asBoolean(raw.fill, false),
+      rounded: asBoolean(raw.rounded, false),
+      dashed: asBoolean(raw.dashed, false),
+      redactionMode: asEnum(raw.redactionMode, ['pixelate', 'blur'] as const, 'pixelate'),
+      redactionStrength: asNumber(raw.redactionStrength, 8, 2, 20)
+    });
+  }
+  return presets;
 }
 
 function asNullableVersion(value: unknown): string | null {
@@ -531,11 +709,16 @@ export function normalizeSettings(input: unknown): Settings {
   return {
     version: 1,
     general: {
-      theme: asEnum(general.theme, ['system', 'light', 'dark'] as const, defaults.general.theme),
-      language: asString(general.language, defaults.general.language, 16),
+      theme: asEnum(
+        general.theme,
+        ['system', 'light', 'dark', 'contrast'] as const,
+        defaults.general.theme
+      ),
+      language: normalizeLanguage(general.language),
       startup: asEnum(general.startup, STARTUP_MODES, defaults.general.startup),
       notifications: asBoolean(general.notifications, defaults.general.notifications),
-      singleClickTray: asBoolean(general.singleClickTray, defaults.general.singleClickTray)
+      singleClickTray: asBoolean(general.singleClickTray, defaults.general.singleClickTray),
+      crashReports: asBoolean(general.crashReports, defaults.general.crashReports)
     },
     capture: {
       includeCursor: asBoolean(capture.includeCursor, defaults.capture.includeCursor),
@@ -551,7 +734,8 @@ export function normalizeSettings(input: unknown): Settings {
       defaultColor: asString(editor.defaultColor, defaults.editor.defaultColor, 32),
       defaultWidth: asNumber(editor.defaultWidth, defaults.editor.defaultWidth, 1, 40),
       showLabels: asBoolean(editor.showLabels, defaults.editor.showLabels),
-      fontFamily: asString(editor.fontFamily, defaults.editor.fontFamily, 120)
+      fontFamily: asString(editor.fontFamily, defaults.editor.fontFamily, 120),
+      presets: asEditorPresets(editor.presets, defaults.editor.presets)
     },
     save: {
       directory: asString(save.directory, defaults.save.directory, 1024),
@@ -611,12 +795,25 @@ export function normalizeSettings(input: unknown): Settings {
       compactToolbar: asBoolean(annotate.compactToolbar, defaults.annotate.compactToolbar),
       startCollapsed: asBoolean(annotate.startCollapsed, defaults.annotate.startCollapsed),
       showSystemCursor: asBoolean(annotate.showSystemCursor, defaults.annotate.showSystemCursor),
+      showPointerRing: asBoolean(annotate.showPointerRing, defaults.annotate.showPointerRing),
       highContrastToolbar: asBoolean(
         annotate.highContrastToolbar,
         defaults.annotate.highContrastToolbar
       ),
       showClicks: asBoolean(annotate.showClicks, defaults.annotate.showClicks),
+      clickEffect: asEnum(
+        annotate.clickEffect,
+        LIVE_ANNOTATE_CLICK_EFFECTS,
+        defaults.annotate.clickEffect
+      ),
+      clickEffectTools: asToolList(annotate.clickEffectTools, defaults.annotate.clickEffectTools),
       dimOpacity: asNumber(annotate.dimOpacity, defaults.annotate.dimOpacity, 0, 0.6),
+      autoClearSeconds: asNumber(
+        annotate.autoClearSeconds,
+        defaults.annotate.autoClearSeconds,
+        0,
+        3600
+      ),
       laserMode: asEnum(
         annotate.laserMode,
         ['line', 'dot', 'comet'] as const,
@@ -624,9 +821,22 @@ export function normalizeSettings(input: unknown): Settings {
       ),
       magnifierSize: asNumber(annotate.magnifierSize, defaults.annotate.magnifierSize, 80, 220),
       magnifierZoom: asNumber(annotate.magnifierZoom, defaults.annotate.magnifierZoom, 1.5, 5),
+      toolbarOnEveryMonitor: asBoolean(
+        annotate.toolbarOnEveryMonitor,
+        defaults.annotate.toolbarOnEveryMonitor
+      ),
+      toolbarFollowMouse: asBoolean(
+        annotate.toolbarFollowMouse,
+        defaults.annotate.toolbarFollowMouse
+      ),
+      includeInRecording: asBoolean(
+        annotate.includeInRecording,
+        defaults.annotate.includeInRecording
+      ),
+      reduceMotion: asBoolean(annotate.reduceMotion, defaults.annotate.reduceMotion),
       snapshotDestination: asEnum(
         annotate.snapshotDestination,
-        ['gallery', 'folder', 'file', 'both'] as const,
+        ['gallery', 'folder', 'file', 'both', 'clipboard', 'clipboard-gallery'] as const,
         defaults.annotate.snapshotDestination
       ),
       snapshotFormat: asEnum(

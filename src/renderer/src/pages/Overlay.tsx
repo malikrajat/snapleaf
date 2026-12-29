@@ -40,7 +40,15 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import type { CaptureAction, DisplayInfo, OcrLanguageReport, OverlayInit, SelectionRect } from '@shared/types';
+import type {
+  CaptureAction,
+  DisplayInfo,
+  OcrLanguageReport,
+  OverlayInit,
+  SelectionRect,
+  SharedSelection,
+  WindowCaptureInfo
+} from '@shared/types';
 import { COLOR_SWATCHES } from '@shared/settings';
 import type {
   RecordingAudioSource,
@@ -209,12 +217,23 @@ const INLINE_TOOLS: Array<{ id: InlineTool; label: string; icon: typeof PenLine;
   { id: 'eraser', label: 'Eraser', icon: Eraser, shortcut: 'E' }
 ];
 
-function relativeRect(start: Point, end: Point, viewport: Viewport): SelectionRect {
-  const x = clamp(Math.min(start.x, end.x), 0, viewport.width);
-  const y = clamp(Math.min(start.y, end.y), 0, viewport.height);
-  const right = clamp(Math.max(start.x, end.x), 0, viewport.width);
-  const bottom = clamp(Math.max(start.y, end.y), 0, viewport.height);
-  return { x, y, width: right - x, height: bottom - y };
+/** Selection drag can extend past this display for cross-monitor capture. */
+function relativeRectFree(start: Point, end: Point): SelectionRect {
+  return {
+    x: Math.min(start.x, end.x),
+    y: Math.min(start.y, end.y),
+    width: Math.abs(end.x - start.x),
+    height: Math.abs(end.y - start.y)
+  };
+}
+
+function loadOverlayImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Another display image could not be loaded'));
+    img.src = src;
+  });
 }
 
 function clampToRect(point: Point, rect: SelectionRect): Point {
@@ -359,6 +378,13 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [lassoPoints, setLassoPoints] = useState<Point[]>([]);
   const [lassoDrawing, setLassoDrawing] = useState(false);
   const [selectionDrag, setSelectionDrag] = useState<{ start: Point } | null>(null);
+  const [sharedSelection, setSharedSelection] = useState<SharedSelection | null>(null);
+  const [hoverWindow, setHoverWindow] = useState<{
+    title: string;
+    appName?: string;
+    rect: SelectionRect;
+  } | null>(null);
+  const [freezeIn, setFreezeIn] = useState(true);
   const [resize, setResize] = useState<ResizeState | null>(null);
   const [moveDrag, setMoveDrag] = useState<MoveDragState | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -382,7 +408,6 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const [recordWarnings, setRecordWarnings] = useState<string[]>([]);
   const [recordNotice, setRecordNotice] = useState<string | null>(null);
   const [recordElapsed, setRecordElapsed] = useState(0);
-  const [recordBytes, setRecordBytes] = useState(0);
   const [recordLevel, setRecordLevel] = useState(0);
   const [recordMuted, setRecordMuted] = useState(false);
   const [recordSaving, setRecordSaving] = useState(false);
@@ -443,6 +468,12 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const cancelTextRef = useRef(false);
   const textFocused = useRef(false);
   const readySent = useRef(false);
+  const windowClickRef = useRef<{
+    start: Point;
+    rect: SelectionRect;
+    pointerId: number;
+  } | null>(null);
+  const windowProbeRef = useRef({ at: 0, seq: 0 });
 
   recordPhaseRef.current = recordPhase;
   recordResultRef.current = recordResult;
@@ -528,6 +559,23 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   }, []);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => setFreezeIn(false), 220);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    return api.capture.onSharedSelection((payload) => {
+      setSharedSelection(payload && payload.active ? payload : null);
+    });
+  }, []);
+
+  useEffect(() => {
+    return api.recording.onInput((event) => {
+      pipelineRef.current?.handleInput(event);
+    });
+  }, []);
+
+  useEffect(() => {
     marchInput.current = {
       ...marchInput.current,
       recording:
@@ -561,7 +609,57 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     ctx.fillStyle = `rgba(5, 8, 12, ${init.settings.capture.dimOpacity})`;
     ctx.fillRect(0, 0, width, height);
 
-    if (!selection || selection.width <= 0 || selection.height <= 0) return;
+    if (
+      sharedSelection &&
+      init &&
+      (!selection || selection.width <= 0 || selection.height <= 0) &&
+      sharedSelection.active
+    ) {
+      const local = {
+        x: sharedSelection.globalRect.x - init.display.bounds.x,
+        y: sharedSelection.globalRect.y - init.display.bounds.y,
+        width: sharedSelection.globalRect.width,
+        height: sharedSelection.globalRect.height
+      };
+      if (local.x + local.width > 0 && local.y + local.height > 0 && local.x < width && local.y < height) {
+        ctx.save();
+        traceSelectionPath(ctx, sharedSelection.shape === 'ellipse' ? 'ellipse' : 'rect', local, []);
+        ctx.clip();
+        ctx.drawImage(image, 0, 0, width, height);
+        ctx.restore();
+        ctx.save();
+        traceSelectionPath(ctx, sharedSelection.shape === 'ellipse' ? 'ellipse' : 'rect', local, []);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (!selection || selection.width <= 0 || selection.height <= 0) {
+      if (hoverWindow) {
+        const rect = hoverWindow.rect;
+        ctx.save();
+        ctx.fillStyle = 'rgba(30, 144, 255, 0.16)';
+        ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+        ctx.strokeStyle = '#4aa8ff';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 5]);
+        ctx.strokeRect(rect.x, rect.y, rect.width, rect.height);
+        ctx.setLineDash([]);
+        const label = hoverWindow.title;
+        ctx.font = '600 12px system-ui, sans-serif';
+        const textWidth = Math.min(rect.width - 12, ctx.measureText(label).width);
+        const labelY = Math.max(6, rect.y - 26);
+        ctx.fillStyle = 'rgba(8, 14, 22, 0.88)';
+        ctx.fillRect(rect.x, labelY, Math.min(rect.width, textWidth + 20), 22);
+        ctx.fillStyle = '#f4f7fb';
+        ctx.fillText(label, rect.x + 10, labelY + 15, Math.max(20, rect.width - 20));
+        ctx.restore();
+      }
+      return;
+    }
 
     const liveScroll = scrollPhase === 'capturing' || scrollPhase === 'finishing';
     const liveRecording =
@@ -611,7 +709,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         ctx.fillRect(handlePoint.x - handle / 2, handlePoint.y - handle / 2, handle, handle);
       }
     }
-  }, [annotations, draft, image, init, lassoDrawing, lassoPoints, recordPhase, scrollPhase, selection, selectionShape]);
+  }, [annotations, draft, hoverWindow, image, init, lassoDrawing, lassoPoints, recordPhase, scrollPhase, selection, selectionShape, sharedSelection]);
 
   useEffect(() => {
     draw();
@@ -776,6 +874,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     }
     setSelectionShape(selectionMode);
     setLassoPoints([]);
+    windowClickRef.current = null;
+    setHoverWindow(null);
+    api.capture.shareSelection(null);
     setSelectionDrag({ start: p });
     setSelection({ x: p.x, y: p.y, width: 0, height: 0 });
   };
@@ -805,6 +906,11 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         return;
       }
       if (!selection || selection.width < 4 || selection.height < 4) {
+        if (hoverWindow && selectionMode !== 'lasso') {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          windowClickRef.current = { start: p, rect: hoverWindow.rect, pointerId: event.pointerId };
+          return;
+        }
         beginSelection(p, event);
         return;
       }
@@ -886,6 +992,15 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const p = point(event);
     setCursor(p);
+    const pendingWindow = windowClickRef.current;
+    if (pendingWindow) {
+      if (Math.hypot(p.x - pendingWindow.start.x, p.y - pendingWindow.start.y) > 4) {
+        windowClickRef.current = null;
+        beginSelection(pendingWindow.start, event);
+        setSelection(relativeRectFree(pendingWindow.start, p));
+      }
+      return;
+    }
     if (lassoDrawing) {
       if ((event.buttons & 1) === 0) return;
       const last = lassoPoints[lassoPoints.length - 1];
@@ -897,8 +1012,58 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       return;
     }
     if (selectionDrag) {
-      setSelection(relativeRect(selectionDrag.start, p, viewport));
+      const rect = relativeRectFree(selectionDrag.start, {
+        x: event.clientX,
+        y: event.clientY
+      });
+      setSelection(rect);
+      if (init) {
+        api.capture.shareSelection({
+          originDisplayId: init.display.id,
+          globalRect: {
+            x: init.display.bounds.x + rect.x,
+            y: init.display.bounds.y + rect.y,
+            width: rect.width,
+            height: rect.height
+          },
+          shape: selectionMode === 'ellipse' ? 'ellipse' : 'rect',
+          active: true
+        });
+      }
       return;
+    }
+    if (recordPhase === 'idle' && scrollPhase === 'idle' && !selection && !lassoPending && init) {
+      const probe = windowProbeRef.current;
+      const now = performance.now();
+      if (now - probe.at > 140) {
+        probe.at = now;
+        const seq = ++probe.seq;
+        void api.capture
+          .windowAtPoint({
+            x: init.display.bounds.x + p.x,
+            y: init.display.bounds.y + p.y
+          })
+          .then((info: WindowCaptureInfo | null) => {
+            if (windowProbeRef.current.seq !== seq) return;
+            if (!info?.bounds) {
+              setHoverWindow(null);
+              return;
+            }
+            setHoverWindow({
+              title: info.title,
+              appName: info.appName,
+              rect: {
+                x: info.bounds.x - init.display.bounds.x,
+                y: info.bounds.y - init.display.bounds.y,
+                width: info.bounds.width,
+                height: info.bounds.height
+              }
+            });
+          })
+          .catch(() => undefined);
+      }
+    } else if (hoverWindow && selection) {
+      setHoverWindow(null);
     }
     if (moveDrag) {
       const initial = moveDrag.initial;
@@ -935,6 +1100,22 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       x: clamp(clientX, 0, window.innerWidth),
       y: clamp(clientY, 0, window.innerHeight)
     };
+    if (windowClickRef.current) {
+      const pending = windowClickRef.current;
+      windowClickRef.current = null;
+      setHoverWindow(null);
+      setSelection(pending.rect);
+      setSelectionShape('rect');
+      setSelectionMode('rect');
+      setLassoPoints([]);
+      setAnnotations([]);
+      setPast([]);
+      setFuture([]);
+      setDraft(null);
+      setPanel(null);
+      setTool('move');
+      return;
+    }
     if (erasing.current) {
       erasing.current = false;
       eraseSnapshot.current = null;
@@ -957,7 +1138,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       return;
     }
     if (selectionDrag) {
-      const rect = relativeRect(selectionDrag.start, p, viewport);
+      api.capture.shareSelection(null);
+      const end = { x: clientX, y: clientY };
+      const rect = relativeRectFree(selectionDrag.start, end);
       setSelectionDrag(null);
       if (rect.width < 8 || rect.height < 8) setSelection(null);
       else {
@@ -1006,7 +1189,15 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   useEffect(() => {
     const onPointerUp = (event: PointerEvent) => {
-      if (selectionDrag || resize || moveDrag || annotationStart.current || erasing.current || lassoDrawing) {
+      if (
+        selectionDrag ||
+        resize ||
+        moveDrag ||
+        annotationStart.current ||
+        erasing.current ||
+        lassoDrawing ||
+        windowClickRef.current
+      ) {
         void finishPointerAt(event.clientX, event.clientY);
       }
     };
@@ -1167,12 +1358,91 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   };
 
   const renderAnnotatedCrop = useCallback(
-    (extra?: Annotation, options?: { clean?: boolean }): { dataUrl: string; width: number; height: number } => {
+    async (
+      extra?: Annotation,
+      options?: { clean?: boolean }
+    ): Promise<{ dataUrl: string; width: number; height: number }> => {
       if (!image || !selection) throw new Error('Select an area first');
       const scaleXRatio = image.naturalWidth / viewport.width;
       const scaleYRatio = image.naturalHeight / viewport.height;
       const outputWidth = Math.max(1, Math.round(selection.width * scaleXRatio));
       const outputHeight = Math.max(1, Math.round(selection.height * scaleYRatio));
+      const crossesDisplays =
+        selection.x < -0.5 ||
+        selection.y < -0.5 ||
+        selection.x + selection.width > viewport.width + 0.5 ||
+        selection.y + selection.height > viewport.height + 0.5;
+      if (crossesDisplays && init && selectionShape !== 'lasso') {
+        const canvas = document.createElement('canvas');
+        canvas.width = outputWidth;
+        canvas.height = outputHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Could not prepare the image');
+        ctx.imageSmoothingEnabled = true;
+        if (options?.clean) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, outputWidth, outputHeight);
+        }
+        const selectionGlobalX = init.display.bounds.x + selection.x;
+        const selectionGlobalY = init.display.bounds.y + selection.y;
+        const scaleXOut = outputWidth / selection.width;
+        const scaleYOut = outputHeight / selection.height;
+        ctx.save();
+        if (selectionShape === 'ellipse') {
+          ctx.beginPath();
+          ctx.ellipse(outputWidth / 2, outputHeight / 2, outputWidth / 2, outputHeight / 2, 0, 0, Math.PI * 2);
+          ctx.clip();
+        }
+        for (const display of init.displays) {
+          const left = Math.max(selectionGlobalX, display.bounds.x);
+          const top = Math.max(selectionGlobalY, display.bounds.y);
+          const right = Math.min(selectionGlobalX + selection.width, display.bounds.x + display.bounds.width);
+          const bottom = Math.min(selectionGlobalY + selection.height, display.bounds.y + display.bounds.height);
+          if (right <= left || bottom <= top) continue;
+          let sourceImage: HTMLImageElement = image;
+          let sourceDisplay = display;
+          if (display.id !== init.display.id) {
+            const fetched = await api.capture.displayImage(display.id);
+            sourceDisplay = fetched.display;
+            sourceImage = await loadOverlayImage(fetched.dataUrl);
+          }
+          const sourceScaleX = sourceImage.naturalWidth / Math.max(1, sourceDisplay.bounds.width);
+          const sourceScaleY = sourceImage.naturalHeight / Math.max(1, sourceDisplay.bounds.height);
+          ctx.drawImage(
+            sourceImage,
+            (left - sourceDisplay.bounds.x) * sourceScaleX,
+            (top - sourceDisplay.bounds.y) * sourceScaleY,
+            (right - left) * sourceScaleX,
+            (bottom - top) * sourceScaleY,
+            (left - selectionGlobalX) * scaleXOut,
+            (top - selectionGlobalY) * scaleYOut,
+            (right - left) * scaleXOut,
+            (bottom - top) * scaleYOut
+          );
+        }
+        ctx.restore();
+        if (!options?.clean) {
+          ctx.save();
+          if (selectionShape === 'ellipse') {
+            ctx.beginPath();
+            ctx.ellipse(outputWidth / 2, outputHeight / 2, outputWidth / 2, outputHeight / 2, 0, 0, Math.PI * 2);
+            ctx.clip();
+          }
+          ctx.scale(scaleXOut, scaleYOut);
+          ctx.translate(-selection.x, -selection.y);
+          for (const annotation of annotations) drawAnnotation(ctx, annotation);
+          if (extra) drawAnnotation(ctx, extra);
+          ctx.restore();
+        }
+        if (!options?.clean && init.settings.capture.includeCursor) {
+          const localX = (cursor.x - selection.x) * scaleXOut;
+          const localY = (cursor.y - selection.y) * scaleYOut;
+          if (localX >= 0 && localY >= 0 && localX < outputWidth && localY < outputHeight) {
+            drawCursor(ctx, localX, localY, Math.max(1, scaleXOut));
+          }
+        }
+        return { dataUrl: canvas.toDataURL('image/png'), width: outputWidth, height: outputHeight };
+      }
       const canvas = document.createElement('canvas');
       canvas.width = outputWidth;
       canvas.height = outputHeight;
@@ -1245,7 +1515,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       setOcrSavedPath(null);
       setOcrCopied(false);
       try {
-        const rendered = renderAnnotatedCrop(undefined, { clean: true });
+        const rendered = await renderAnnotatedCrop(undefined, { clean: true });
         const result = await api.ocr.recognize({
           dataUrl: rendered.dataUrl,
           language: language || undefined
@@ -1318,7 +1588,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       setSubmitting(true);
       try {
         const extra = pendingText();
-        const rendered = renderAnnotatedCrop(extra ?? undefined);
+        const rendered = await renderAnnotatedCrop(extra ?? undefined);
         await api.capture.confirm({
           sessionId: init.sessionId,
           displayId: init.display.id,
@@ -1449,7 +1719,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       return;
     }
     if (recordPhaseRef.current !== 'idle' || scrollPhaseRef.current !== 'idle' || submitting) return;
-    const settings = initial.settings.recording;
+    const recordingSettings = initial.settings.recording;
+    const settings = recordingSettings;
     const container = recordingContainerFor(settings.format);
     const output = recordingOutputFor(settings.format);
     const region: RecordingRegion = {
@@ -1477,7 +1748,6 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     recordResultRef.current = null;
     setRecordSavedPath(null);
     setRecordElapsed(0);
-    setRecordBytes(0);
     setRecordLevel(0);
     setRecordGifProgress(null);
     setRecordGifStatus(null);
@@ -1514,6 +1784,10 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         microphoneLabel: micDeviceLabel,
         systemAudio: report.systemAudio,
         platform: report.platform,
+        cameraBubble: recordingSettings.cameraBubble,
+        cameraPosition: recordingSettings.cameraPosition,
+        cursorEmphasis: recordingSettings.cursorEmphasis,
+        clickHighlights: recordingSettings.clickHighlights,
         onMicrophonePermission: async () => {
           await api.recording.requestMicrophoneAccess();
         },
@@ -1523,10 +1797,9 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
           setRecordIssue({ message });
           stopRecordingRef.current();
         },
-        onTick: (elapsedMs, level, bytes) => {
+        onTick: (elapsedMs, level) => {
           setRecordElapsed(elapsedMs);
           setRecordLevel(level);
-          setRecordBytes(bytes);
         }
       });
       pipelineRef.current = pipeline;
@@ -1540,6 +1813,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       }
       if (recordMuted) pipeline.setMuted(true);
       api.capture.setRecordingMode(true);
+      api.capture.setRecordingAnnotations(true);
       setTool('move');
       updateRecordPhase('recording');
       await nextPaint();
@@ -1553,6 +1827,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       await pipeline?.dispose();
       if (begun) {
         api.capture.setRecordingMode(false);
+        api.capture.setRecordingAnnotations(false);
         await api.recording.discard().catch(() => undefined);
       }
       updateRecordPhase('idle');
@@ -1636,6 +1911,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         recordGifBytesRef.current = null;
         setTool('move');
         api.capture.setRecordingMode(false);
+        api.capture.setRecordingAnnotations(false);
         updateRecordPhase('ready');
         if (finishRequest.audioActive) {
           await api.recording.markPermission('microphone', true).catch(() => undefined);
@@ -1643,6 +1919,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       } catch (error) {
         pipelineRef.current = null;
         await api.recording.discard().catch(() => undefined);
+        api.capture.setRecordingMode(false);
+        api.capture.setRecordingAnnotations(false);
         updateRecordPhase('idle');
         setRecordIssue({ message: errorMessage(error) });
       }
@@ -1743,6 +2021,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setRecordIssue(null);
     setRecordMuted(false);
     api.capture.setRecordingMode(false);
+    api.capture.setRecordingAnnotations(false);
     updateRecordPhase('idle');
     setNativeInteractive(true);
   }, [setNativeInteractive, updateRecordPhase]);
@@ -1936,6 +2215,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   const cancel = useCallback(() => {
     closeOcr();
+    api.capture.shareSelection(null);
     if (scrollPhaseRef.current !== 'idle') {
       // The full-page dock handles its own cancel path; do not tear down the
       // whole capture when the user closes a running stitch.
@@ -1956,6 +2236,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   const redraw = () => {
     closeOcr();
+    api.capture.shareSelection(null);
     setSelection(null);
     setSelectionDrag(null);
     setResize(null);
@@ -1969,6 +2250,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     setDraft(null);
     setTextEditor(null);
     setPanel(null);
+    windowClickRef.current = null;
+    setHoverWindow(null);
     annotationStart.current = null;
   };
 
@@ -1991,6 +2274,16 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       void api.capture.selectDisplay(init.display.id, true).catch(() => undefined);
     }
   }, [applyFullSelection, init]);
+
+  // A finished (or in-progress) selection belongs to this display. Release all
+  // other monitors so they show the live desktop and accept input again; clear
+  // the isolation again if the selection is removed/redrawn.
+  const selectionOwnsDisplay = Boolean(
+    selection && selection.width >= 8 && selection.height >= 8
+  );
+  useEffect(() => {
+    void api.capture.setDisplayIsolated(selectionOwnsDisplay).catch(() => undefined);
+  }, [selectionOwnsDisplay]);
 
   useEffect(() => {
     const off = api.capture.onSelectDisplay((target) => {
@@ -2275,6 +2568,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   useEffect(() => {
     return () => {
       const hadRecording = recordPhaseRef.current !== 'idle' || Boolean(recordResultRef.current);
+      api.capture.shareSelection(null);
       nativeInteractiveRef.current = true;
       api.capture.setInteractive(true);
       recordGifAbortRef.current?.abort();
@@ -2292,7 +2586,10 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
       void pipelineRef.current?.dispose();
       pipelineRef.current = null;
       if (hadRecording) {
-        void api.recording.discard().catch(() => undefined);
+        api.capture.setRecordingAnnotations(false);
+        // Keep a finished library recording on normal unmount; explicit
+        // Discard still deletes it through recording.discard().
+        void api.recording.detach().catch(() => undefined);
       }
     };
   }, []);
@@ -2342,8 +2639,14 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
   // The shape strip sits a full grab radius above the top edge so reaching for
   // the north-west handle never lands on a shape button instead.
   const SHAPE_GAP = 14;
-  const selectionRight = selection ? selection.x + selection.width : 0;
-  const selectionBottom = selection ? selection.y + selection.height : 0;
+  const visibleSelectionLeft = selection ? clamp(selection.x, 0, viewport.width) : 0;
+  const visibleSelectionTop = selection ? clamp(selection.y, 0, viewport.height) : 0;
+  const selectionRight = selection
+    ? clamp(selection.x + selection.width, 0, viewport.width)
+    : 0;
+  const selectionBottom = selection
+    ? clamp(selection.y + selection.height, 0, viewport.height)
+    : 0;
 
   let railLeft = 0;
   let railTop = 0;
@@ -2361,17 +2664,17 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     // Prefer touching the right edge; flip left when the display runs out. The
     // small gap keeps the middle-right resize handle clickable.
     railLeft = selectionRight + RAIL_GAP;
-    if (railLeft + RAIL_W > viewport.width) railLeft = selection.x - RAIL_W - RAIL_GAP;
+    if (railLeft + RAIL_W > viewport.width) railLeft = visibleSelectionLeft - RAIL_W - RAIL_GAP;
     if (railLeft < 0) railLeft = Math.max(0, selectionRight - RAIL_W - RAIL_GAP);
 
     // Prefer touching the top edge; settle upward when the selection is low.
-    railTop = selection.y;
+    railTop = visibleSelectionTop;
     if (railTop + RAIL_H > viewport.height) railTop = Math.max(0, selectionBottom - RAIL_H);
 
     // Prefer touching the bottom edge, then the top edge, then inside. The gap
     // keeps the middle-bottom resize handle clickable.
     actionTop = selectionBottom + BAR_GAP;
-    if (actionTop + BAR_H > viewport.height) actionTop = selection.y - BAR_H - BAR_GAP;
+    if (actionTop + BAR_H > viewport.height) actionTop = visibleSelectionTop - BAR_H - BAR_GAP;
     if (actionTop < 0) actionTop = Math.max(0, selectionBottom - BAR_H - BAR_GAP);
 
     // Right-align under the selection; keep it on screen.
@@ -2382,11 +2685,11 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     // The shape switcher uses the same square, icon-only strip as the rail and
     // the action bar. Keep its left edge on the selection's left edge so the
     // strip still reads as attached to the box.
-    shapeBarLeft = clamp(selection.x, 0, Math.max(0, viewport.width - SHAPE_W));
+    shapeBarLeft = clamp(visibleSelectionLeft, 0, Math.max(0, viewport.width - SHAPE_W));
     shapeBarTop =
-      selection.y >= SHAPE_H + SHAPE_GAP + 8
-        ? selection.y - SHAPE_H - SHAPE_GAP
-        : Math.min(selection.y + SHAPE_GAP, Math.max(0, viewport.height - SHAPE_H));
+      visibleSelectionTop >= SHAPE_H + SHAPE_GAP + 8
+        ? visibleSelectionTop - SHAPE_H - SHAPE_GAP
+        : Math.min(visibleSelectionTop + SHAPE_GAP, Math.max(0, viewport.height - SHAPE_H));
 
     recordingDockLeft = clamp(
       selectionRight - RECORDING_DOCK_W,
@@ -2395,7 +2698,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     );
     recordingDockTop = selectionBottom + 8;
     if (recordingDockTop + RECORDING_DOCK_H > viewport.height - 8) {
-      recordingDockTop = selection.y - RECORDING_DOCK_H - 8;
+      recordingDockTop = visibleSelectionTop - RECORDING_DOCK_H - 8;
     }
     if (recordingDockTop < 8) {
       recordingDockTop = clamp(
@@ -2412,7 +2715,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
     );
     ocrDockTop = selectionBottom + 8;
     if (ocrDockTop + OCR_DOCK_H > viewport.height - 8) {
-      ocrDockTop = selection.y - OCR_DOCK_H - 8;
+      ocrDockTop = visibleSelectionTop - OCR_DOCK_H - 8;
     }
     if (ocrDockTop < 8) {
       ocrDockTop = clamp(
@@ -2469,7 +2772,7 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
 
   return (
     <div
-      className="capture-overlay"
+      className={`capture-overlay ${freezeIn ? 'is-freezing' : ''}`}
       onMouseEnter={() => {
         if (recordPhase === 'idle' && scrollPhase === 'idle') api.capture.focus();
       }}
@@ -2487,6 +2790,8 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
         onPointerMove={onPointerMove}
         onPointerCancel={() => {
           if (moveDrag) setSelection(moveDrag.initial);
+          if (selectionDrag) api.capture.shareSelection(null);
+          windowClickRef.current = null;
           setSelectionDrag(null);
           setResize(null);
           setMoveDrag(null);
@@ -3127,6 +3432,15 @@ function OverlaySession({ initial }: { initial: OverlayInit }) {
                         <FolderOpen size={14} />
                       </button>
                     ) : null}
+                    <button
+                      type="button"
+                      className="recording-dock-button"
+                      title="Open trim, captions and timeline annotations"
+                      onClick={() => void api.library.openRecording(recordResult.id)}
+                      disabled={recordGifProgress !== null}
+                    >
+                      Edit
+                    </button>
                     <button
                       type="button"
                       className="recording-dock-button"

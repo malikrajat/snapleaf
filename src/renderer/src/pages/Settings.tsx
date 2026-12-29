@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Briefcase,
   Check,
   ClipboardCopy,
-  Copy,
   Download,
   ExternalLink,
   FileText,
   FolderOpen,
   Globe2,
+  Heart,
   Highlighter,
-  Images,
   Info,
   Keyboard,
   Laptop,
@@ -33,7 +32,6 @@ import {
   Users
 } from 'lucide-react';
 import type {
-  HotkeyStatus,
   ReleaseNotesInfo,
   UpdateCheckResult,
   UpdateProgress
@@ -48,6 +46,8 @@ import type {
 import type { LiveAnnotateTool, Settings, ToolId } from '@shared/settings';
 import {
   FONT_STACKS,
+  LIVE_ANNOTATE_CLICK_EFFECTS,
+  LIVE_ANNOTATE_DIM_PRESETS,
   LIVE_ANNOTATE_TOOL_LABELS,
   LIVE_ANNOTATE_TOOLS,
   TOOL_IDS,
@@ -62,9 +62,12 @@ import {
   sortLaserHotkey
 } from '@shared/laser';
 import { formatFilename } from '@shared/format';
+import { SPONSOR_URL } from '@shared/links';
+import { translate } from '@shared/i18n';
 import { APP_VERSION } from '@shared/version';
 import { api, errorMessage } from '../lib/api';
 import { useAppInfo, useHotkeyStatus, useSettings, useUpdates } from '../lib/hooks';
+import { useConfirm } from '../lib/use-confirm';
 import { formatAccelerator } from '../lib/hotkey';
 import { toast } from '../lib/toast';
 import { Logo } from '../components/Logo';
@@ -164,6 +167,7 @@ const DEVELOPER_REFERENCES = [
 ];
 
 const TOOL_LABELS: Record<ToolId, string> = {
+  select: 'Select and move',
   pen: 'Pen',
   line: 'Line',
   arrow: 'Arrow',
@@ -172,7 +176,9 @@ const TOOL_LABELS: Record<ToolId, string> = {
   marker: 'Marker',
   text: 'Text',
   step: 'Numbered step',
-  blur: 'Pixelate',
+  blur: 'Pixelate / blur',
+  dim: 'Dim area',
+  spotlight: 'Spotlight',
   eraser: 'Eraser',
   crop: 'Crop'
 };
@@ -186,6 +192,9 @@ const HOTKEY_ROWS: Array<{ id: keyof Settings['hotkeys']; label: string; descrip
 export function SettingsPage() {
   const { settings, setSettings } = useSettings();
   const info = useAppInfo();
+  const isWindows = !info || info.platform === 'win32';
+  const platformName =
+    info?.platform === 'darwin' ? 'macOS' : info?.platform === 'linux' ? 'Linux' : 'Windows';
   const hotkeyStatuses = useHotkeyStatus();
   const {
     result: updateResult,
@@ -209,6 +218,11 @@ export function SettingsPage() {
   const [recordingReportNonce, setRecordingReportNonce] = useState(0);
   const [memoryStats, setMemoryStats] = useState<MemoryStats | null>(null);
   const [cleaningMemory, setCleaningMemory] = useState(false);
+  const editVersionRef = useRef(0);
+  const saveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const draftRef = useRef<Settings | null>(null);
+  const { confirm, confirmDialog } = useConfirm();
+  draftRef.current = draft;
 
   useEffect(() => {
     if (settings && !dirty) setDraft(settings);
@@ -258,17 +272,32 @@ export function SettingsPage() {
     };
   }, [section]);
 
+  const persistSettings = useCallback((snapshot: Settings) => {
+    const task = saveQueueRef.current
+      .catch(() => undefined)
+      .then(() => api.settings.update(snapshot));
+    saveQueueRef.current = task.catch(() => undefined);
+    return task;
+  }, []);
+
   useEffect(() => {
     if (!draft || !dirty) return;
+    const version = editVersionRef.current;
+    const snapshot = draft;
     const timer = window.setTimeout(async () => {
       setSaving(true);
       try {
-        const saved = await api.settings.update(draft);
-        setDraft(saved);
-        setSettings(saved);
-        setDirty(false);
-        setSaveError(null);
-        setSavedAt(Date.now());
+        const saved = await persistSettings(snapshot);
+        // Only apply the response when no newer local edit happened while it
+        // was in flight; otherwise the newer draft remains dirty and its own
+        // debounced save will persist it next.
+        if (editVersionRef.current === version) {
+          setDraft(saved);
+          setSettings(saved);
+          setDirty(false);
+          setSaveError(null);
+          setSavedAt(Date.now());
+        }
       } catch (reason) {
         setSaveError(errorMessage(reason));
       } finally {
@@ -276,7 +305,7 @@ export function SettingsPage() {
       }
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [draft, dirty, setSettings]);
+  }, [draft, dirty, persistSettings, setSettings]);
 
   const patch = <
     K extends
@@ -294,6 +323,7 @@ export function SettingsPage() {
     key: K,
     value: Partial<Settings[K]>
   ) => {
+    editVersionRef.current += 1;
     setDraft((current) => (current ? ({ ...current, [key]: { ...current[key], ...value } } as Settings) : current));
     setDirty(true);
   };
@@ -302,10 +332,13 @@ export function SettingsPage() {
     if (!draft) return;
     try {
       if (dirty) {
-        const saved = await api.settings.update(draft);
-        setDraft(saved);
-        setSettings(saved);
-        setDirty(false);
+        const version = editVersionRef.current;
+        const saved = await persistSettings(draftRef.current ?? draft);
+        if (editVersionRef.current === version) {
+          setDraft(saved);
+          setSettings(saved);
+          setDirty(false);
+        }
       }
       await checkForUpdates(true);
     } catch (reason) {
@@ -430,10 +463,13 @@ export function SettingsPage() {
     if (!draft) return;
     try {
       if (dirty) {
-        const saved = await api.settings.update(draft);
-        setDraft(saved);
-        setSettings(saved);
-        setDirty(false);
+        const version = editVersionRef.current;
+        const saved = await persistSettings(draftRef.current ?? draft);
+        if (editVersionRef.current === version) {
+          setDraft(saved);
+          setSettings(saved);
+          setDirty(false);
+        }
       }
       const active = await api.annotate.toggle();
       if (!active) toast('Turn on live annotation first.', 'info');
@@ -464,11 +500,36 @@ export function SettingsPage() {
     patch('annotate', { holdKeys: keys });
   };
 
+  const toggleClickEffectTool = (tool: LiveAnnotateTool, enabled: boolean) => {
+    if (!draft) return;
+    const next = new Set(draft.annotate.clickEffectTools);
+    if (enabled) next.add(tool);
+    else next.delete(tool);
+    patch('annotate', {
+      clickEffectTools: LIVE_ANNOTATE_TOOLS.filter((item) => next.has(item))
+    });
+  };
+
   const reset = async () => {
-    if (!window.confirm('Reset all Snapleaf settings to their defaults?')) return;
+    if (
+      !(await confirm({
+        title: 'Reset settings?',
+        message: 'Reset all Snapleaf settings to their defaults?',
+        confirmLabel: 'Reset',
+        danger: true
+      }))
+    ) {
+      return;
+    }
     try {
-      const next = await api.settings.reset();
+      editVersionRef.current += 1;
+      const task = saveQueueRef.current
+        .catch(() => undefined)
+        .then(() => api.settings.reset());
+      saveQueueRef.current = task.catch(() => undefined);
+      const next = await task;
       setDraft(next);
+      setSettings(next);
       setDirty(false);
       setSaveError(null);
       toast('Settings reset', 'success');
@@ -545,6 +606,8 @@ export function SettingsPage() {
   }
 
   const active = SECTIONS.find((item) => item.id === section) ?? SECTIONS[0];
+  const language = draft?.general.language ?? settings?.general.language ?? 'en';
+  const t = (key: string, fallback: string) => translate(language, key, fallback);
   const ActiveIcon = active.icon;
   const printScreenBound = usesBarePrintScreen(draft);
   const annotateStatus = hotkeyStatuses.find((item) => item.id === 'annotate');
@@ -562,17 +625,18 @@ export function SettingsPage() {
 
   return (
     <div className="settings-shell">
+      {confirmDialog}
       <header className="page-header">
         <div className="page-heading">
           <Logo size={26} />
           <div>
-            <h1>Settings</h1>
+            <h1>{t('settings.title', 'Settings')}</h1>
             <p>Make Snapleaf behave exactly how you work.</p>
           </div>
         </div>
         <div className="page-header-right">
           {status}
-          <button type="button" className="icon-button" title="Close settings" onClick={() => api.app.close()}>
+          <button type="button" className="icon-button" title="Close settings" aria-label="Close settings" onClick={() => api.app.close()}>
             <span aria-hidden="true">×</span>
           </button>
         </div>
@@ -590,7 +654,7 @@ export function SettingsPage() {
                 onClick={() => setSection(item.id)}
               >
                 <Icon size={17} />
-                {item.label}
+                {t(`settings.${item.id}`, item.label)}
               </button>
             );
           })}
@@ -601,7 +665,7 @@ export function SettingsPage() {
           <div className="settings-section-heading">
             <ActiveIcon size={20} />
             <div>
-              <h2>{active.label}</h2>
+              <h2>{t(`settings.${active.id}`, active.label)}</h2>
               <p>{sectionDescription(section)}</p>
             </div>
           </div>
@@ -613,7 +677,7 @@ export function SettingsPage() {
                 <div className="field-row">
                   <div>
                     <span className="field-label">Theme</span>
-                    <span className="field-help">Follow Windows or lock a theme.</span>
+                    <span className="field-help">Follow the system or lock a light, dark or high-contrast theme.</span>
                   </div>
                   <div className="segmented">
                     <button type="button" className={draft.general.theme === 'system' ? 'active' : ''} onClick={() => patch('general', { theme: 'system' })}>
@@ -625,15 +689,31 @@ export function SettingsPage() {
                     <button type="button" className={draft.general.theme === 'dark' ? 'active' : ''} onClick={() => patch('general', { theme: 'dark' })}>
                       <Moon size={15} /> Dark
                     </button>
+                    <button type="button" className={draft.general.theme === 'contrast' ? 'active' : ''} onClick={() => patch('general', { theme: 'contrast' })}>
+                      <Shield size={15} /> High contrast
+                    </button>
                   </div>
                 </div>
                 <div className="field-row">
                   <div>
                     <span className="field-label">Language</span>
-                    <span className="field-help">English ships today. The language layer is ready for community translations.</span>
+                    <span className="field-help">
+                      Interface language and direction. Arabic switches the layout to RTL; CJK fonts
+                      are included in the app font stacks.
+                    </span>
                   </div>
-                  <select value="en" disabled title="Additional translations are on the roadmap">
+                  <select
+                    value={draft.general.language}
+                    onChange={(event) => patch('general', { language: event.target.value })}
+                    aria-label="Interface language"
+                  >
                     <option value="en">English</option>
+                    <option value="hi">हिन्दी (Hindi)</option>
+                    <option value="es">Español (Spanish)</option>
+                    <option value="fr">Français (French)</option>
+                    <option value="ar">العربية (Arabic, RTL)</option>
+                    <option value="zh">中文 (Chinese)</option>
+                    <option value="ja">日本語 (Japanese)</option>
                   </select>
                 </div>
               </div>
@@ -642,7 +722,7 @@ export function SettingsPage() {
                 <h3>Startup & tray</h3>
                 <div className="field-row">
                   <div>
-                    <span className="field-label">Start with Windows</span>
+                    <span className="field-label">Start with {platformName}</span>
                     <span className="field-help">
                       Snapleaf starts when you sign in. Tray keeps the capture shortcuts ready without a window.
                       Applies in the installed app.
@@ -671,6 +751,12 @@ export function SettingsPage() {
                   onChange={(value) => patch('general', { notifications: value })}
                   label="Show native notifications"
                   description="Copy and save confirmations."
+                />
+                <Switch
+                  checked={draft.general.crashReports}
+                  onChange={(value) => patch('general', { crashReports: value })}
+                  label="Save opt-in local crash reports"
+                  description="Writes renderer and main-process error reports under the local logs folder. Off by default; nothing is uploaded."
                 />
               </div>
             </>
@@ -702,7 +788,7 @@ export function SettingsPage() {
                   checked={draft.capture.playSound}
                   onChange={(value) => patch('capture', { playSound: value })}
                   label="Play a sound with notifications"
-                  description="Uses the Windows notification sound."
+                  description="Uses the system notification sound."
                 />
                 <div className="field-row">
                   <div>
@@ -798,6 +884,45 @@ export function SettingsPage() {
                 <div className="preview-line">
                   Example: <code>{formatFilename(draft.save.filenamePattern)}.{draft.recording.format}</code>
                 </div>
+                <Switch
+                  checked={draft.recording.cameraBubble}
+                  onChange={(value) => patch('recording', { cameraBubble: value })}
+                  label="Camera bubble in recordings"
+                  description="Uses the default webcam and draws a circular bubble in a corner of the recorded video."
+                />
+                {draft.recording.cameraBubble ? (
+                  <div className="field-row">
+                    <div>
+                      <span className="field-label">Camera bubble position</span>
+                      <span className="field-help">Corner used when the bubble is drawn.</span>
+                    </div>
+                    <select
+                      value={draft.recording.cameraPosition}
+                      onChange={(event) =>
+                        patch('recording', {
+                          cameraPosition: event.target.value as Settings['recording']['cameraPosition']
+                        })
+                      }
+                    >
+                      <option value="top-left">Top left</option>
+                      <option value="top-right">Top right</option>
+                      <option value="bottom-left">Bottom left</option>
+                      <option value="bottom-right">Bottom right</option>
+                    </select>
+                  </div>
+                ) : null}
+                <Switch
+                  checked={draft.recording.cursorEmphasis}
+                  onChange={(value) => patch('recording', { cursorEmphasis: value })}
+                  label="Cursor emphasis ring"
+                  description="Draws a bright ring around the pointer in the recorded video, even while the overlay is click-through."
+                />
+                <Switch
+                  checked={draft.recording.clickHighlights}
+                  onChange={(value) => patch('recording', { clickHighlights: value })}
+                  label="Click highlights"
+                  description="Flashes a pulsing ring where you click while recording. Needs the global input hook."
+                />
               </div>
 
               <div className="settings-card">
@@ -928,8 +1053,9 @@ export function SettingsPage() {
                 </div>
                 <div className="settings-note">
                   <Info size={14} />
-                  Chunks are written to a temporary file while you record. Closing the capture overlay without downloading
-                  deletes the unsaved recording. Nothing leaves this computer.
+                  Chunks are written to a temporary file while you record. Finished recordings stay in the
+                  Gallery library (with trim, captions and timeline annotations) until you delete or discard
+                  them. Nothing leaves this computer.
                 </div>
               </div>
             </>
@@ -944,7 +1070,7 @@ export function SettingsPage() {
                   <span className="field-help">The tool selected when the editor opens.</span>
                 </div>
                 <select value={draft.editor.defaultTool} onChange={(event) => patch('editor', { defaultTool: event.target.value as ToolId })}>
-                  {TOOL_IDS.filter((tool) => tool !== 'crop').map((tool) => (
+                  {TOOL_IDS.filter((tool) => !['crop', 'select', 'dim', 'spotlight'].includes(tool)).map((tool) => (
                     <option key={tool} value={tool}>{TOOL_LABELS[tool]}</option>
                   ))}
                 </select>
@@ -1054,7 +1180,7 @@ export function SettingsPage() {
                   checked={draft.save.optimizePng}
                   onChange={(value) => patch('save', { optimizePng: value })}
                   label="Optimize PNG on save"
-                  description="Re-encodes the PNG through Chromium's encoder."
+                  description="Recompresses with adaptive PNG row filters and maximum zlib compression."
                 />
                 <Switch
                   checked={draft.save.openFolderAfterSave}
@@ -1108,23 +1234,32 @@ export function SettingsPage() {
                   <Keyboard size={15} /> Open the shortcut sheet
                 </button>
               </div>
-              <Switch
-                checked={draft.capture.takeOverPrintScreen}
-                onChange={(value) => patch('capture', { takeOverPrintScreen: value })}
-                label="Take over the Windows Print Screen key"
-                description={
-                  printScreenBound
-                    ? 'Turns off the Windows Snipping Tool binding for PrtSc while this is enabled. Sign out or restart once after the first change; Windows re-reads the key at sign-in. Turning this off restores the previous Windows setting.'
-                    : 'Assign PrintScreen to a shortcut above to use this. Other Windows shortcuts such as Win+Shift+S stay reserved by Windows.'
-                }
-                disabled={!printScreenBound}
-              />
-              <p className="settings-note">
-                <Info size={14} />
-                Windows owns some combinations permanently (Win+Shift+S, Win+G, and similar). No app
-                can register those through the normal global-shortcut API, so use a Ctrl, Alt, or
-                Shift combination for a guaranteed capture key.
-              </p>
+              {isWindows ? (
+                <>
+                  <Switch
+                    checked={draft.capture.takeOverPrintScreen}
+                    onChange={(value) => patch('capture', { takeOverPrintScreen: value })}
+                    label="Take over the Windows Print Screen key"
+                    description={
+                      printScreenBound
+                        ? 'Turns off the Windows Snipping Tool binding for PrtSc while this is enabled. Sign out or restart once after the first change; Windows re-reads the key at sign-in. Turning this off restores the previous Windows setting.'
+                        : 'Assign PrintScreen to a shortcut above to use this. Other Windows shortcuts such as Win+Shift+S stay reserved by Windows.'
+                    }
+                    disabled={!printScreenBound}
+                  />
+                  <p className="settings-note">
+                    <Info size={14} />
+                    Windows owns some combinations permanently (Win+Shift+S, Win+G, and similar). No app
+                    can register those through the normal global-shortcut API, so use a Ctrl, Alt, or
+                    Shift combination for a guaranteed capture key.
+                  </p>
+                </>
+              ) : (
+                <p className="settings-note">
+                  <Info size={14} />
+                  Global shortcuts use the operating system&apos;s permission prompts on {platformName}.
+                </p>
+              )}
               <p className="settings-note">
                 <Info size={14} />
                 The live annotation shortcut, drawing defaults and pointer behaviour are in
@@ -1589,6 +1724,8 @@ export function SettingsPage() {
                     <option value="folder">Save straight to the save folder</option>
                     <option value="file">Ask where to save</option>
                     <option value="both">Ask where to save + Gallery</option>
+                    <option value="clipboard">Copy to clipboard</option>
+                    <option value="clipboard-gallery">Copy to clipboard + Gallery</option>
                   </select>
                 </div>
                 <div className="field-row">
@@ -1734,6 +1871,12 @@ export function SettingsPage() {
                   description="Turn off for a clean presentation pointer while drawing."
                 />
                 <Switch
+                  checked={draft.annotate.showPointerRing}
+                  onChange={(value) => patch('annotate', { showPointerRing: value })}
+                  label="Pointer ring around the cursor"
+                  description="Draws a persistent contrast ring around the live system pointer."
+                />
+                <Switch
                   checked={draft.annotate.highContrastToolbar}
                   onChange={(value) => patch('annotate', { highContrastToolbar: value })}
                   label="High-contrast toolbar"
@@ -1742,9 +1885,47 @@ export function SettingsPage() {
                 <Switch
                   checked={draft.annotate.showClicks}
                   onChange={(value) => patch('annotate', { showClicks: value })}
-                  label="Show a round highlight where you click"
-                  description="A short expanding ring, useful while presenting."
+                  label="Show a click highlight where you click"
+                  description="A short expanding effect, useful while presenting."
                 />
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Click effect style</span>
+                    <span className="field-help">Choose a ring, ripple or dot click effect.</span>
+                  </div>
+                  <select
+                    value={draft.annotate.clickEffect}
+                    onChange={(event) =>
+                      patch('annotate', {
+                        clickEffect: event.target.value as Settings['annotate']['clickEffect']
+                      })
+                    }
+                  >
+                    {LIVE_ANNOTATE_CLICK_EFFECTS.map((effect) => (
+                      <option key={effect} value={effect}>
+                        {effect === 'ring' ? 'Ring' : effect === 'ripple' ? 'Ripple' : 'Dot'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="click-tool-grid">
+                  <div className="click-tool-grid-head">
+                    <span className="field-label">Click highlight per tool</span>
+                    <span className="field-help">
+                      Uncheck a tool to stop showing the click effect for it.
+                    </span>
+                  </div>
+                  {LIVE_ANNOTATE_TOOLS.map((tool) => (
+                    <label className="click-tool-item" key={tool}>
+                      <input
+                        type="checkbox"
+                        checked={draft.annotate.clickEffectTools.includes(tool)}
+                        onChange={(event) => toggleClickEffectTool(tool, event.target.checked)}
+                      />
+                      <span>{LIVE_ANNOTATE_TOOL_LABELS[tool]}</span>
+                    </label>
+                  ))}
+                </div>
                 <div className="field-row">
                   <div>
                     <span className="field-label">Dim the screen</span>
@@ -1763,6 +1944,74 @@ export function SettingsPage() {
                     <b>{Math.round(draft.annotate.dimOpacity * 100)}%</b>
                   </label>
                 </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Dim presets</span>
+                    <span className="field-help">Quick levels: off, light, medium and strong.</span>
+                  </div>
+                  <div className="segmented">
+                    {LIVE_ANNOTATE_DIM_PRESETS.map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        className={Math.abs(draft.annotate.dimOpacity - value) < 0.005 ? 'active' : ''}
+                        onClick={() => patch('annotate', { dimOpacity: value })}
+                      >
+                        {Math.round(value * 100)}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="field-row">
+                  <div>
+                    <span className="field-label">Auto-clear temporary drawings</span>
+                    <span className="field-help">
+                      Clear the drawings after this many idle seconds. 0 keeps them until you clear them.
+                    </span>
+                  </div>
+                  <label className="range-control wide">
+                    <input
+                      type="range"
+                      min={0}
+                      max={300}
+                      step={5}
+                      value={Math.min(300, draft.annotate.autoClearSeconds)}
+                      onChange={(event) =>
+                        patch('annotate', { autoClearSeconds: Number(event.target.value) })
+                      }
+                    />
+                    <b>
+                      {draft.annotate.autoClearSeconds === 0
+                        ? 'Never'
+                        : `${draft.annotate.autoClearSeconds}s`}
+                    </b>
+                  </label>
+                </div>
+                <Switch
+                  checked={draft.annotate.toolbarOnEveryMonitor}
+                  onChange={(value) => patch('annotate', { toolbarOnEveryMonitor: value })}
+                  label="Show the toolbar on every monitor"
+                  description="Each connected display gets its own floating toolbar."
+                />
+                <Switch
+                  checked={draft.annotate.toolbarFollowMouse}
+                  disabled={draft.annotate.toolbarOnEveryMonitor}
+                  onChange={(value) => patch('annotate', { toolbarFollowMouse: value })}
+                  label="Toolbar follows the mouse between monitors"
+                  description="Moves the floating toolbar to the display under the pointer automatically."
+                />
+                <Switch
+                  checked={draft.annotate.includeInRecording}
+                  onChange={(value) => patch('annotate', { includeInRecording: value })}
+                  label="Include live drawings in screen recordings"
+                  description="Keeps the ink layer visible above the recording overlay; only the drawings are captured."
+                />
+                <Switch
+                  checked={draft.annotate.reduceMotion}
+                  onChange={(value) => patch('annotate', { reduceMotion: value })}
+                  label="Reduce click, laser and reaction animations"
+                  description="Uses static click effects and calmer laser trails for motion-sensitive viewers."
+                />
                 <p className="settings-note">
                   <Info size={14} />
                   Use the Pointer tool, or the lock button in the toolbar, to click links and apps
@@ -1843,7 +2092,7 @@ export function SettingsPage() {
                   checked={draft.updates.checkOnLaunch}
                   onChange={(value) => patch('updates', { checkOnLaunch: value })}
                   label="Check for updates when Snapleaf starts"
-                  description="Shows an in-app prompt and a Windows notification when a newer version is published."
+                  description="Shows an in-app prompt and a system notification when a newer version is published."
                 />
                 <div className="field-row">
                   <div>
@@ -2011,6 +2260,13 @@ export function SettingsPage() {
                   >
                     <FileText size={16} /> Resume
                   </button>
+                  <button
+                    type="button"
+                    className="sponsor-button"
+                    onClick={() => openDeveloperLink(SPONSOR_URL)}
+                  >
+                    <Heart size={15} fill="currentColor" /> Sponsor on GitHub
+                  </button>
                 </div>
                 <div className="developer-linkbar">
                   {DEVELOPER_LINKS.map((link) => (
@@ -2102,6 +2358,20 @@ export function SettingsPage() {
                 <span><Shield size={14} /> Local-first</span>
                 <span><Check size={14} /> No telemetry</span>
                 <span><Keyboard size={14} /> Keyboard friendly</span>
+              </div>
+
+              <div className="about-sponsor">
+                <div>
+                  <strong>Support Snapleaf</strong>
+                  <span>Free and MIT-licensed. If it saves you time, sponsor development on GitHub.</span>
+                </div>
+                <button
+                  type="button"
+                  className="sponsor-button"
+                  onClick={() => openDeveloperLink(SPONSOR_URL)}
+                >
+                  <Heart size={15} fill="currentColor" /> Sponsor on GitHub
+                </button>
               </div>
 
               <div className="about-project-links">

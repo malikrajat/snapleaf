@@ -27,10 +27,14 @@ unless you explicitly open an external link, email diagnostics, or download an u
 - **External links and email:** clicking a website link or **Email diagnostics** asks the operating
   system to open an `https`, `http` or `mailto` URL. Snapleaf validates the scheme before calling
   `shell.openExternal`.
-- **OCR and recording stay local:** Windows OCR uses the offline `Windows.Media.Ocr` engine through
-  a bundled PowerShell script; macOS/Linux use a locally installed Tesseract. The crop is written
-  to a per-run temp folder, processed locally, and deleted in a `finally` block. Screen recording
-  chunks are written only under `%APPDATA%\Snapleaf\recordings` and removed after save/discard.
+- **OCR, recording and captions stay local:** Windows OCR uses the offline
+  `Windows.Media.Ocr` engine through a bundled PowerShell script; macOS/Linux use a
+  locally installed Tesseract. The crop is written to a per-run temp folder, processed
+  locally, and deleted in a `finally` block. Recording chunks are written only under
+  `%APPDATA%\Snapleaf\recordings`; finished recordings stay in the local recordings
+  library until deleted or discarded. Optional caption transcription calls a
+  user-installed local `whisper` CLI (or `SNAPLEAF_WHISPER_BIN`) and never uploads
+  audio. The optional webcam bubble reads only the camera you grant in the OS.
 
 There is no telemetry and no local HTTP server in 7.0.
 
@@ -43,14 +47,18 @@ There is no telemetry and no local HTTP server in 7.0.
   system-hotkeys.json   remembered Print Screen override
   update-state.json     cached update check + seen-version bookkeeping
   captures\             editor/imported images (served only via snapleaf://capture/<file>)
-  recordings\           temporary recording files, removed after save/discard or by cleanup
+  recordings\           local recordings library + temporary .part files until delete/discard
+  update-cache\         last few completed installers for optional block-delta updates
   logs\snapleaf.log     local log (rotated at 2 MB; newlines/control chars sanitized)
+  logs\crashes\         optional opt-in local JSON crash reports (never uploaded)
 ```
 
 ## Logs and diagnostics
 
-The local log records startup, capture, save, recording, update and upload-free operation events.
-It can include local file paths and the local capture URL. It is never uploaded automatically.
+The local log records startup, capture, save, recording, update and other local operation events.
+It can include local file paths and local capture/recording URLs. It is never uploaded automatically.
+If **Save opt-in local crash reports** is enabled, uncaught errors and process exits also write a
+local JSON report under `logs\crashes`; nothing is sent off the computer.
 
 **Copy diagnostics** / **Email diagnostics** are user-initiated. The report contains the build,
 runtime versions, platform, app data/log folder paths, hotkey status, memory summary and the last
@@ -78,8 +86,9 @@ Two layers manage memory and never conflict:
    `global.gc` or force V8 collections.
 2. **Snapleaf software collector** — a small main-process resource manager plus renderer hooks that
    releases app-owned external resources the engine collectors do not own: idle prewarmed capture
-   overlay renderers, abandoned temp recording/OCR/update files, stale permission grants for closed
-   webContents, and recomputable renderer caches (finished GIF buffers, stitched scroll canvases).
+   overlay renderers, abandoned temp recording/OCR/Whisper/update files, stale permission grants for
+   closed webContents, and recomputable renderer caches (finished GIF buffers, stitched scroll
+   canvases).
    It runs at startup, periodically when memory crosses pressure thresholds, and on demand from
    **Settings → Advanced → Memory & cleanup**. It is idempotent, coalesces overlapping runs, and
    never deletes an active recording, update download, capture session, or live-annotation drawing.
@@ -98,13 +107,15 @@ Two layers manage memory and never conflict:
 - The preload exposes only the typed `window.snapleaf` bridge; there is no Node integration or
   remote module in renderers.
 - The renderer CSP is `default-src 'none'` with scripts limited to `'self'`; there is no
-  `unsafe-inline` script allowance, no remote connect source, and `object-src`/`base-uri`/
-  `form-action`/`frame-ancestors` are `'none'`.
+  `unsafe-inline` script allowance and no remote connect source. `object-src`, `base-uri` and
+  `form-action` are `'none'`; `style-src` allows inline style attributes for dynamic canvas and
+  toolbar geometry. `frame-ancestors` is not effective in a `<meta>` CSP; embedding is blocked
+  by the app's window/navigation locks and top-level-frame IPC verification.
 - `shell.showItemInFolder` and `shell.openPath` accept only app-owned or Snapleaf-produced paths
   (remembered save-dialog results, captures, configured save folders and app data folders).
-- The `snapleaf://` protocol serves only image files inside `captures/`, rejects traversal and
-  symlink escapes, validates HTTP method and extension, and sends
-  `X-Content-Type-Options: nosniff`.
+- The `snapleaf://` protocol serves only image files inside `captures/` and range-enabled
+  recordings inside `recordings/`, rejects traversal and symlink escapes, validates HTTP
+  method and extension, and sends `X-Content-Type-Options: nosniff`.
 - Library records are rebuilt/validated from disk on load; a tampered `library.json` cannot point
   reading or deletion at arbitrary files. Imported images are read into memory once (after size
   and extension checks) and written from that buffer.
@@ -113,7 +124,8 @@ Two layers manage memory and never conflict:
   digest immediately before execution.
 - Renderer permissions (camera, microphone, display capture) are denied by default. Audio probing
   is scoped to the capture overlay and Settings; display capture is scoped to the owning recording
-  webContents, the live-annotation magnifier, or an explicit capture session.
+  webContents, the live-annotation magnifier, or an explicit capture session. Camera video is
+  granted only to the active recording owner while the optional camera bubble needs it.
 - Electron fuses disable `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`/`NODE_EXTRA_CA_CERTS`, CLI inspect
   switches and non-ASAR app loading; cookie encryption and embedded ASAR integrity validation are
   enabled in packaged builds.
@@ -131,7 +143,9 @@ installed app. A dependency review and the list of fixed findings are recorded i
 
 1. Sign the Windows installer and app executables with the company code-signing certificate
    before distribution (`CSC_LINK` / `CSC_KEY_PASSWORD` or your signing pipeline).
-2. Publish the update manifest over HTTPS and include a SHA-256 digest for every installer asset.
-3. Run `npm audit --omit=dev`, `npm test`, `npm run typecheck` and `npm run build` in CI.
+2. Publish the update manifest over HTTPS and include a SHA-256 digest for every installer asset
+   (`npm run release:manifest`).
+3. Run `npm run release:check` (production audit, typecheck, tests and build) in CI and
+   `npm run verify:packaged` / `npm run security:scan` for the release artifact.
 4. Review [SECURITY-AUDIT.md](SECURITY-AUDIT.md) and re-run the listed verification steps for
-   each release.
+   each release. See [RELEASE.md](RELEASE.md) for the full release procedure.

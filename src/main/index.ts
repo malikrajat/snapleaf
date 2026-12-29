@@ -1,11 +1,12 @@
 import { app, Menu, nativeTheme, Notification, screen, session } from 'electron';
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { HotkeyStatus } from '../shared/types';
 import type { Settings as SettingsType } from '../shared/settings';
 import { IPC } from '../shared/types';
 import { APP_VERSION } from '../shared/version';
 import { SettingsStore } from './settings-store';
+import { forwardSettingsChanges } from './settings-sync';
 import { Library } from './library';
 import { WindowManager } from './windows';
 import { CaptureService } from './capture';
@@ -22,8 +23,24 @@ import { isDisplayCaptureAllowed } from './media-access';
 import { SoftwareGarbageCollector } from './memory-manager';
 import type { RecordingService } from './recording';
 import type { LiveAnnotationService } from './live-annotate';
+import { buildLinuxAutostartEntry, linuxAutostartPath } from './autostart';
+import { configureCrashReports, installCrashHandlers, writeCrashReport } from './crash-reports';
+import { stopPngOptimizer } from './png-optimize-async';
+import { shouldStartHidden } from './startup';
 
 app.setName('Snapleaf');
+// Portable builds store settings, captures and recordings beside the executable
+// instead of under the per-user application-data folder.
+const portableDir =
+  process.env.PORTABLE_EXECUTABLE_DIR ||
+  (process.argv.includes('--portable') ? dirname(process.execPath) : '');
+if (portableDir) {
+  try {
+    app.setPath('userData', join(portableDir, 'SnapleafData'));
+  } catch {
+    // Fall back to the normal user-data location if the folder is read-only.
+  }
+}
 // Sandbox every renderer process at the Chromium level as well as setting
 // webPreferences.sandbox on each window (defence in depth).
 app.enableSandbox();
@@ -38,8 +55,6 @@ if (!gotLock) {
   app.quit();
 } else {
   let windows: WindowManager | null = null;
-  let settings: SettingsStore | null = null;
-  let library: Library | null = null;
   let capture: CaptureService | null = null;
   let hotkeys: HotkeyManager | null = null;
   let laser: LaserService | null = null;
@@ -84,7 +99,27 @@ if (!gotLock) {
   function applyLoginItem(next: SettingsType): void {
     if (!app.isPackaged) return;
     try {
+      if (process.platform === 'linux') {
+        const file = linuxAutostartPath(app.getPath('home'));
+        if (next.general.startup === 'off') {
+          if (existsSync(file)) unlinkSync(file);
+        } else {
+          mkdirSync(dirname(file), { recursive: true });
+          const execPath = process.env.APPIMAGE || process.execPath;
+          writeFileSync(file, buildLinuxAutostartEntry(execPath, next.general.startup), {
+            encoding: 'utf8',
+            mode: 0o644
+          });
+        }
+        return;
+      }
       // "tray" starts hidden in the notification area; "window" opens the home window.
+      if (process.platform === 'darwin') {
+        // macOS login items do not accept custom arguments; the bootstrap reads
+        // wasOpenedAtLogin and keeps a tray-mode launch hidden instead.
+        app.setLoginItemSettings({ openAtLogin: next.general.startup !== 'off' });
+        return;
+      }
       app.setLoginItemSettings({
         openAtLogin: next.general.startup !== 'off',
         path: process.execPath,
@@ -95,8 +130,9 @@ if (!gotLock) {
     }
   }
 
-  async function applySettings(next: SettingsType, previous: SettingsType): Promise<HotkeyStatus[]> {
-    nativeTheme.themeSource = next.general.theme;
+  async function applySettings(next: SettingsType, _previous: SettingsType): Promise<HotkeyStatus[]> {
+    nativeTheme.themeSource = next.general.theme === 'contrast' ? 'dark' : next.general.theme;
+    configureCrashReports(next.general.crashReports);
     applyLoginItem(next);
     laser?.apply(next.laser);
     liveAnnotate?.apply(next);
@@ -137,9 +173,12 @@ if (!gotLock) {
     });
 
     const settingsStore = new SettingsStore();
-    settings = settingsStore;
+    // Every mutation (including capture/recording/update services) reaches all
+    // open windows, so none keeps a stale settings copy.
+    forwardSettingsChanges(settingsStore, broadcast);
+    configureCrashReports(settingsStore.get().general.crashReports);
+    installCrashHandlers();
     const libraryStore = new Library();
-    library = libraryStore;
     const windowManager = new WindowManager(windowIconPath);
     windows = windowManager;
     libraryStore.on('changed', () => broadcast(IPC.libraryChanged, {}));
@@ -183,11 +222,23 @@ if (!gotLock) {
         return false;
       }
     };
-    // Starting a frozen screenshot must never leave the live layer on top of
-    // the selector. Stop it first; the close behaviour setting decides whether
-    // its drawings are kept for the next session.
+    // Starting a frozen screenshot hides the live layer so the selector stays
+    // clean. When "Include in recordings" is on, keep the active session and
+    // let the recording overlay show its ink layer back on top while recording.
     captureService.setPreCaptureHandler(() => {
+      const settings = settingsStore.get();
+      if (
+        settings.annotate.includeInRecording &&
+        liveAnnotate?.isActive() &&
+        !liveAnnotate.isPaused()
+      ) {
+        liveAnnotate.prepareForCapture();
+        return;
+      }
       liveAnnotate?.stop();
+    });
+    captureService.setPostCaptureHandler(() => {
+      liveAnnotate?.restoreAfterCapture();
     });
     // Region recording is code-split and instantiated on demand. Starting the
     // app, taking a screenshot or opening Settings never loads this module and
@@ -197,7 +248,7 @@ if (!gotLock) {
       if (!loadingRecording) {
         loadingRecording = import('./recording')
           .then(({ RecordingService }) => {
-            recording = new RecordingService({ settings: settingsStore });
+            recording = new RecordingService({ settings: settingsStore, library: libraryStore });
             return recording;
           })
           .catch((error) => {
@@ -230,6 +281,7 @@ if (!gotLock) {
       releaseIdleOverlays: () => captureService.releaseIdleResources(),
       isCapturing: () => captureService.isCapturing(),
       activeRecordingPaths: () => recording?.protectedPaths() ?? new Set<string>(),
+      libraryRecordingPaths: () => libraryStore.recordingFilePaths(),
       activeUpdatePaths: () => updateService.protectedPaths(),
       pruneWebContents: (validIds) => recording?.pruneMediaPermissions(validIds)
     });
@@ -290,6 +342,7 @@ if (!gotLock) {
         setLocked: (senderId, locked) => liveAnnotate?.setLocked(senderId, locked),
         setDocument: (senderId, displayId, annotations) =>
           liveAnnotate?.setDocument(senderId, displayId, annotations),
+        setRecordingMode: (active) => liveAnnotate?.setRecordingMode(active),
         toggleSpotlight: (senderId) => {
           if (!liveAnnotate) throw new Error('Live annotation is not open');
           return liveAnnotate.toggleSpotlight(senderId);
@@ -334,7 +387,8 @@ if (!gotLock) {
     });
 
     const trayManager = new TrayManager(windowIconPath, windowManager, settingsStore, {
-      startRegion: () => void captureService.startRegion(),
+      startRegion: (delaySeconds = 0) => void captureService.startRegion(delaySeconds),
+      repeatLastRegion: () => guardRecording(() => void captureService.repeatLastRegion()),
       startFullscreen: (action) => guardRecording(() => void captureService.startFullscreen(action)),
       toggleAnnotate: () => void toggleLiveAnnotate(),
       pauseAnnotate: () => void liveAnnotate?.pause(),
@@ -346,7 +400,8 @@ if (!gotLock) {
     tray = trayManager;
     trayManager.create();
 
-    nativeTheme.themeSource = settingsStore.get().general.theme;
+    const theme = settingsStore.get().general.theme;
+    nativeTheme.themeSource = theme === 'contrast' ? 'dark' : theme;
     await applyProxy(settingsStore.get());
     applyLoginItem(settingsStore.get());
     const systemState = systemHotkeyManager.sync(settingsStore.get());
@@ -369,7 +424,20 @@ if (!gotLock) {
       }).show();
     }
 
-    const hiddenLaunch = process.argv.includes('--hidden');
+    let openedAtLogin = false;
+    if (process.platform === 'darwin') {
+      try {
+        openedAtLogin = app.getLoginItemSettings().wasOpenedAtLogin === true;
+      } catch (error) {
+        log.warn('Could not read the macOS login item state', { error: String(error) });
+      }
+    }
+    const hiddenLaunch = shouldStartHidden({
+      argv: process.argv,
+      platform: process.platform,
+      startup: settingsStore.get().general.startup,
+      openedAtLogin
+    });
     // Automated UI capture hooks are development-only; a packaged install must
     // never write arbitrary files or open arbitrary images from env variables.
     const capturePath = app.isPackaged ? undefined : process.env.SNAPLEAF_CAPTURE_PATH;
@@ -448,6 +516,7 @@ if (!gotLock) {
     if (quitting) return;
     quitting = true;
     try {
+      stopPngOptimizer();
       memoryGc?.dispose();
       updates?.dispose();
       recording?.dispose();
@@ -464,9 +533,13 @@ if (!gotLock) {
 
   process.on('uncaughtException', (error) => {
     log.error('Uncaught exception', { message: error.message, stack: error.stack });
+    writeCrashReport('main', error.message, { stack: error.stack });
   });
   process.on('unhandledRejection', (reason) => {
     log.error('Unhandled rejection', { reason: String(reason) });
+    writeCrashReport('main', `Unhandled rejection: ${String(reason)}`, {
+      stack: reason instanceof Error ? reason.stack : undefined
+    });
   });
 
   app

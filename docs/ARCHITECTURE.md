@@ -18,9 +18,10 @@ print / save / clipboard                                  the capture overlay
 
 Recording is not a route or a second window. The main-process
 `RecordingService` and the renderer `RecordingPipeline`/device modules are
-imported dynamically only when Record or the audio menu is used. Screenshot,
-editor, gallery and settings routes never download the recorder or audio mixer.
-See [RECORDING.md](RECORDING.md).
+imported dynamically only when Record or the audio menu is used. Renderer routes
+(`Home`, `Overlay`, `Editor`, `Settings`, `Gallery`, `RecordingEditor`, `Laser`,
+`AnnotatePaused`, `LiveAnnotate`) are lazy-loaded too, so a window only downloads
+the surface it renders. See [RECORDING.md](RECORDING.md).
 
 ## Capture flow
 
@@ -34,10 +35,13 @@ See [RECORDING.md](RECORDING.md).
    instead of waiting for the slowest monitor.
 3. Each overlay fetches its screenshot through IPC, draws the frozen desktop, dims outside
    the selection, and provides a magnifier with sampled color and physical dimensions.
-   A **Screens** menu lists every connected display; choosing one focuses that display's
-   overlay and preselects its full screen, while all other overlays clear their selection.
-   The target overlay gets a blue frame and **Selected for full screen** badge; the others
-   show **Not selected** with a **Use this display** action.
+   Initially every display is covered so the user can choose any monitor. As soon as one
+   display owns a selection (drawn region, window, full screen, or restored last region),
+   the other displays' overlays become hidden and click-through, releasing their live
+   desktops and input; clearing/redrawing the selection restores them. The same isolation
+   applies when a **Screens** menu choice switches to another display: the chosen overlay
+   is focused and preselects full screen and all other monitors are released. The target
+   overlay gets a blue frame and **Selected for full screen** badge.
    A labeled **Select** bar switches the selection between rectangle, ellipse, and freehand
    lasso (`R`/`O`/`L`). It stays attached above the finished selection: rectangle and ellipse
    reshape the current box in place, while freehand starts a fresh lasso redraw.
@@ -126,7 +130,12 @@ leaves the selection. Finish opens the stitched PNG in the normal editor. See
 shortcut is used. It creates one transparent always-on-top window per display,
 so each layer uses that display's own DPI instead of a single compositor-scaled
 surface. The renderer paints ink on a transparent canvas and UI affordances
-(selection handles, magnifier lens) on a second canvas that is never saved.
+(selection handles, magnifier lens, pointer ring) on a second canvas that is
+never saved. Tools can show a toolbar on every display or move it to the cursor's
+display automatically; the clickable undo history panel, auto-clear timer,
+remembered defaults, clipboard+Gallery snapshots, reduced-motion rendering and
+recording ink-layer integration are documented in
+[LIVE-ANNOTATION.md](LIVE-ANNOTATION.md).
 Spotlight, timer, countdown and toolbar are DOM layers, so they are not captured
 either. The desktop underneath keeps running. In Pointer mode, or while the
 drawings are locked, windows are click-through except while the pointer is over
@@ -169,14 +178,16 @@ feed on launch (and on manual request), compares the advertised version with `AP
 overlay stays clear.
 
 When the release carries a setup for this machine, **Update now** streams it to
-`%TEMP%\snapleaf-update` with byte progress, verifies the optional SHA-256, and starts the
-installer; Windows quits behind it so files can be replaced. Only HTTPS GitHub release
-hosts or the manifest's own origin are accepted, and only a file written by Snapleaf to
-its own temp folder can be run. Portable-only releases go to Downloads and are revealed,
-never executed. **Remind me later** stores a 24-hour reminder and **Skip this version**
-stores the version in settings. After the version changes, a one-time What's New card is
-built from the release feed or the bundled `CHANGELOG.md`. See
-[UPDATE-FEED.md](UPDATE-FEED.md).
+`%TEMP%\snapleaf-update` with byte progress, verifies the required SHA-256, and starts the
+installer; Windows quits behind it so files can be replaced. Optional block-delta patches
+are streamed under the same 1 GB ceiling, capped by the declared output size, and written
+with the same exclusive-create helper as full downloads before the reconstructed installer
+is verified and launched. Only HTTPS GitHub release hosts or the manifest's own origin are
+accepted, and only a file written by Snapleaf to its own temp folder can be run.
+Portable-only releases go to Downloads and are revealed, never executed. **Remind me
+later** stores a 24-hour reminder and **Skip this version** stores the version in settings.
+After the version changes, a one-time What's New card is built from the release feed or the
+bundled `CHANGELOG.md`. See [UPDATE-FEED.md](UPDATE-FEED.md).
 
 ## Storage
 
@@ -204,8 +215,9 @@ for external resources the engines do not manage:
 - asks renderer windows (via `memory:cleanup`) to drop recomputable caches registered through
   `src/renderer/src/lib/renderer-gc.ts` (for example finished GIF bytes);
 - releases idle prewarmed overlay renderers when no capture is active;
-- removes abandoned temp recordings, `snapleaf-ocr-*` folders and old update downloads
-  (`src/main/stale-files.ts`), never touching paths protected by active services;
+- removes abandoned temp recordings, `snapleaf-ocr-*` and `snapleaf-whisper-*` folders and
+  old update downloads (`src/main/stale-files.ts`), never touching paths protected by
+  active services;
 - prunes permission grants for destroyed webContents;
 - clears Chromium's HTTP cache only under critical pressure.
 
@@ -223,10 +235,17 @@ There is no local HTTP sharing server or upload directory in 7.0.
   `nodeIntegration: false`, no webviews, and devTools off in packaged builds.
 - Navigation is locked to Snapleaf's own renderer document (or the dev server in development);
   external `http`/`https`/`mailto` links open in the system browser after scheme validation.
-- IPC handlers validate the top-level sender frame and enforce per-route allowlists; payloads are
-  size-bounded and type-checked (`src/main/ipc.ts`, `src/main/windows.ts`).
+- IPC handlers validate the top-level sender frame; sensitive channels use route allowlists, and
+  payloads are size-bounded and type-checked (`src/main/ipc.ts`, `src/main/windows.ts`). Route
+  checks are confused-deputy guards derived from the renderer hash, not a boundary against a
+  compromised renderer. Failed IPC logging records only redacted metadata/byte counts.
 - Renderer web permissions are denied by default; audio/display capture grants are scoped to the
-  owning overlay/Settings/annotation webContents.
+  owning overlay/Settings/annotation webContents. Camera video (`getUserMedia`) is granted only
+  while that webContents owns an active recording session (camera bubble), while the live
+  annotation magnifier keeps its display-capture video grant.
+- Settings mutations are centralized: `SettingsStore` change events are forwarded to every window
+  as `settings:changed`, including capture `lastRegion`, recording device/permission hints and
+  update dismissals. PNG optimization runs in a worker thread with bounded decompression.
 - `snapleaf://` serves only validated image filenames inside `captures/`, checks real paths, and
   sends `nosniff` plus an explicit image `Content-Type`.
 - File reveal/open APIs accept only app-owned or Snapleaf-produced paths (`path-access.ts`).
@@ -240,9 +259,41 @@ There is no local HTTP sharing server or upload directory in 7.0.
 
 ## Testing
 
-- Vitest: settings validation, filename tokens, geometry, URL classification.
-- Playwright Electron E2E (`scripts/e2e.mjs`): real rectangle/ellipse/lasso capture →
-  numbered steps → per-step eraser/undo → editor → arrow/text/pixelate → clipboard image →
-  What's New → shortcut sheet → diagnostics → settings/developer references → update card
-  with a local manifest.
-- TypeScript strict typecheck for main, preload, shared and renderer.
+- Vitest (24 files, 114 tests): settings validation (including editor presets,
+  high-contrast theme, crash-report opt-in and language), filename tokens, geometry,
+  multi-monitor/mixed-DPI fixtures, live annotations (including dim/spotlight
+  transforms), Linux XDG autostart, block-delta update patches and output caps, live
+  update download/delta integration (HTTP loopback manifest, checksum, cached-installer
+  reconstruction and launch), caption SRT parsing, recording effects, PNG optimization
+  safety, recording, scroll stitching, stale-file cleanup (OCR and Whisper temp), memory,
+  laser shortcuts, hotkey parsing, version/update manifests, media permission policy,
+  settings-change forwarding, display-source matching, hidden-login startup, HTTP byte
+  ranges, IPC log redaction, and security fuzz cases.
+- Visual regression (`npm run test:visual`): deterministic fixture surfaces rendered
+  with the real renderer stylesheet against committed baselines in
+  `tests/visual/baselines/` (overlay, OCR, recording, editor, Settings, live annotation).
+- Playwright Electron E2E (`npm run test:e2e`): real rectangle/ellipse/lasso capture →
+  numbered steps → per-step eraser/undo → editor → arrow/text/pixelate → select/delete,
+  spotlight and blur redaction → crop undo/redo → clipboard image →
+  OCR extract/close → full-page entry/cancel → recording pause/resume/mute/stop/download →
+  recording editor trim/caption/export → live annotation draw/pause/resume/close →
+  What's New → shortcut sheet → diagnostics → Settings/Developer references → update
+  card with a local manifest.
+- Load test (`npm run test:load`): seeds an 8K capture plus 600 captures and 120
+  recordings, measures Gallery/Editor load times and memory with zero renderer errors.
+- Packaged E2E (`npm run build:test` then `npm run test:e2e:packaged`): unpacked build
+  with the inspect fuse temporarily enabled for Playwright; never ship that artifact.
+  Both E2E scripts now exit nonzero when `pageerror`/console errors are captured.
+- CI (`.github/workflows/ci.yml`) runs typecheck, unit tests, build, `security:fuzz`,
+  `security:scan`, full dependency audit, visual regression, Electron E2E, load test,
+  packaged verification (`verify:packaged --allow-inspect`), packaged test-artifact job
+  (starting from a clean profile so stale update state cannot block navigation) and
+  Linux/macOS build+unit+`verify:packaged` jobs.
+- Release workflow (`.github/workflows/release.yml`) validates the release tag against
+  `package.json`, runs `release:check`, `security:fuzz` and `security:scan` preflight,
+  builds signed Windows/notarized macOS/Linux packages when signing secrets are
+  configured, verifies packaged fuses/resources, and builds the SHA-256 update manifest
+  artifact from an env-passed tag; publication remains an operator step documented in
+  `docs/RELEASE.md`.
+- TypeScript strict typecheck (including `noUnusedLocals`/`noUnusedParameters`) for main,
+  preload, shared and renderer.

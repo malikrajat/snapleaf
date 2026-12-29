@@ -2,11 +2,13 @@
 
 **Capture. Mark it. Keep it.**
 
-Snapleaf is a local-first screenshot and screen-recording studio for Windows. It recreates
-the workflow people know from classic screenshot tools — press a hotkey, drag a region,
-annotate, then copy, save — with a clearer editor, a built-in gallery, and no account
-requirement. It also records a screen region with microphone/system audio, live drawing,
-and MP4 or WebM download.
+[![Sponsor Snapleaf on GitHub Sponsors](https://img.shields.io/badge/%E2%9D%A4%20Sponsor%20Snapleaf%20on%20GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/malikrajat)
+
+Snapleaf is a local-first screenshot and screen-recording studio. Windows is the primary
+target, with packaged builds for macOS and Linux. It recreates the workflow people know
+from classic screenshot tools — press a hotkey, drag a region, annotate, then copy, save —
+with a clearer editor, a built-in gallery, and no account requirement. It also records a
+screen region with microphone/system audio, live drawing, and MP4 or WebM download.
 
 ![Snapleaf icon](resources/icon.png)
 
@@ -44,14 +46,19 @@ and MP4 or WebM download.
    strokes with no second outline or halo; the on-screen selection border remains dotted
    so it stays distinguishable from the captured content.
 2. **In the full editor.** Click **Edit** (or press Enter) to hand the current crop —
-   including any inline markup — to the larger editor for crop, zoom, more markup, and
-   save/print.
+   including any inline markup — to the larger editor for crop (rectangle, ellipse or
+   lasso), zoom, more markup, and save/print. Select existing markup to move or resize it,
+   delete it, use filled or rounded shapes, dim and spotlight overlays, pixelate or blur
+   redaction with adjustable strength, multi-step crop undo/redo, saved colour/width/font
+   presets, and paste or drag-and-drop images onto the canvas.
 
 Neither workflow requires saving first. Both write the same final image.
 
 ## Features
 
-- **Capture** a region, a full display, an existing image, or import from disk.
+- **Capture** a region, a full display, an existing image, paste an image from the
+  clipboard, repeat the last region, or delay a capture by 3, 5 or 10 seconds (Home and
+  the tray menu).
 - **Annotate the live screen.** Press **Alt+Shift+A** (changeable in Settings) to
   open a transparent floating toolbar over the running desktop. The screen stays
   live — nothing is frozen, recorded or captured when the layer starts. The
@@ -77,9 +84,16 @@ Neither workflow requires saving first. Both write the same final image.
   restored; each display gets its own DPI-correct transparent layer. Closing can
   clear, keep the drawings hidden, or ask. Use **Tab** to collapse to a small
   pill, hold keys for a temporary pointer/laser/eraser, and set every tool key in
-  **Settings → Live annotation**. The whole feature is lazy-loaded on first use.
-  The magnifier uses a live screen preview only while it is selected and is
-  never recorded. See [docs/LIVE-ANNOTATION.md](docs/LIVE-ANNOTATION.md).
+  **Settings → Live annotation**. Optionally draw a pointer ring around the cursor,
+  choose ring/ripple/dot click effects or disable click highlights per tool, use dim
+  presets (0/10/20/30%), show a toolbar on every monitor or have it follow the pointer
+  between displays, open the clickable undo history panel, auto-clear temporary drawings
+  after an idle delay, remember last-used tool/colors, copy snapshots to the clipboard
+  and Gallery together, include live ink in recordings, operate the toolbar by keyboard
+  (`F6`, arrows, Enter/Space, shortcuts) and enable reduced-motion rendering.
+  The whole feature is lazy-loaded on first use. The magnifier uses a live screen
+  preview only while it is selected and is never recorded. See
+  [docs/LIVE-ANNOTATION.md](docs/LIVE-ANNOTATION.md).
 - **Record a screen region inside the existing capture overlay**: draw a box, press Record
   in the same action bar, keep using the existing pen/line/arrow/box/text/eraser tools,
   switch the Hand tool to operate the app underneath, and Stop to reveal Download in the
@@ -88,7 +102,11 @@ Neither workflow requires saving first. Both write the same final image.
   Mute/Muted control before or during recording (Ctrl+M; the file records real silence).
   GIF is available in Settings and from the ready dock; it is
   converted locally at 10 fps for up to 60 seconds. No separate recorder window or preview
-  screen. The recorder and audio mixer are lazy-loaded, and microphone access is requested
+  screen. Optional recording effects include a webcam camera bubble, cursor emphasis ring
+  and click highlights. Finished recordings stay in the Gallery's Recordings tab; open one
+  to trim the clip, add local captions/transcription (explicit language, optional local
+  `whisper` CLI, SRT export) and timed highlight boxes, then export an edited copy.
+  The recorder and audio mixer are lazy-loaded, and microphone access is requested
   only when you press Record or open the audio menu. See [docs/RECORDING.md](docs/RECORDING.md).
 - **Capture a whole scrolling page**: press the Full page button in the action bar, start at
   the top of the page, and scroll down normally. Snapleaf stitches only the newly revealed
@@ -109,7 +127,10 @@ Neither workflow requires saving first. Both write the same final image.
   step you click; undo restores that one removal instead of rolling back the whole mosaic.
 - **Or open the full editor** when you want more room, crop, zoom, and a larger canvas.
   Inline markup is carried into the editor as a flattened starting image.
-- **Undo and redo**, clear markup, crop, zoom, and fit-to-window in the full editor.
+- **Undo and redo**, clear markup, crop (rectangle/ellipse/lasso with undoable steps),
+  zoom and fit-to-window in the full editor. Select and move/resize/delete annotations,
+  use filled and rounded shapes, dim/spotlight, switch redaction between pixelate and
+  blur with adjustable strength, paste or drop images, and save reusable presets.
 - **Copy** the finished PNG, **Save** as PNG/JPEG, or **Print** from either workflow.
 - **In-app updates on launch**, with an update card and Windows notification when a newer
   release is published: download with a progress bar, verify the checksum, and start the
@@ -119,14 +140,30 @@ Neither workflow requires saving first. Both write the same final image.
   and editor shortcuts.
 - **Logs and diagnostics**: copy a local report with the build, platform, hotkey state,
   and the last 300 log lines.
-- **Gallery** for captures, with search, open, reveal, and delete.
+- **Gallery** with Captures and Recordings tabs, multi-select bulk export/delete and
+  storage cleanup. Recordings open a trim/annotation editor and keep their local library
+  record until deleted.
 - **Global hotkeys** with a recorder and clear conflict diagnostics.
-- **Tray app** with quick capture actions and a Windows startup choice (off, tray, or open window).
+- **Tray app** with quick capture actions, delayed capture (3/5/10 s), repeat last region,
+  and a startup choice (off, tray, or open window) on Windows, macOS and Linux.
+- **Portable mode** and **delta updates**: `npm run dist:portable`, optional cached-
+  installer block patches (`scripts/make-delta.mjs`), and release workflow hooks for
+  Windows Authenticode signing plus macOS notarization.
 - **Multi-monitor** aware region capture with a Screens menu that chooses any connected
-  display for full-screen capture. The chosen monitor gets a blue target frame and a
-  **Selected** badge; every other monitor shows **Not selected** with a **Use this display**
-  action. Includes per-display DPI handling and last-region memory.
-- **Themes** (system/light/dark), JPEG quality, filename patterns, custom save folder.
+  display for full-screen capture. Every monitor starts covered so any screen can be chosen;
+  once you draw a selection on one display or pick a display from the Screens menu, the
+  overlays on all other monitors are hidden and made click-through, restoring the live
+  desktop there so you can see and interact with other apps while finishing the capture.
+  The chosen monitor gets a blue target frame and a **Selected** badge. Includes per-display
+  DPI handling, last-region memory and cross-monitor drag selection composited from frozen
+  per-display screenshots.
+- **Window capture** from the Home window picker, plus Windows window-under-cursor
+  highlighting in the overlay for one-click window selection.
+- **Themes** (system/light/dark/high-contrast), JPEG quality, filename patterns, custom
+  save folder, local offline UI translations with RTL/CJK fonts, and crash reports that
+  are opt-in and local-only.
+- **Portable Windows build** (`npm run dist:portable`) storing data beside the executable,
+  and optional block-delta update patches generated with `scripts/make-delta.mjs`.
 - **Local-first**: no telemetry, no account, nothing is uploaded.
 
 ## Quick start (development)
@@ -192,7 +229,9 @@ Linux; each platform needs its own artifact above.
 Build on the matching operating system:
 
 - **macOS**: run `npm run dist:mac` on a Mac. Electron cannot create a DMG on Windows or Linux.
-  The build is unsigned by default, so macOS Gatekeeper will warn on first launch. The
+  With no signing/notarization secrets configured the build is unsigned and Gatekeeper warns on
+  first launch; set `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`,
+  `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` for hardened, notarized releases. The
   universal merge keeps `uiohook-napi`'s per-architecture prebuilds intact via
   `mac.x64ArchFiles`; do not remove that setting.
 - **Linux**: run `npm run dist:linux` on Linux, or in a Linux container/CI. AppImage symlinks
@@ -219,7 +258,9 @@ npm run read:exe:deep -- "C:\Path\To\App.exe" --out analysis/app-inspect.json
 ```
 
 `read:exe` prints provider-neutral artifact facts as JSON. `read:exe:deep` adds a Ghidra
-overview and uses the bundled Ghidra folder in `tools/`. Both commands require the REA CLI:
+overview and expects Ghidra/JDK to be installed locally (see
+[docs/REA-SETUP.md](docs/REA-SETUP.md); `tools/` is gitignored and is not bundled with the
+repository). Both commands require the REA CLI:
 
 ```powershell
 npm install --global rea-agents
@@ -280,11 +321,11 @@ one-time **What's New** card from the bundled changelog or the release feed. See
 
 ## Developer & references
 
-Snapleaf is designed and built by **Rajat Malik**, a senior frontend architect and
-engineering lead based in Gurgaon, India. The in-app **Settings → Developer** section
-includes availability, services, contact links, and reference excerpts from product
-managers, product owners, and project managers. The same details live in
-[docs/DEVELOPER.md](docs/DEVELOPER.md).
+Snapleaf is designed and built by **Rajat Malik**, a senior lead software engineer,
+frontend architect and engineering lead based in Gurgaon, India. The in-app
+**Settings → Developer** section includes availability, services, contact links, and
+reference excerpts from product managers, product owners, and project managers. The
+same details live in [docs/DEVELOPER.md](docs/DEVELOPER.md).
 
 - Portfolio: <https://rajatmalik.dev/>
 - Hire / contact: <https://rajatmalik.dev/#contact>
@@ -293,15 +334,40 @@ managers, product owners, and project managers. The same details live in
 
 ## Verification
 
-- Unit tests: `npm test` (settings, filename tokens, geometry, URL classification,
-  update manifests).
-- Electron end-to-end: `node scripts/e2e.mjs` — launches a real Electron instance,
-  captures rectangle, ellipse, and lasso regions, adds numbered steps, erases one step,
-  exercises undo, opens the editor, draws an arrow, adds text, pixelates, tests clipboard
-  image output, opens Settings and the Developer references, verifies What's New, the
-  shortcut sheet and the diagnostics report, and exercises the update card with a local
-  feed. Screenshots are written to `analysis/` (ignored by git).
+- Unit tests: `npm test` (24 files, 114 tests: settings, filename tokens, geometry,
+  multi-monitor/mixed-DPI fixtures, live annotations, recording, scroll stitching,
+  stale-file cleanup, memory thresholds, hotkey parsing, update manifests, block
+  deltas, live update download/delta integration, caption SRT parsing, Linux autostart,
+  media permission policy, settings broadcast sync, display-source matching,
+  hidden-login startup, byte ranges, PNG optimization safety, IPC log redaction, and
+  security input fuzzing).
+- Visual regression: `npm run test:visual` compares deterministic fixture snapshots
+  for the overlay, OCR dock, recording docks, editor, Settings and live annotation
+  toolbar against `tests/visual/baselines/`; `npm run test:visual:update` regenerates
+  baselines after an intentional UI change.
+- Electron end-to-end: `npm run test:e2e` launches a real Electron instance, captures
+  rectangle, ellipse, and lasso regions, adds numbered steps, erases one step,
+  exercises undo, opens the editor, draws an arrow, adds text, pixelates, tests
+  clipboard image output, verifies OCR, full-page capture entry/cancel, regional
+  recording pause/resume/mute/stop/Download, recording editor trim/caption/export,
+  live annotation draw/pause/resume/close, opens Settings and the Developer references,
+  verifies sponsor buttons, What's New, the shortcut sheet and diagnostics, and
+  exercises the update card with a local feed. Screenshots are written to `analysis/`.
+- Load test: `npm run test:load` seeds an 8K capture, 600 captures and 120 recordings
+  and measures Gallery/Editor load plus memory with 0 renderer errors.
+- Packaged end-to-end: `npm run build:test` builds a dedicated unpacked test artifact
+  with the Node inspect fuse temporarily enabled for Playwright, then
+  `npm run verify:packaged -- --allow-inspect` checks fuse wiring and bundled
+  resources, and `npm run test:e2e:packaged` runs the packaged smoke flow. Do not
+  publish that test artifact; `npm run dist:win` keeps the hardened production fuses
+  (verify with `npm run verify:packaged`).
+- Release checks: `npm run release:check` runs the dependency audit, typecheck, unit
+  tests and build; `npm run release:manifest` writes a SHA-256 update manifest;
+  `npm run security:scan` inventories native binaries and runtime audit status;
+  `npm run security:fuzz` runs the deterministic parser/IPC-input fuzz suite.
 - TypeScript: `npm run typecheck`.
+- Release: see [docs/RELEASE.md](docs/RELEASE.md) for signing/notarization secrets,
+  `npm run release:check`, manifest/delta generation and packaged fuse verification.
 
 ## Project layout
 
@@ -317,15 +383,17 @@ resources/       Original app icon
 
 ## Known gaps
 
-- Full-screen **quick** actions do not draw the synthetic cursor (region captures do).
-- Region selection is per-display; cross-monitor drag selection is not yet supported.
-- Rectangle/ellipse/lasso selection applies to capture. The full editor's Crop is still
-  rectangular, and existing annotations can be erased but not moved or resized.
-- The UI is English-only; the language layer is ready for community translations.
-- In-app update download and install is implemented; signed delta updates are not, and
-  no code-signing certificate is configured yet.
-- The update feed has to list per-platform assets (or point directly at an installer) for
-  the one-click install path; a plain release-page manifest still falls back to the browser.
+- Region selection now supports cross-monitor dragging on Windows/Electron displays; very
+  unusual mixed-DPI rotation setups can still fall back to per-display coordinates.
+- Recording trim/annotations/captions and camera/cursor/click effects are available; a
+  richer local speech model management UI is still a follow-up.
+- The UI ships a localized core shell; untranslated strings fall back to English.
+- PNG optimization is a built-in adaptive-filter + zlib recompressor, not OptiPNG/pngquant.
+- In-app update download and install is implemented, including optional block-delta
+  patches from a cached previous installer; signed releases and macOS notarization require
+  repository signing secrets/certificates, and no certificate is bundled in the repo.
+- Optional local transcription requires a user-installed `whisper` CLI (or
+  `SNAPLEAF_WHISPER_BIN`); it never uploads audio.
 
 See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -334,25 +402,19 @@ See [docs/FEATURE-PARITY.md](docs/FEATURE-PARITY.md) and [docs/ROADMAP.md](docs/
 See [CHANGELOG.md](CHANGELOG.md) for the release history. The current version is defined
 in [`package.json`](package.json).
 
-## License
-
-MIT for Snapleaf-authored code. Third-party packages retain their own licenses. Lightshot
-is a trademark of its owner and was used only as a behavioral reference on a locally
-installed copy.
-
-
-
-
-
-
-
 ## Sponsor
 
-AtlasGit is free and MIT-licensed. If it helps you or your company, please consider sponsoring development (and the Mac build machine fund): **https://github.com/sponsors/malikrajat**.
+[![Sponsor Snapleaf on GitHub Sponsors](https://img.shields.io/badge/%E2%9D%A4%20Sponsor%20Snapleaf%20on%20GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/malikrajat)
+
+**Snapleaf is free and MIT-licensed** — no account, no subscription, no trial, no paywall. It is built and maintained by one independent developer, Rajat Malik. If Snapleaf helps you or your company, please consider sponsoring its development: **https://github.com/sponsors/malikrajat**.
+
+The same Sponsor button appears in the app itself — under **Settings → About**, **Settings → Developer**, and in the Home footer — and GitHub shows a native **Sponsor** button on the repository via [`.github/FUNDING.yml`](.github/FUNDING.yml). Starring the repository, sharing Snapleaf, or reporting a bug helps too. Thank you.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source code, documentation, interface copy and assets only. Third-party product names and trademarks (including Git, GitHub, GitLab, Bitbucket, Azure DevOps, Jira and Trello) remain the property of their owners and are used only for identification and interoperability; no third-party copyrighted material is licensed under MIT. Open-source dependencies remain under their own licenses — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Run `npm run check:provenance` to run the repository originality and copy-accuracy guard.
+MIT for Snapleaf-authored code. Third-party packages retain their own licenses; see
+[THIRD-PARTY.md](THIRD-PARTY.md). Lightshot is a trademark of its owner and was used only
+as a behavioral reference on a locally installed copy.
 
 ## Other Libraries
 
@@ -429,7 +491,7 @@ MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source 
 | ------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **deepwork**  | Cross-platform productivity application for focus sessions and deep work tracking | [![Website](https://img.shields.io/badge/Website-deepwork.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://deepwork.rajatmalik.dev/) [![Web App](https://img.shields.io/badge/Web_App-app.deepwork.rajatmalik.dev-success?logo=googlechrome&logoColor=white)](https://app.deepwork.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/deepwork/releases) |
 | **JsSandbox** | Free, open-source desktop JavaScript playground that runs your code as you type. Node.js, sandboxed browser and hybrid runtimes, TypeScript/JSX, in-app npm and optional bring-your-own-key AI. No account, no telemetry. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows-success?logo=windows&logoColor=white)](https://jsandbox.rajatmalik.dev/download.html) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/JsSandbox) |
-| **Snapleaf** | Local-first screenshot studio for Windows 10/11. Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, then copy, save or share via a local QR link. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
+| **Snapleaf** | Local-first screenshot and screen-recording studio (primary target Windows; macOS/Linux builds). Press PrtSc, capture a rectangle, circle or freehand lasso, annotate inline or in a full studio editor, then copy or save locally. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_x64-success?logo=windows&logoColor=white)](https://github.com/malikrajat/snapleaf/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/snapleaf) |
 | **AtlasGit** | Free, open-source, local-first visual Git workbench built with Rust, Tauri 2 and React 19. Multi-lane history map, three-pane Conflict Studio, interactive rebase, Gitflow and optional bring-your-own-key AI. No account needed. Windows and Linux, MIT licensed. | [![Website](https://img.shields.io/badge/Website-atlesgit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://atlesgit.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_%7C_Linux-success?logo=github&logoColor=white)](https://github.com/malikrajat/atlasgit/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/atlasgit) |
 | **Kestrel** | Swift, lightweight file manager for Windows 11 and Linux, pairing File Explorer’s file-management power with Finder-style browsing. Seven views, tabs, Quick Look, tags, Smart Folders and fast indexed search. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![Download](https://img.shields.io/badge/Download-Windows_%7C_Linux-success?logo=github&logoColor=white)](https://github.com/malikrajat/kestrel/releases/latest) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel) |
 | **HabitPilot** | Local-first health and habit tracking with consent-gated AI — Tauri v2 desktop app + React/PWA, on-device webcam chew counting, deterministic analytics, and a Fastify AI gateway | [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/HabitPilot-main/releases) |
@@ -490,7 +552,7 @@ MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source 
 | **canvas.rajatmalik.dev** | **Canvas Studio** — "Your words, art-directed." | [![Website](https://img.shields.io/badge/Website-canvas.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://canvas.rajatmalik.dev/) |
 | **checkrolefit.rajatmalik.dev** | **Role Fit Analyzer** — privacy-first, frontend-only web app that scores a resume against one job posting (0–100, with matched, partial and missing requirements) and builds a truthful, job-specific LaTeX PDF in the browser. No account, no upload server. | [![Website](https://img.shields.io/badge/Website-checkrolefit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://checkrolefit.rajatmalik.dev/) |
 | **jsandbox.rajatmalik.dev** | **JsSandbox** — free, open-source desktop JavaScript playground that runs your code as you type, with a download page for the Windows installer. | [![Website](https://img.shields.io/badge/Website-jsandbox.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://jsandbox.rajatmalik.dev/) |
-| **snapleaf.rajatmalik.dev** | **Snapleaf** — free, local-first screenshot studio for Windows 10/11 with inline and studio annotation, auto-numbered steps, pixelate redaction and QR sharing. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
+| **snapleaf.rajatmalik.dev** | **Snapleaf** — free, local-first screenshot and screen-recording studio with inline and studio annotation, auto-numbered steps, pixelate/blur redaction, live annotation and screen recording. Primary target Windows with macOS/Linux builds. No account, no telemetry, MIT licensed. | [![Website](https://img.shields.io/badge/Website-snapleaf.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://snapleaf.rajatmalik.dev/) |
 | **atlesgit.rajatmalik.dev** | **AtlasGit** — official site with downloads and documentation for the local-first visual Git workbench, with an interactive Conflict Studio demo and real app screenshots. Static HTML, CSS and vanilla JavaScript. | [![Website](https://img.shields.io/badge/Website-atlesgit.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://atlesgit.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/atlesgit-web) |
 | **kestrel.rajatmalik.dev** | **Kestrel** — product site for the private, offline file manager for Windows 11 and Linux, showing its seven views, Finder-style flow, power tools and performance figures. | [![Website](https://img.shields.io/badge/Website-kestrel.rajatmalik.dev-blue?logo=googlechrome&logoColor=white)](https://kestrel.rajatmalik.dev/) [![GitHub](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/malikrajat/kestrel-web) |
 
@@ -501,9 +563,9 @@ MIT — see [LICENSE](LICENSE). The MIT License covers original AtlasGit source 
 
 Browse all my packages:
 
-- [npm: @codewithrajat](https://www.npmjs.com/~codewithrajat)
-- [npm: rajatmalik](https://www.npmjs.com/~rajatmalik)
-- [GitHub: @malikrajat](https://github.com/malikrajat?tab=repositories)
+- [![npm: @codewithrajat](https://img.shields.io/badge/npm-@codewithrajat-CB3837?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/~codewithrajat)
+- [![npm: rajatmalik](https://img.shields.io/badge/npm-rajatmalik-CB3837?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/~rajatmalik)
+- [![GitHub: @malikrajat](https://img.shields.io/badge/GitHub-@malikrajat-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/malikrajat?tab=repositories)
 
 ---
 
@@ -511,32 +573,43 @@ Browse all my packages:
 
 **Rajat Malik**
 
-Full-Stack Developer and Frontend Architect at Siemens with 14+ years building scalable enterprise platforms, specializing in micro-frontends, AI-native development, React, and Angular.
-Author of 10+ open-source libraries and 100+ technical articles, driving innovation through developer-friendly tools, performance optimization, and AI-assisted workflows.
+Senior Lead Software Engineer at Siemens · Frontend Architect & Engineering Lead with
+15+ years building scalable enterprise platforms, specializing in micro-frontends,
+AI-native development, React, and Angular. Author of 10+ open-source libraries and 100+
+technical articles, driving innovation through developer-friendly tools, performance
+optimization, and AI-assisted workflows.
+
+[![Sponsor Snapleaf on GitHub Sponsors](https://img.shields.io/badge/%E2%9D%A4%20Sponsor%20Snapleaf%20on%20GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/malikrajat)
 
 ### GET IN TOUCH
 
-- Portfolio:  [rajatmalik.dev](https://rajatmalik.dev)
-- Email:      [support@rajatmalik.dev](mailto:support@rajatmalik.dev)
-- LinkedIn:   [errajatmalik](https://linkedin.com/in/errajatmalik)
-- GitHub:     [@malikrajat](https://github.com/malikrajat)
-- npm:        [rajatmalik](https://www.npmjs.com/~rajatmalik)
+- [![Portfolio: rajatmalik.dev](https://img.shields.io/badge/Portfolio-rajatmalik.dev-blue?style=for-the-badge&logo=googlechrome&logoColor=white)](https://rajatmalik.dev)
+- [![Email: support@rajatmalik.dev](https://img.shields.io/badge/Email-support%40rajatmalik.dev-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:support@rajatmalik.dev)
+- [![LinkedIn: errajatmalik](https://img.shields.io/badge/LinkedIn-errajatmalik-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white)](https://linkedin.com/in/errajatmalik)
+- [![GitHub: @malikrajat](https://img.shields.io/badge/GitHub-@malikrajat-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/malikrajat)
+- [![npm: rajatmalik](https://img.shields.io/badge/npm-rajatmalik-CB3837?style=for-the-badge&logo=npm&logoColor=white)](https://www.npmjs.com/~rajatmalik)
 
 ### SOCIAL PRESENCE
 
-- Threads:    [rajatmalik](https://www.threads.net/@er.rajatmalik)
-- Twitter/X:  [rajatmalik](https://x.com/er_rajatmalik)
-- BlueSky:    [rajatmalik](http://devrajat.bsky.social)
+- [![Threads: rajatmalik](https://img.shields.io/badge/Threads-rajatmalik-000000?style=for-the-badge&logo=threads&logoColor=white)](https://www.threads.net/@er.rajatmalik)
+- [![Twitter/X: rajatmalik](https://img.shields.io/badge/Twitter%2FX-rajatmalik-000000?style=for-the-badge&logo=x&logoColor=white)](https://x.com/er_rajatmalik)
+- [![BlueSky: rajatmalik](https://img.shields.io/badge/BlueSky-rajatmalik-0285FF?style=for-the-badge&logo=bluesky&logoColor=white)](http://devrajat.bsky.social)
 
 ### CONTENT & WRITING
 
-- Medium:    [rajatmalik](https://medium.com/@codewithrajat)
-- Dev.to:    [rajatmalik](https://dev.to/codewithrajat)
-- Substack:   [rajatmalik](https://codewithrajat.substack.com)
-- Hashnode:   [rajatmalik](https://hashnode.com/@codeswithrajat)
+- [![Medium: rajatmalik](https://img.shields.io/badge/Medium-rajatmalik-12100E?style=for-the-badge&logo=medium&logoColor=white)](https://medium.com/@codewithrajat)
+- [![Dev.to: rajatmalik](https://img.shields.io/badge/Dev.to-rajatmalik-0A0A0A?style=for-the-badge&logo=devdotto&logoColor=white)](https://dev.to/codewithrajat)
+- [![Substack: rajatmalik](https://img.shields.io/badge/Substack-rajatmalik-FF6719?style=for-the-badge&logo=substack&logoColor=white)](https://codewithrajat.substack.com)
+- [![Hashnode: rajatmalik](https://img.shields.io/badge/Hashnode-rajatmalik-2962FF?style=for-the-badge&logo=hashnode&logoColor=white)](https://hashnode.com/@codeswithrajat)
 
 ---
 
 <p align="center">
   Made with dedication by <a href="https://rajatmalik.dev">Rajat Malik</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/malikrajat">
+    <img src="https://img.shields.io/badge/%E2%9D%A4%20Sponsor%20Snapleaf%20on%20GitHub-ea4aaa?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor Snapleaf on GitHub Sponsors">
+  </a>
 </p>

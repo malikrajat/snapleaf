@@ -44,6 +44,27 @@ export type RecordingFrameRate = 30 | 60;
 export const RECORDING_FRAME_RATES: readonly RecordingFrameRate[] = [30, 60];
 
 export type RecordingSystemAudioSupport = 'supported' | 'limited' | 'unsupported';
+export type RecordingCameraPosition = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+export const RECORDING_CAMERA_POSITIONS: readonly RecordingCameraPosition[] = [
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right'
+];
+
+export interface RecordingCaptionCue {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
+export interface RecordingInputEvent {
+  type: 'move' | 'down' | 'up';
+  /** Pointer position in region CSS pixels (may be outside the region). */
+  x: number;
+  y: number;
+}
 
 export interface RecordingRegion {
   displayId: number;
@@ -67,6 +88,15 @@ export interface RecordingSettings {
   micDeviceLabel: string;
   /** Empty means the platform's Videos/Snapleaf folder. */
   directory: string;
+  /** Draw a webcam bubble in the corner of the recorded video. */
+  cameraBubble: boolean;
+  cameraPosition: RecordingCameraPosition;
+  /** Draw an emphasis ring around the pointer while recording. */
+  cursorEmphasis: boolean;
+  /** Flash a highlight where the user clicks while recording. */
+  clickHighlights: boolean;
+  /** Explicit language code used by optional local caption transcription. */
+  captionLanguage: string;
   /** Persisted hints; the OS remains the source of truth. */
   micPermissionGranted: boolean;
   screenPermissionGranted: boolean;
@@ -82,6 +112,11 @@ export const DEFAULT_RECORDING_SETTINGS: RecordingSettings = {
   micDeviceId: '',
   micDeviceLabel: '',
   directory: '',
+  cameraBubble: false,
+  cameraPosition: 'bottom-right',
+  cursorEmphasis: false,
+  clickHighlights: false,
+  captionLanguage: 'en',
   micPermissionGranted: false,
   screenPermissionGranted: false
 };
@@ -321,6 +356,15 @@ export function normalizeRecordingSettings(input: unknown): RecordingSettings {
     micDeviceId: asString(raw.micDeviceId, defaults.micDeviceId, 512),
     micDeviceLabel: asString(raw.micDeviceLabel, defaults.micDeviceLabel, 200),
     directory: asString(raw.directory, defaults.directory, 1024),
+    cameraBubble: asBoolean(raw.cameraBubble, defaults.cameraBubble),
+    cameraPosition: asEnum(
+      raw.cameraPosition,
+      RECORDING_CAMERA_POSITIONS,
+      defaults.cameraPosition
+    ),
+    cursorEmphasis: asBoolean(raw.cursorEmphasis, defaults.cursorEmphasis),
+    clickHighlights: asBoolean(raw.clickHighlights, defaults.clickHighlights),
+    captionLanguage: asString(raw.captionLanguage, defaults.captionLanguage, 24) || defaults.captionLanguage,
     micPermissionGranted: asBoolean(raw.micPermissionGranted, defaults.micPermissionGranted),
     screenPermissionGranted: asBoolean(raw.screenPermissionGranted, defaults.screenPermissionGranted)
   };
@@ -347,4 +391,49 @@ export function audioDeviceLabel(label: string, fallback: string): string {
   if (/^default$/i.test(trimmed)) return `System default — ${fallback}`;
   if (/^communications$/i.test(trimmed)) return `Communications — ${fallback}`;
   return trimmed;
+}
+
+/** Parse an SRT subtitle file into timed caption cues. */
+export function parseSrtCaptions(input: string): RecordingCaptionCue[] {
+  const blocks = input.replace(/\r/g, '').trim().split(/\n{2,}/);
+  const cues: RecordingCaptionCue[] = [];
+  for (const block of blocks) {
+    const lines = block.split('\n').filter((line) => line.trim().length > 0);
+    if (lines.length < 2) continue;
+    const timeLineIndex = lines.findIndex((line) => line.includes('-->'));
+    if (timeLineIndex < 0) continue;
+    const match = /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/.exec(
+      lines[timeLineIndex]
+    );
+    if (!match) continue;
+    const toMs = (h: string, m: string, s: string, ms: string) =>
+      ((Number(h) * 60 + Number(m)) * 60 + Number(s)) * 1000 + Number(ms);
+    const startMs = toMs(match[1], match[2], match[3], match[4]);
+    const endMs = toMs(match[5], match[6], match[7], match[8]);
+    const text = lines
+      .slice(timeLineIndex + 1)
+      .join(' ')
+      .replace(/<[^>]+>/g, '')
+      .trim();
+    if (!text || endMs <= startMs) continue;
+    cues.push({ id: `cue_${cues.length + 1}`, startMs, endMs, text });
+  }
+  return cues;
+}
+
+/** Render caption cues as SRT text for export/share. */
+export function formatSrtCaptions(cues: readonly RecordingCaptionCue[]): string {
+  const stamp = (ms: number) => {
+    const value = Math.max(0, Math.round(ms));
+    const hours = Math.floor(value / 3_600_000);
+    const minutes = Math.floor((value % 3_600_000) / 60_000);
+    const seconds = Math.floor((value % 60_000) / 1000);
+    const millis = value % 1000;
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')},${String(millis).padStart(3, '0')}`;
+  };
+  return cues
+    .slice()
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((cue, index) => `${index + 1}\n${stamp(cue.startMs)} --> ${stamp(cue.endMs)}\n${cue.text}\n`)
+    .join('\n');
 }

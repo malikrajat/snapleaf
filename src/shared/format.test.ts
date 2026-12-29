@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatFilename, formatBytes, isLocalUrl, sanitizeFilename } from './format';
+import { formatFilename, formatBytes, sanitizeFilename } from './format';
 
 describe('formatFilename', () => {
   const date = new Date(2026, 10, 23, 14, 5, 9);
@@ -25,14 +25,5 @@ describe('formatBytes', () => {
     expect(formatBytes(0)).toBe('0 B');
     expect(formatBytes(1024)).toBe('1.0 KB');
     expect(formatBytes(1024 * 1024)).toBe('1.0 MB');
-  });
-});
-
-describe('isLocalUrl', () => {
-  it('recognises loopback and private network links', () => {
-    expect(isLocalUrl('http://127.0.0.1:38473/p/abc')).toBe(true);
-    expect(isLocalUrl('http://192.168.1.4:38473/p/abc')).toBe(true);
-    expect(isLocalUrl('http://10.0.0.8:38473/p/abc')).toBe(true);
-    expect(isLocalUrl('https://shots.example.com/p/abc')).toBe(false);
   });
 });

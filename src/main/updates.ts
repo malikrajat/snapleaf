@@ -4,15 +4,17 @@ import { appPaths } from './paths';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
+  copyFileSync,
   createReadStream,
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   realpathSync,
   rmSync,
   statSync
 } from 'node:fs';
-import { open, type FileHandle } from 'node:fs/promises';
+import { open, readFile, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import type {
   ReleaseNotesInfo,
@@ -36,6 +38,7 @@ import {
   selectInstallAsset
 } from '../shared/update';
 import { changelogEntry } from './changelog';
+import { applyBlockDelta } from '../shared/delta';
 import { log } from './logger';
 import type { SettingsStore } from './settings-store';
 import { loadUpdateState, saveUpdateState } from './update-state';
@@ -220,8 +223,7 @@ export class UpdateService {
         remindAfter: kind === 'later' ? Date.now() + REMIND_MS : null
       }
     };
-    const saved = this.deps.settings.update(next);
-    this.deps.broadcast(IPC.settingsChanged, saved);
+    this.deps.settings.update(next);
 
     const result: UpdateCheckResult = {
       ...offered,
@@ -598,9 +600,32 @@ export class UpdateService {
     });
 
     try {
-      await this.downloadFile(asset, target, () => {
-        createdTarget = true;
-      });
+      let deltaApplied = false;
+      if (install) {
+        try {
+          deltaApplied = await this.tryDeltaDownload(asset, target, () => {
+            createdTarget = true;
+          });
+        } catch (error) {
+          if (error instanceof DownloadCancelled || this.cancelRequested) throw error;
+          log.warn('Delta update attempt failed; using the full installer', {
+            error: String(error)
+          });
+        }
+      }
+      if (!deltaApplied) {
+        if (createdTarget) {
+          try {
+            rmSync(target, { force: true });
+          } catch {
+            // Ignore cleanup failures before the full download.
+          }
+          createdTarget = false;
+        }
+        await this.downloadFile(asset, target, () => {
+          createdTarget = true;
+        });
+      }
 
       if (!install) {
         rememberRevealPath(target);
@@ -623,6 +648,12 @@ export class UpdateService {
         percent: 100,
         note: asset.sha256 ? 'Checking the download against the release checksum…' : 'Checking the download…'
       });
+      if (asset.sha256 && (await sha256Of(target)) !== asset.sha256) {
+        throw new Error(
+          'The downloaded installer did not match the release checksum, so it was not run.'
+        );
+      }
+      await this.cacheInstaller(target, asset);
 
       this.setProgress({
         state: 'installing',
@@ -673,6 +704,191 @@ export class UpdateService {
         this.downloadController = null;
         this.activeDownloadTarget = null;
       }
+    }
+  }
+
+  private updateCacheDir(): string {
+    return join(appPaths().userData, 'update-cache');
+  }
+
+  private cachedInstallerPath(): string | null {
+    const dir = this.updateCacheDir();
+    if (!existsSync(dir)) return null;
+    try {
+      const names = readdirSync(dir)
+        .filter(
+          (name) =>
+            name.startsWith(`${APP_VERSION}-`) &&
+            /\.(?:exe|msi|dmg|pkg|appimage)$/i.test(name)
+        )
+        .map((name) => {
+          const path = join(dir, name);
+          try {
+            return { path, mtime: statSync(path).mtimeMs };
+          } catch {
+            return { path, mtime: 0 };
+          }
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      return names[0]?.path ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async cacheInstaller(path: string, asset: UpdateAsset): Promise<void> {
+    const targetVersion = this.lastResult?.update?.version;
+    if (!targetVersion) return;
+    try {
+      const dir = this.updateCacheDir();
+      mkdirSync(dir, { recursive: true });
+      const destination = join(dir, `${targetVersion}-${sanitizeFileName(asset.name)}`);
+      if (!existsSync(destination)) copyFileSync(path, destination);
+      const entries = readdirSync(dir)
+        .map((name) => {
+          const full = join(dir, name);
+          try {
+            return { full, mtime: statSync(full).mtimeMs };
+          } catch {
+            return { full, mtime: 0 };
+          }
+        })
+        .sort((a, b) => b.mtime - a.mtime);
+      for (const entry of entries.slice(3)) {
+        try {
+          rmSync(entry.full, { force: true });
+        } catch {
+          // Best effort cache trimming.
+        }
+      }
+    } catch (error) {
+      log.warn('Could not cache installer for future delta updates', { error: String(error) });
+    }
+  }
+
+  private async tryDeltaDownload(
+    asset: UpdateAsset,
+    target: string,
+    onOpened: () => void
+  ): Promise<boolean> {
+    const update = this.lastResult?.update;
+    const delta = update?.deltas?.find(
+      (item) => item.fromVersion === APP_VERSION && item.algorithm === 'block-delta-v1'
+    );
+    if (!update || !delta || !this.isAllowedUrl(delta.url) || !delta.sha256) return false;
+    if (delta.size && delta.size > MAX_UPDATE_BYTES) return false;
+    const cached = this.cachedInstallerPath();
+    if (!cached) return false;
+    let cachedSize = 0;
+    try {
+      const info = statSync(cached);
+      if (!info.isFile() || info.size <= 0 || info.size > MAX_UPDATE_BYTES) return false;
+      cachedSize = info.size;
+    } catch {
+      return false;
+    }
+    if (!asset.sha256) return false;
+    const controller = new AbortController();
+    this.downloadController = controller;
+    this.setProgress({
+      state: 'downloading',
+      received: 0,
+      total: delta.size ?? 0,
+      percent: 0,
+      note: 'Downloading delta update…'
+    });
+    try {
+      const response = await net.fetch(delta.url, {
+        headers: {
+          Accept: 'application/octet-stream',
+          'User-Agent': updateUserAgent()
+        },
+        signal: controller.signal,
+        cache: 'no-store'
+      });
+      if (!response.ok) throw new Error(`Delta server returned HTTP ${response.status}`);
+      if (response.url && !this.isAllowedUrl(response.url)) {
+        throw new Error('The delta download redirected to an untrusted host');
+      }
+      if (!response.body) throw new Error('The delta server sent an empty response');
+      const declaredLength = Number(response.headers.get('content-length') ?? 0) || 0;
+      if (declaredLength > MAX_UPDATE_BYTES) {
+        throw new Error('The delta download is larger than Snapleaf allows');
+      }
+      // Stream with a hard byte ceiling instead of trusting the server's body
+      // to fit in memory before checking its size.
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (controller.signal.aborted || this.cancelRequested) throw new DownloadCancelled();
+        received += value.byteLength;
+        if (received > MAX_UPDATE_BYTES) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error('The delta download is larger than Snapleaf allows');
+        }
+        chunks.push(value);
+      }
+      const deltaBytes = Buffer.concat(chunks, received);
+      if (deltaBytes.byteLength <= 0 || deltaBytes.byteLength > MAX_UPDATE_BYTES) {
+        throw new Error('The delta download size is invalid');
+      }
+      if (sha256Buffer(deltaBytes) !== delta.sha256) {
+        throw new Error('The delta patch did not match its checksum');
+      }
+      this.setProgress({
+        state: 'verifying',
+        received: deltaBytes.byteLength,
+        total: delta.size ?? deltaBytes.byteLength,
+        percent: 100,
+        note: 'Applying delta update and checking checksum…'
+      });
+      const oldBytes = new Uint8Array(await readFile(cached));
+      if (oldBytes.byteLength !== cachedSize) {
+        throw new Error('The cached installer changed while preparing the delta');
+      }
+      const maxOutputBytes =
+        asset.size && asset.size > 0 ? Math.min(asset.size, MAX_UPDATE_BYTES) : MAX_UPDATE_BYTES;
+      const nextBytes = applyBlockDelta(oldBytes, new Uint8Array(deltaBytes), {
+        maxOutputBytes
+      });
+      if (asset.size && nextBytes.byteLength !== asset.size) {
+        throw new Error('The reconstructed installer size does not match the release');
+      }
+      if (sha256Buffer(Buffer.from(nextBytes)) !== asset.sha256) {
+        throw new Error('The reconstructed installer did not match the release checksum');
+      }
+      mkdirSync(dirname(target), { recursive: true });
+      const handle = await openDownloadFile(target);
+      onOpened();
+      try {
+        await handle.writeFile(nextBytes);
+      } finally {
+        await handle.close().catch(() => undefined);
+      }
+      this.setProgress({
+        state: 'downloading',
+        received: nextBytes.byteLength,
+        total: nextBytes.byteLength,
+        percent: 100
+      });
+      log.info('Delta update applied', {
+        from: APP_VERSION,
+        to: update.version,
+        deltaBytes: deltaBytes.byteLength,
+        installerBytes: nextBytes.byteLength
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof DownloadCancelled || this.cancelRequested) throw error;
+      log.warn('Delta update failed; falling back to full download', {
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return false;
+    } finally {
+      if (this.downloadController === controller) this.downloadController = null;
     }
   }
 
@@ -905,7 +1121,9 @@ export class UpdateService {
   private isAllowedUrl(value: string): boolean {
     try {
       const url = new URL(value);
-      if (url.protocol !== 'https:') return false;
+      const localDevHttp =
+        !app.isPackaged && url.protocol === 'http:' && isLocalTestHost(url);
+      if (url.protocol !== 'https:' && !localDevHttp) return false;
       if (url.username || url.password) return false;
       if (!url.hostname) return false;
 
@@ -924,7 +1142,7 @@ export class UpdateService {
       try {
         if (!isAllowedFeedUrl(feed)) return false;
         const feedUrl = new URL(feed);
-        return feedUrl.protocol === 'https:' && feedUrl.origin === url.origin;
+        return feedUrl.origin === url.origin;
       } catch {
         return false;
       }
@@ -1039,6 +1257,11 @@ function isInside(dir: string, path: string): boolean {
   const root = canonical(dir);
   const target = canonical(path);
   return target === root || target.startsWith(`${root}${sep}`);
+}
+
+/** Lower-case SHA-256 of a buffer. */
+function sha256Buffer(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 /** Lower-case SHA-256 of a file. */

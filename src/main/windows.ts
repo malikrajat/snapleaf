@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IPC, type DisplayInfo } from '../shared/types';
 import { log } from './logger';
+import { writeCrashReport } from './crash-reports';
 
 function overlayKey(display: DisplayInfo): string {
   const { x, y, width, height } = display.bounds;
@@ -190,6 +191,7 @@ export class WindowManager {
   private settings: BrowserWindow | null = null;
   private gallery: BrowserWindow | null = null;
   private editors = new Map<string, BrowserWindow>();
+  private recordingEditors = new Map<string, BrowserWindow>();
   private overlays = new Map<number, BrowserWindow>();
   private overlayKeys = new Map<number, string>();
   private overlayFailure: (() => void) | null = null;
@@ -224,6 +226,10 @@ export class WindowManager {
     });
     win.webContents.on('render-process-gone', (_event, details) => {
       log.error('Window renderer exited', { reason: details.reason, exitCode: details.exitCode });
+      writeCrashReport('renderer', `Renderer exited: ${details.reason}`, {
+        exitCode: details.exitCode,
+        url: win.webContents.getURL()
+      });
       for (const [displayId, annotate] of this.annotates) {
         if (annotate === win) {
           this.annotates.delete(displayId);
@@ -334,6 +340,31 @@ export class WindowManager {
     this.editors.set(captureId, win);
     win.on('closed', () => {
       if (this.editors.get(captureId) === win) this.editors.delete(captureId);
+    });
+    return win;
+  }
+
+  showRecordingEditor(recordingId: string): BrowserWindow {
+    const existing = this.recordingEditors.get(recordingId);
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore();
+      existing.show();
+      existing.focus();
+      return existing;
+    }
+    const area = screen.getPrimaryDisplay().workAreaSize;
+    const width = Math.min(1280, Math.max(860, Math.round(area.width * 0.82)));
+    const height = Math.min(860, Math.max(600, Math.round(area.height * 0.84)));
+    const win = this.create(`/recording?recordingId=${encodeURIComponent(recordingId)}`, {
+      width,
+      height,
+      minWidth: 780,
+      minHeight: 560,
+      center: true
+    }, 'normal');
+    this.recordingEditors.set(recordingId, win);
+    win.on('closed', () => {
+      if (this.recordingEditors.get(recordingId) === win) this.recordingEditors.delete(recordingId);
     });
     return win;
   }
@@ -644,6 +675,7 @@ export class WindowManager {
       this.settings,
       this.gallery,
       ...this.editors.values(),
+      ...this.recordingEditors.values(),
       ...this.overlays.values(),
       ...this.annotates.values()
     ].filter((win): win is BrowserWindow => Boolean(win && !win.isDestroyed()));
@@ -804,5 +836,6 @@ export class WindowManager {
     this.destroyAnnotateWindows();
     this.overlays.clear();
     this.editors.clear();
+    this.recordingEditors.clear();
   }
 }
